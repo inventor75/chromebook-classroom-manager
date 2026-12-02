@@ -1,0 +1,116 @@
+# Chromebook Classroom Manager
+
+Open-source, self-hosted classroom management for Google-managed Chromebooks. Teachers can see
+student screens, push a web page to the class, lock screens, and restrict which websites students
+can visit during class. The server runs on hardware you control.
+
+> **Status: alpha.** It is being piloted at one school. Expect rough edges, and read the privacy
+> section before pointing it at real students.
+
+## Features
+
+- **Teacher dashboard** (web): sign in with Google, build and edit your own classes, see who is online.
+- **Live screen view**: thumbnails of the whole class; click a student to zoom. Only while a teacher
+  is watching.
+- **Push a URL** to every online student in a class.
+- **Lock screens** with a message. Locks expire on their own.
+- **Website rules** per class: allow-only or block lists, with automatic expiry. Students see a
+  "not available right now" page for anything disallowed.
+- **Google Admin directory sync** (read-only): import students and teachers from the organizational
+  units you choose. Teachers pick students from a searchable list instead of typing emails.
+- **Nightly database backups** with 14-day retention.
+
+## How it fits together
+
+```
+Teacher dashboard (web) --+
+                          +-- Server (Node + SQLite) -- WebSocket + REST
+Student extension --------+
+        ^
+Google Admin: force-install + policy
+```
+
+| Folder | What it is |
+|---|---|
+| `server/` | Node + TypeScript (Fastify, ws, SQLite). Also serves the dashboard from `server/public/`. |
+| `extension/` | Chrome Manifest V3 extension for student devices. |
+| `deploy/` | systemd service, backup job, and setup guides. |
+
+Teacher accounts are an allowlist: a school Google account alone is not enough. Admins are set in
+the server config, and teachers are added by an admin or imported from a directory OU you select.
+
+## Privacy and safety
+
+This software can show a teacher what is on a student's screen. Use it only on school-managed
+devices and accounts, get sign-off from your school or district (for example FERPA, CIPA and COPPA
+in the US), and tell students and families. By design:
+
+- Screen capture only runs while a teacher is actively watching a class the student belongs to.
+- Students see an on-screen notice while they are being watched.
+- Screens are relayed live and are never stored.
+- Locks and website rules expire automatically, and release if a device loses the server.
+- A teacher can only watch, lock, or restrict their own classes.
+
+### Extension permissions
+
+The extension asks for broad permissions because the features need them: `<all_urls>` and `tabs`
+(see and capture the current tab, and enforce website rules), `declarativeNetRequest` (block
+sites), `identity` and `identity.email` (know which student is signed in), `storage`, and `alarms`.
+If you publish it to the Chrome Web Store, you will need to justify each one; a private listing
+limited to your domain is the easiest route.
+
+## Quick start (development)
+
+Requires Node 22.13 or newer.
+
+```
+cd server
+npm install
+cp .env.example .env     # then edit it
+npm start
+```
+
+Open http://localhost:3000. With no `GOOGLE_CLIENT_ID` set, a password-less development login is
+enabled. Never run that way on a real server.
+
+To try the extension, open `chrome://extensions`, enable **Developer mode**, choose **Load
+unpacked**, and select the `extension` folder. Its options page lets you set the server address,
+the student key, and a test student email. On managed devices, Google Admin policy overrides the
+options page, so students can't change it.
+
+## Configuration
+
+Set these in `server/.env` (see `server/.env.example`).
+
+| Variable | Purpose |
+|---|---|
+| `ADMIN_EMAILS` | Comma-separated admin accounts. |
+| `ALLOWED_DOMAIN` | Only Google accounts on this domain can sign in. |
+| `GOOGLE_CLIENT_ID` | OAuth client ID for teacher sign-in. Leave blank only for local development. |
+| `STUDENT_KEY` | Shared secret the extension sends. Must match the policy in Google Admin. |
+| `COOKIE_SECURE` | Set `true` once the server is behind HTTPS. |
+| `GOOGLE_SERVICE_ACCOUNT_FILE`, `DIRECTORY_ADMIN_EMAIL` | Optional: enable the Google directory sync. |
+
+## Deploying
+
+- `deploy/DEPLOY.md`: first install on Ubuntu with a systemd service.
+- `deploy/DIRECTORY.md`: set up the read-only Google directory sync.
+- `deploy/classroom-backup.*` and `deploy/backup.mjs`: nightly SQLite backups.
+
+In production you need HTTPS in front of the app (for example a Cloudflare Tunnel), a Google OAuth
+client for teacher sign-in, and a Google Admin policy that force-installs the extension and
+supplies its server address and key.
+
+Never commit `.env`, the database, backups, or the Google service-account key. The `.gitignore`
+excludes them.
+
+## Roadmap
+
+- Stronger per-device identity for student connections.
+- Saved website lists, an "end class" button, and an action log.
+- CSV class-list import.
+- Container image.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
