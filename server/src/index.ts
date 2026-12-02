@@ -1,0 +1,415 @@
+import Fastify from "fastify";
+import cookie from "@fastify/cookie";
+import websocket from "@fastify/websocket";
+import fastifyStatic from "@fastify/static";
+import { createHash, timingSafeEqual } from "node:crypto";
+import { fileURLToPath } from "node:url";
+import path from "node:path";
+import type { WebSocket } from "ws";
+import { COOKIE, bootstrapAdmins, userFromToken } from "./auth.js";
+import {
+  classExists,
+  classIdsForStudent,
+  normEmail,
+  visibleStudentEmails,
+  watchableStudents,
+  type User,
+} from "./db.js";
+import { registerRoutes } from "./routes.js";
+import { startDirectoryScheduler } from "./directory.js";
+
+const PORT = Number(process.env.PORT ?? 3000);
+// Shared secret baked into the extension policy (Google Admin). Replaced by per-device auth later.
+const STUDENT_KEY = process.env.STUDENT_KEY ?? "dev-student";
+const sameKey = (a: unknown, b: string) => {
+  const x = createHash("sha256").update(String(a ?? "")).digest();
+  return timingSafeEqual(x, createHash("sha256").update(b).digest());
+};
+const MAX_FRAME_CHARS = 600_000;
+
+type MonitorMode = "off" | "thumb" | "full";
+
+interface Student {
+  deviceId: string;
+  email: string;
+  connectedAt: number;
+  socket: WebSocket;
+  monitor: MonitorMode;
+  lockKey: string; // what lock state this student's extension was last told ("" = unlocked, "?" = not told yet)
+  rulesKey: string; // same idea for website rules
+}
+
+interface TeacherConn {
+  user: User;
+  watchClassId: number | null;
+  watching: Set<string>; // student emails in the class being watched
+  focus: string | null; // student currently zoomed in on
+}
+
+const students = new Map<string, Student>();
+const teachers = new Map<WebSocket, TeacherConn>();
+
+// Screen locks by class id. In memory on purpose: a server restart releases every lock.
+interface LockInfo {
+  message: string;
+  by: string;
+  until: number;
+}
+const locks = new Map<number, LockInfo>();
+const LOCK_MAX_MS = 60 * 60 * 1000; // locks always expire so a forgotten lock can't strand a class
+const DEFAULT_LOCK_MSG = "Eyes up — your teacher has locked your screen.";
+
+// Website rules by class id (in memory; expire on their own like locks).
+interface RulesInfo {
+  mode: "allow" | "block";
+  sites: string[];
+  by: string;
+  until: number;
+}
+const rules = new Map<number, RulesInfo>();
+const RULES_MAX_MS = 2 * 60 * 60 * 1000;
+
+const send = (socket: WebSocket, msg: unknown) => {
+  if (socket.readyState === 1) socket.send(JSON.stringify(msg));
+};
+
+/** Online students this teacher is allowed to see (members of their classes; admins see all). */
+function presenceFor(user: User) {
+  const visible = visibleStudentEmails(user);
+  return [...students.values()]
+    .filter((s) => visible === "all" || visible.has(s.email))
+    .map(({ deviceId, email, connectedAt }) => ({ deviceId, email, connectedAt }));
+}
+
+const sendPresence = (socket: WebSocket, t: TeacherConn) =>
+  send(socket, { type: "presence", students: presenceFor(t.user) });
+
+const broadcastPresence = () => {
+  for (const [socket, t] of teachers) sendPresence(socket, t);
+};
+
+/**
+ * Privacy core: a student's extension only captures while a teacher is actively watching
+ * a class that student belongs to. Tell each student connection what mode it should be in.
+ */
+function recomputeMonitoring() {
+  for (const s of students.values()) {
+    let mode: MonitorMode = "off";
+    for (const t of teachers.values()) {
+      if (!t.watching.has(s.email)) continue;
+      mode = t.focus === s.email ? "full" : mode === "full" ? "full" : "thumb";
+    }
+    if (mode !== s.monitor) {
+      s.monitor = mode;
+      send(s.socket, { type: "monitor", mode });
+    }
+  }
+}
+
+/** Re-read the watched class from the DB (roster edits, deletes, ownership changes). */
+function refreshWatch(t: TeacherConn) {
+  if (t.watchClassId === null) return;
+  const list = watchableStudents(t.user, t.watchClassId);
+  if (!list) {
+    t.watchClassId = null;
+    t.watching = new Set();
+    t.focus = null;
+    return;
+  }
+  t.watching = new Set(list);
+  if (t.focus && !t.watching.has(t.focus)) t.focus = null;
+}
+
+/** Tell each student's extension whether it should be locked (only sends on change). */
+function recomputeLocks() {
+  for (const s of students.values()) {
+    if (!locks.size && !s.lockKey) continue;
+    let info: LockInfo | null = null;
+    for (const cid of classIdsForStudent(s.email)) {
+      const l = locks.get(cid);
+      if (l && (!info || l.until > info.until)) info = l;
+    }
+    const key = info ? `${info.until}|${info.message}` : "";
+    if (key === s.lockKey) continue;
+    s.lockKey = key;
+    send(
+      s.socket,
+      info ? { type: "lock", locked: true, message: info.message, by: info.by, until: info.until } : { type: "lock", locked: false },
+    );
+  }
+}
+
+/** Let each teacher's dashboard know which of their classes are locked. */
+function sendLocks(only?: [WebSocket, TeacherConn]) {
+  for (const [socket, t] of only ? [only] : teachers) {
+    const ids = [...locks.keys()].filter((id) => watchableStudents(t.user, id) !== null);
+    send(socket, { type: "locks", classIds: ids });
+  }
+}
+
+/** Same as recomputeLocks, for website rules. */
+function recomputeRules() {
+  for (const s of students.values()) {
+    if (!rules.size && !s.rulesKey) continue;
+    let info: RulesInfo | null = null;
+    for (const cid of classIdsForStudent(s.email)) {
+      const r = rules.get(cid);
+      if (r && (!info || r.until > info.until)) info = r;
+    }
+    const key = info ? `${info.mode}|${info.until}|${info.sites.join(",")}` : "";
+    if (key === s.rulesKey) continue;
+    s.rulesKey = key;
+    send(
+      s.socket,
+      info
+        ? { type: "rules", mode: info.mode, sites: info.sites, by: info.by, until: info.until }
+        : { type: "rules", mode: "off" },
+    );
+  }
+}
+
+function sendRulesState(only?: [WebSocket, TeacherConn]) {
+  for (const [socket, t] of only ? [only] : teachers) {
+    const out: Record<number, { mode: string; sites: string[] }> = {};
+    for (const [id, r] of rules) if (watchableStudents(t.user, id) !== null) out[id] = { mode: r.mode, sites: r.sites };
+    send(socket, { type: "rulesState", rules: out });
+  }
+}
+
+/** "https://www.YouTube.com/x, khanacademy.org" -> ["youtube.com", "khanacademy.org"] */
+function normSites(raw: unknown): string[] {
+  const parts = Array.isArray(raw) ? raw : String(raw ?? "").split(/[\s,;]+/);
+  const out = new Set<string>();
+  for (const p of parts) {
+    let s = String(p).trim().toLowerCase();
+    if (!s) continue;
+    if (!/^[a-z][a-z0-9+.-]*:\/\//.test(s)) s = "https://" + s;
+    try {
+      const host = new URL(s).hostname.replace(/^www\./, "");
+      if (/^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(host)) out.add(host);
+    } catch {
+      /* ignore junk */
+    }
+  }
+  return [...out].slice(0, 200);
+}
+
+function pruneLocks() {
+  let locksChanged = false;
+  for (const [id, l] of locks) {
+    if (l.until <= Date.now() || !classExists(id)) {
+      locks.delete(id);
+      locksChanged = true;
+    }
+  }
+  let rulesChanged = false;
+  for (const [id, r] of rules) {
+    if (r.until <= Date.now() || !classExists(id)) {
+      rules.delete(id);
+      rulesChanged = true;
+    }
+  }
+  if (locksChanged) {
+    recomputeLocks();
+    sendLocks();
+  }
+  if (rulesChanged) {
+    recomputeRules();
+    sendRulesState();
+  }
+}
+setInterval(pruneLocks, 15_000);
+
+const onRosterChange = () => {
+  for (const t of teachers.values()) refreshWatch(t);
+  broadcastPresence();
+  recomputeMonitoring();
+  pruneLocks();
+  recomputeLocks();
+  recomputeRules();
+};
+
+/** Accepts http/https only; returns a normalised URL or null. */
+function safeUrl(raw: unknown): string | null {
+  if (typeof raw !== "string") return null;
+  let s = raw.trim();
+  if (!s || s.length > 2000) return null;
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(s)) s = "https://" + s;
+  try {
+    const u = new URL(s);
+    return u.protocol === "https:" || u.protocol === "http:" ? u.toString() : null;
+  } catch {
+    return null;
+  }
+}
+
+function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
+  let m: any;
+  try {
+    m = JSON.parse(raw);
+  } catch {
+    return;
+  }
+  if (m.type === "watch") {
+    if (m.classId === null || m.classId === undefined) {
+      t.watchClassId = null;
+      t.watching = new Set();
+      t.focus = null;
+    } else {
+      const list = watchableStudents(t.user, Number(m.classId));
+      if (!list) return send(socket, { type: "error", error: "no access to that class" });
+      t.watchClassId = Number(m.classId);
+      t.watching = new Set(list);
+      t.focus = null;
+    }
+    recomputeMonitoring();
+  } else if (m.type === "focus") {
+    t.focus = typeof m.email === "string" && t.watching.has(normEmail(m.email)) ? normEmail(m.email) : null;
+    recomputeMonitoring();
+  } else if (m.type === "lock") {
+    const id = Number(m.classId);
+    if (watchableStudents(t.user, id) === null) return send(socket, { type: "error", error: "no access to that class" });
+    if (m.locked) {
+      locks.set(id, {
+        message: String(m.message ?? "").trim().slice(0, 200) || DEFAULT_LOCK_MSG,
+        by: t.user.name ?? t.user.email,
+        until: Date.now() + LOCK_MAX_MS,
+      });
+    } else {
+      locks.delete(id);
+    }
+    recomputeLocks();
+    sendLocks();
+  } else if (m.type === "rules") {
+    const id = Number(m.classId);
+    if (watchableStudents(t.user, id) === null) return send(socket, { type: "error", error: "no access to that class" });
+    if (m.mode === "off") {
+      rules.delete(id);
+    } else if (m.mode === "allow" || m.mode === "block") {
+      const sites = normSites(m.sites);
+      if (!sites.length) return send(socket, { type: "error", error: "add at least one website" });
+      rules.set(id, { mode: m.mode, sites, by: t.user.name ?? t.user.email, until: Date.now() + RULES_MAX_MS });
+    } else {
+      return send(socket, { type: "error", error: "unknown mode" });
+    }
+    recomputeRules();
+    sendRulesState();
+  } else if (m.type === "openUrl") {
+    const list = watchableStudents(t.user, Number(m.classId));
+    if (list === null) return send(socket, { type: "error", error: "no access to that class" });
+    const url = safeUrl(m.url);
+    if (!url) return send(socket, { type: "error", error: "enter a valid http(s) address" });
+    const inClass = new Set(list);
+    let count = 0;
+    for (const s of students.values()) {
+      if (!inClass.has(s.email)) continue;
+      send(s.socket, { type: "openUrl", url, by: t.user.name ?? t.user.email });
+      count++;
+    }
+    send(socket, { type: "sent", what: "openUrl", count, url });
+  }
+}
+
+bootstrapAdmins();
+
+// Never write the shared student key to the logs, even from older extensions that still send it in the URL.
+const redactUrl = (u: string) => u.replace(/([?&]key=)[^&]*/gi, "$1[redacted]");
+const app = Fastify({
+  logger: {
+    serializers: {
+      req: (r) => ({ method: r.method, url: redactUrl(r.url ?? ""), host: r.host, remoteAddress: r.ip, remotePort: r.socket?.remotePort }),
+    },
+  },
+});
+startDirectoryScheduler((m) => app.log.info(m));
+await app.register(cookie);
+await app.register(websocket, { options: { maxPayload: 1_000_000 } });
+await app.register(fastifyStatic, {
+  root: path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "public"),
+});
+
+registerRoutes(app, onRosterChange);
+
+app.get("/health", async () => ({ ok: true, students: students.size }));
+
+app.get("/ws/student", { websocket: true }, (socket, req) => {
+  const q = req.query as Record<string, string>;
+  // The key travels in the WebSocket subprotocol header ("classroom, <key>"), so it is not in the URL.
+  // The old ?key= form is still accepted so extensions that haven't updated yet keep working.
+  const offered = String(req.headers["sec-websocket-protocol"] ?? "").split(",").map((s) => s.trim());
+  const key = offered[0] === "classroom" && offered[1] ? offered[1] : q.key;
+  if (!sameKey(key, STUDENT_KEY) || !q.deviceId || !q.email) {
+    socket.close(4401, "unauthorized");
+    return;
+  }
+  const deviceId = q.deviceId;
+  students.get(deviceId)?.socket.close(4409, "replaced");
+  const student: Student = {
+    deviceId,
+    email: normEmail(q.email),
+    connectedAt: Date.now(),
+    socket,
+    monitor: "off",
+    // "?" = extension state unknown, so the first recompute always tells it explicitly. This is what
+    // releases a lock/rules the extension kept across a server restart that forgot them.
+    lockKey: "?",
+    rulesKey: "?",
+  };
+  students.set(deviceId, student);
+  broadcastPresence();
+  recomputeMonitoring(); // a class may already be being watched
+  recomputeLocks(); // ...or locked: a reloaded Chromebook is re-locked right away
+  recomputeRules(); // ...and gets its website rules back
+
+  socket.on("message", (data) => {
+    if (student.monitor === "off") return; // ignore frames nobody asked for
+    let m: any;
+    try {
+      m = JSON.parse(data.toString());
+    } catch {
+      return;
+    }
+    if (m.type !== "frame") return;
+    const image =
+      typeof m.image === "string" && m.image.length < MAX_FRAME_CHARS && m.image.startsWith("data:image/jpeg;base64,")
+        ? m.image
+        : null;
+    const out = {
+      type: "frame",
+      email: student.email,
+      image,
+      url: typeof m.url === "string" ? m.url.slice(0, 500) : "",
+      title: typeof m.title === "string" ? m.title.slice(0, 200) : "",
+      ts: Date.now(),
+    };
+    // Relay only; frames are never stored.
+    for (const [ts, t] of teachers) if (t.watching.has(student.email)) send(ts, out);
+  });
+
+  socket.on("close", () => {
+    if (students.get(deviceId)?.socket === socket) students.delete(deviceId);
+    broadcastPresence();
+  });
+});
+
+app.get("/ws/teacher", { websocket: true }, (socket, req) => {
+  // Browsers send the login cookie on same-origin WebSockets; reject cross-site pages.
+  const origin = req.headers.origin;
+  const user = userFromToken(req.cookies[COOKIE]);
+  if (!user || (origin && new URL(origin).host !== req.headers.host)) {
+    socket.close(4401, "unauthorized");
+    return;
+  }
+  const t: TeacherConn = { user, watchClassId: null, watching: new Set(), focus: null };
+  teachers.set(socket, t);
+  sendPresence(socket, t);
+  sendLocks([socket, t]);
+  sendRulesState([socket, t]);
+  socket.on("message", (data) => handleTeacherMessage(socket, t, data.toString()));
+  socket.on("close", () => {
+    teachers.delete(socket);
+    recomputeMonitoring(); // teacher left: stop capturing immediately
+  });
+});
+
+await app.listen({ port: PORT, host: "0.0.0.0" });

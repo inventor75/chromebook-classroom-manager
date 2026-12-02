@@ -1,0 +1,23 @@
+# secrets and runtime data: never commit
+.env
+*.env
+service-account*.json
+*.db
+*.db-shm
+*.db-wal
+*.db-journal
+backups/
+
+# dependencies and caches
+node_modules/
+.npm/
+
+# service-user shell dotfiles that live in this home folder
+.bash_logout
+.bashrc
+.profile
+.cache/
+
+# OS / editor
+.DS_Store
+*.log

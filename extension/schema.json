@@ -1,0 +1,7 @@
+{
+  "type": "object",
+  "properties": {
+    "serverUrl": { "type": "string", "title": "Server WebSocket URL, e.g. wss://classroom.school.org" },
+    "studentKey": { "type": "string", "title": "Shared student key", "sensitiveValue": true }
+  }
+}

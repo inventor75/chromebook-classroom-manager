@@ -1,0 +1,524 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Classroom Manager</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 0; color: #222; background: #f6f7f9; }
+    header { display: flex; justify-content: space-between; align-items: center; padding: .75rem 1.5rem; background: #fff; border-bottom: 1px solid #ddd; }
+    main { max-width: 960px; margin: 1.5rem auto; padding: 0 1rem; }
+    section { background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: 1rem 1.25rem; margin-bottom: 1.25rem; }
+    h2 { margin-top: 0; font-size: 1.1rem; }
+    input, textarea, button { font: inherit; padding: .4rem .6rem; }
+    textarea { width: 100%; box-sizing: border-box; min-height: 7rem; }
+    button { cursor: pointer; }
+    .row { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; margin-bottom: .5rem; }
+    .class { border: 1px solid #ddd; border-radius: 6px; padding: .5rem .75rem; margin-bottom: .5rem; }
+    .class summary { cursor: pointer; font-weight: 600; }
+    .dot { display: inline-block; width: .6rem; height: .6rem; border-radius: 50%; background: #bbb; margin-right: .35rem; }
+    .dot.on { background: #1a9d4b; }
+    .ous { max-height: 18rem; overflow: auto; border: 1px solid #ddd; border-radius: 6px; padding: .4rem .6rem; min-width: 18rem; }
+    .ous label { display: block; font-size: .9rem; white-space: nowrap; }
+    .picker { border: 1px solid #ddd; border-radius: 6px; padding: .4rem; margin: .4rem 0; }
+    .picker .results { max-height: 12rem; overflow: auto; margin-top: .3rem; }
+    .picker .results label { display: block; font-size: .9rem; }
+    .chips { display: flex; flex-wrap: wrap; gap: .35rem; margin: .5rem 0; }
+    .chip { border: 1px solid #ddd; border-radius: 99px; padding: .15rem .6rem; font-size: .85rem; }
+    .muted { color: #666; font-size: .9rem; }
+    .err { color: #b00020; }
+    .hidden { display: none; }
+    #login { max-width: 360px; margin: 6rem auto; text-align: center; }
+    #grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: .75rem; }
+    .tile { border: 1px solid #ddd; border-radius: 8px; overflow: hidden; cursor: pointer; background: #fafafa; }
+    .tile.offline { opacity: .45; cursor: default; }
+    .tile .shot { aspect-ratio: 16/10; background: #222; display: flex; align-items: center; justify-content: center; color: #aaa; font-size: .85rem; }
+    .tile img[hidden], .tile span[hidden] { display: none; }
+    .tile img { width: 100%; height: 100%; object-fit: contain; display: block; }
+    .tile .cap { padding: .35rem .5rem; font-size: .8rem; }
+    .tile .cap b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .tile .cap span { display: block; color: #666; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #zoom { position: fixed; inset: 0; background: rgba(0,0,0,.8); z-index: 10; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 1rem; color: #fff; }
+    #zoom.hidden { display: none; }
+    #zoom img { max-width: 95vw; max-height: 80vh; background: #222; }
+  </style>
+</head>
+<body>
+  <div id="login" class="hidden">
+    <h1>Classroom Manager</h1>
+    <div id="gbtn"></div>
+    <form id="devform" class="hidden">
+      <p class="muted">Development login (no Google configured)</p>
+      <input id="devemail" type="email" placeholder="email" required>
+      <button>Sign in</button>
+    </form>
+    <p id="loginerr" class="err"></p>
+  </div>
+
+  <div id="app" class="hidden">
+    <header>
+      <strong>Classroom Manager</strong>
+      <span><span id="who" class="muted"></span> <button id="logout">Sign out</button></span>
+    </header>
+    <main>
+      <section>
+        <h2>My classes</h2>
+        <form id="newclass" class="row">
+          <input id="cname" placeholder="Class name (e.g. Algebra 2)" required>
+          <input id="cperiod" placeholder="Period" size="6">
+          <input id="cowner" class="admin-only hidden" type="email" placeholder="Teacher email (blank = me)">
+          <button>Add class</button>
+        </form>
+        <div id="classes"></div>
+      </section>
+
+      <section id="live" class="hidden">
+        <h2>Class controls: <span id="livetitle"></span> <button id="stopwatch">Close</button></h2>
+        <div class="row">
+          <input id="lockmsg" placeholder="Lock message (optional)" size="36">
+          <button id="lockbtn">🔒 Lock screens</button>
+          <button id="unlockbtn">🔓 Unlock</button>
+          <strong id="lockstatus"></strong>
+        </div>
+        <div class="row">
+          <label for="rulemode"><strong>Websites:</strong></label>
+          <select id="rulemode">
+            <option value="off">No restrictions</option>
+            <option value="allow">Only allow these sites</option>
+            <option value="block">Block these sites</option>
+          </select>
+          <button id="rulebtn">Apply</button>
+          <strong id="rulestatus"></strong>
+        </div>
+        <div class="row">
+          <textarea id="rulesites" style="min-height:4rem" placeholder="One site per line, e.g.&#10;khanacademy.org&#10;docs.google.com"></textarea>
+        </div>
+        <div class="row">
+          <input id="pushurl" placeholder="Web address to open for everyone, e.g. khanacademy.org" size="48">
+          <button id="pushbtn">Open for class</button>
+          <span id="pushstatus" class="muted"></span>
+        </div>
+        <div class="row">
+          <button id="screens">Hide screens</button>
+          <span class="muted">Students see a notice on their screen while screens are shown. Never recorded. Click a tile to zoom.</span>
+        </div>
+        <div id="grid"></div>
+      </section>
+
+      <section id="adminpanel" class="hidden">
+        <h2>Teachers (admin)</h2>
+        <form id="newteacher" class="row">
+          <input id="temails" placeholder="teacher emails, comma or space separated" size="48" required>
+          <button>Add teachers</button>
+        </form>
+        <div id="users"></div>
+
+        <h2>Google directory sync (admin)</h2>
+        <p class="muted">Pick the org units to import. Checking a parent OU includes everything under it. Students become available in the class picker; teachers get teacher accounts (nobody is ever removed automatically).</p>
+        <p id="dirstate" class="muted"></p>
+        <div class="row" id="dirbtns">
+          <button id="dirload">Load OUs from Google</button>
+          <button id="dirsave" disabled>Save selection</button>
+          <button id="dirsync" disabled>Save &amp; sync now</button>
+        </div>
+        <div class="row" style="align-items:flex-start;gap:2rem">
+          <div><b>Import STUDENTS from</b><div id="stuous" class="ous"></div></div>
+          <div><b>Import TEACHERS from</b><div id="teaous" class="ous"></div></div>
+        </div>
+        <p id="dirmsg" class="muted"></p>
+      </section>
+      <p id="msg" class="err"></p>
+    </main>
+  </div>
+
+  <div id="zoom" class="hidden">
+    <div><b id="zname"></b> <span id="zurl" class="muted" style="color:#ccc"></span> <button id="zclose">Close</button></div>
+    <img id="zimg" alt="">
+  </div>
+
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <script>
+    const $ = (id) => document.getElementById(id);
+    let me = null, classes = [], online = new Set(), ws = null;
+
+    async function api(method, url, body) {
+      const r = await fetch(url, {
+        method,
+        headers: body ? { "Content-Type": "application/json" } : {},
+        body: body ? JSON.stringify(body) : undefined,
+      });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) throw Object.assign(new Error(data.error || r.statusText), { status: r.status });
+      return data;
+    }
+    const showErr = (e) => { $("msg").textContent = e ? e.message : ""; };
+    const el = (tag, props = {}, ...kids) => {
+      const n = Object.assign(document.createElement(tag), props);
+      n.append(...kids);
+      return n;
+    };
+
+    // ---------- login ----------
+    async function showLogin() {
+      $("app").classList.add("hidden");
+      $("login").classList.remove("hidden");
+      const cfg = await api("GET", "/api/config");
+      if (cfg.devLogin) $("devform").classList.remove("hidden");
+      if (cfg.googleClientId) {
+        const init = () => {
+          if (!window.google) return setTimeout(init, 200);
+          google.accounts.id.initialize({
+            client_id: cfg.googleClientId,
+            hd: cfg.allowedDomain || undefined,
+            callback: async (resp) => {
+              try { await api("POST", "/api/auth/google", { credential: resp.credential }); start(); }
+              catch (e) { $("loginerr").textContent = e.message; }
+            },
+          });
+          google.accounts.id.renderButton($("gbtn"), { theme: "outline", size: "large" });
+        };
+        init();
+      }
+    }
+    $("devform").onsubmit = async (e) => {
+      e.preventDefault();
+      try { await api("POST", "/api/auth/dev", { email: $("devemail").value }); start(); }
+      catch (err) { $("loginerr").textContent = err.message; }
+    };
+    $("logout").onclick = async () => { await api("POST", "/api/logout", {}); if (ws) ws.close(); location.reload(); };
+
+    // ---------- live presence ----------
+    function connectWs() {
+      const proto = location.protocol === "https:" ? "wss" : "ws";
+      ws = new WebSocket(`${proto}://${location.host}/ws/teacher`);
+      ws.onopen = () => { if (watching && screensOn) ws.send(JSON.stringify({ type: "watch", classId: watching.id })); };
+      ws.onmessage = (e) => {
+        const m = JSON.parse(e.data);
+        if (m.type === "presence") { online = new Set(m.students.map((s) => s.email)); renderClasses(); updateTiles(); }
+        else if (m.type === "frame") onFrame(m);
+        else if (m.type === "locks") { lockedIds = new Set(m.classIds); updateLockUi(); }
+        else if (m.type === "rulesState") { rulesById = m.rules; updateRulesUi(true); }
+        else if (m.type === "sent") $("pushstatus").textContent = `Opened on ${m.count} online student${m.count === 1 ? "" : "s"}.`;
+        else if (m.type === "error") { $("pushstatus").textContent = ""; showErr(new Error(m.error)); }
+      };
+      ws.onclose = () => setTimeout(() => me && connectWs(), 3000);
+    }
+
+    // ---------- live view ----------
+    let watching = null; // { id, name, students: [emails] }
+    let zoomEmail = null;
+    const frames = new Map();
+    const wsSend = (o) => ws && ws.readyState === 1 && ws.send(JSON.stringify(o));
+    const shortName = (email) => email.split("@")[0];
+
+    let screensOn = true, lockedIds = new Set();
+
+    function updateLockUi() {
+      if (!watching) return;
+      const locked = lockedIds.has(watching.id);
+      $("lockstatus").textContent = locked ? "🔒 Screens are LOCKED" : "";
+      $("lockbtn").disabled = locked;
+      $("unlockbtn").disabled = !locked;
+    }
+    let rulesById = {};
+    // fill = true copies the active rules into the form (when the panel opens or rules change elsewhere)
+    function updateRulesUi(fill) {
+      if (!watching) return;
+      const r = rulesById[watching.id];
+      $("rulestatus").textContent = r
+        ? (r.mode === "allow" ? `ACTIVE: only ${r.sites.length} allowed site(s)` : `ACTIVE: ${r.sites.length} blocked site(s)`)
+        : "";
+      if (fill && !(document.activeElement && document.activeElement.id === "rulesites")) {
+        $("rulemode").value = r ? r.mode : "off";
+        if (r) $("rulesites").value = r.sites.join("\n");
+      }
+    }
+    $("rulebtn").onclick = () => {
+      showErr();
+      wsSend({ type: "rules", classId: watching.id, mode: $("rulemode").value, sites: $("rulesites").value });
+    };
+    $("lockbtn").onclick = () => { showErr(); wsSend({ type: "lock", classId: watching.id, locked: true, message: $("lockmsg").value }); };
+    $("unlockbtn").onclick = () => wsSend({ type: "lock", classId: watching.id, locked: false });
+    $("pushbtn").onclick = () => {
+      showErr(); $("pushstatus").textContent = "";
+      const url = $("pushurl").value.trim();
+      if (url) wsSend({ type: "openUrl", classId: watching.id, url });
+    };
+    $("pushurl").addEventListener("keydown", (e) => { if (e.key === "Enter") $("pushbtn").click(); });
+    $("screens").onclick = () => {
+      screensOn = !screensOn;
+      $("screens").textContent = screensOn ? "Hide screens" : "Show screens";
+      $("grid").hidden = !screensOn;
+      if (!screensOn) closeZoom(false);
+      wsSend({ type: "watch", classId: screensOn ? watching.id : null });
+    };
+
+    function watchClass(c) {
+      watching = { id: c.id, name: c.name, students: c.students };
+      frames.clear();
+      screensOn = true; $("screens").textContent = "Hide screens"; $("grid").hidden = false;
+      $("pushstatus").textContent = ""; $("lockmsg").value = "";
+      wsSend({ type: "watch", classId: c.id });
+      $("rulemode").value = "off"; $("rulesites").value = "";
+      updateLockUi();
+      updateRulesUi(true);
+      buildGrid();
+      $("live").classList.remove("hidden");
+      $("live").scrollIntoView({ behavior: "smooth" });
+    }
+    function stopWatching() {
+      watching = null; closeZoom(false);
+      wsSend({ type: "watch", classId: null });
+      $("live").classList.add("hidden");
+    }
+    $("stopwatch").onclick = stopWatching;
+
+    function buildGrid() {
+      $("livetitle").textContent = watching.name;
+      const grid = $("grid");
+      grid.replaceChildren();
+      for (const email of watching.students) {
+        const img = el("img", { alt: "" }); img.hidden = true;
+        const shot = el("div", { className: "shot" }, el("span", { textContent: "waiting…" }), img);
+        const tile = el("div", { className: "tile" }, shot,
+          el("div", { className: "cap" }, el("b", { textContent: shortName(email), title: email }), el("span", { textContent: "" })));
+        tile.dataset.email = email;
+        tile.onclick = () => online.has(email) && openZoom(email);
+        grid.append(tile);
+      }
+      updateTiles();
+    }
+    function tileFor(email) { return [...document.querySelectorAll("#grid .tile")].find((t) => t.dataset.email === email); }
+    function updateTiles() {
+      if (!watching) return;
+      for (const t of document.querySelectorAll("#grid .tile")) {
+        const isOn = online.has(t.dataset.email);
+        t.classList.toggle("offline", !isOn);
+        if (!isOn) t.querySelector(".shot span").textContent = "offline";
+      }
+    }
+    function onFrame(m) {
+      if (!watching) return;
+      frames.set(m.email, m);
+      const t = tileFor(m.email);
+      if (t) {
+        const img = t.querySelector("img"), ph = t.querySelector(".shot span");
+        if (m.image) { img.src = m.image; img.hidden = false; ph.hidden = true; }
+        else { img.hidden = true; ph.hidden = false; ph.textContent = "(page can't be captured)"; }
+        t.querySelector(".cap span").textContent = m.title || m.url;
+      }
+      if (zoomEmail === m.email && m.image) { $("zimg").src = m.image; $("zurl").textContent = m.url; }
+    }
+    function openZoom(email) {
+      zoomEmail = email;
+      $("zname").textContent = email;
+      const f = frames.get(email);
+      $("zimg").src = f && f.image ? f.image : "";
+      $("zurl").textContent = f ? f.url : "";
+      $("zoom").classList.remove("hidden");
+      wsSend({ type: "focus", email });
+    }
+    function closeZoom(notify = true) {
+      zoomEmail = null;
+      $("zoom").classList.add("hidden");
+      if (notify) wsSend({ type: "focus", email: null });
+    }
+    $("zclose").onclick = () => closeZoom();
+    document.addEventListener("keydown", (e) => e.key === "Escape" && zoomEmail && closeZoom());
+
+    // ---------- classes ----------
+    async function loadClasses() {
+      classes = await api("GET", "/api/classes");
+      renderClasses();
+      if (watching) {
+        const c = classes.find((x) => x.id === watching.id);
+        if (!c) stopWatching(); else { watching.students = c.students; watching.name = c.name; buildGrid(); }
+      }
+    }
+
+    function renderClasses() {
+      const openIds = new Set([...document.querySelectorAll("#classes details[open]")].map((d) => d.dataset.id));
+      const editing = document.activeElement && document.activeElement.closest && document.activeElement.closest("#classes");
+      if (editing && /TEXTAREA|INPUT|SELECT/.test(document.activeElement.tagName)) return; // don't clobber typing
+      const root = $("classes");
+      root.replaceChildren();
+      if (!classes.length) root.append(el("p", { className: "muted", textContent: "No classes yet. Add one above." }));
+      for (const c of classes) {
+        const onlineCount = c.students.filter((s) => online.has(s)).length;
+        const d = el("details", { className: "class" });
+        d.dataset.id = c.id;
+        if (openIds.has(String(c.id))) d.open = true;
+        d.append(el("summary", {
+          textContent: `${c.period ? "Period " + c.period + " — " : ""}${c.name}  (${onlineCount}/${c.students.length} online)` +
+            (me.role === "admin" ? `  · ${c.owner_email}` : ""),
+        }));
+        const chips = el("div", { className: "chips" });
+        for (const s of c.students) {
+          chips.append(el("span", { className: "chip" }, el("span", { className: "dot" + (online.has(s) ? " on" : "") }), s));
+        }
+        const ta = el("textarea", { value: c.students.join("\n"), placeholder: "Student emails, one per line" });
+        const name = el("input", { value: c.name });
+        const period = el("input", { value: c.period || "", size: 6 });
+        const owner = el("input", { value: c.owner_email, type: "email" });
+        const save = el("button", { textContent: "Save", onclick: async () => {
+          try {
+            await api("PATCH", `/api/classes/${c.id}`, {
+              name: name.value, period: period.value, students: ta.value,
+              ...(me.role === "admin" ? { ownerEmail: owner.value } : {}),
+            });
+            showErr(); await loadClasses();
+          } catch (e) { showErr(e); }
+        }});
+        const watch = el("button", { textContent: "👁 Watch class", onclick: () => watchClass(c) });
+        const del = el("button", { textContent: "Delete class", onclick: async () => {
+          if (!confirm(`Delete "${c.name}"?`)) return;
+          try { await api("DELETE", `/api/classes/${c.id}`); await loadClasses(); } catch (e) { showErr(e); }
+        }});
+        d.append(chips,
+          el("div", { className: "row" }, name, period, ...(me.role === "admin" ? [owner] : [])),
+          buildPicker(ta), ta, el("div", { className: "row" }, watch, save, del));
+        root.append(d);
+      }
+    }
+
+    $("newclass").onsubmit = async (e) => {
+      e.preventDefault();
+      try {
+        await api("POST", "/api/classes", { name: $("cname").value, period: $("cperiod").value, ownerEmail: $("cowner").value });
+        $("cname").value = ""; $("cperiod").value = ""; showErr(); await loadClasses();
+      } catch (err) { showErr(err); }
+    };
+
+    // ---------- admin ----------
+    async function loadUsers() {
+      const users = await api("GET", "/api/users");
+      const root = $("users");
+      root.replaceChildren(...users.map((u) => el("div", { className: "row" },
+        el("span", { textContent: `${u.email} (${u.role})` }),
+        u.email === me.email ? "" : el("button", { textContent: "Remove", onclick: async () => {
+          try { await api("DELETE", `/api/users/${encodeURIComponent(u.email)}`); showErr(); loadUsers(); } catch (e) { showErr(e); }
+        }}))));
+    }
+    $("newteacher").onsubmit = async (e) => {
+      e.preventDefault();
+      try { await api("POST", "/api/users", { emails: $("temails").value }); $("temails").value = ""; showErr(); loadUsers(); }
+      catch (err) { showErr(err); }
+    };
+
+    // ---------- directory sync (admin) ----------
+    let dirOus = [], dirSel = { studentOus: new Set(), teacherOus: new Set() };
+    const fmtTime = (t) => new Date(t).toLocaleString();
+
+    function renderOuList(root, key) {
+      root.replaceChildren();
+      if (!dirOus.length) { root.append(el("span", { className: "muted", textContent: "Click “Load OUs from Google”." })); return; }
+      const sel = dirSel[key];
+      for (const o of dirOus) {
+        const depth = o.path.split("/").length - 2;
+        const cb = el("input", { type: "checkbox", checked: sel.has(o.path) });
+        cb.onchange = () => {
+          // a parent includes its children, so keep the boxes visually in step with that
+          for (const x of dirOus) if (x.path === o.path || x.path.startsWith(o.path + "/")) cb.checked ? sel.add(x.path) : sel.delete(x.path);
+          renderOuList(root, key);
+        };
+        const lab = el("label", { style: `padding-left:${depth * 1.2}rem` }, cb, " " + o.name);
+        lab.title = o.path;
+        root.append(lab);
+      }
+    }
+    function renderDirState(d) {
+      const st = d.status;
+      $("dirstate").textContent = !d.configured
+        ? "Not configured on the server yet: set GOOGLE_SERVICE_ACCOUNT_FILE in .env (see deploy/DIRECTORY.md)."
+        : st ? `Last sync ${fmtTime(st.at)}: ${st.ok ? `${st.students} students, ${st.teachers} teachers` : "FAILED — " + st.message}` : "Never synced.";
+      $("dirload").disabled = !d.configured;
+    }
+    async function loadDirSettings() {
+      const d = await api("GET", "/api/directory/settings");
+      dirSel = { studentOus: new Set(d.settings.studentOus), teacherOus: new Set(d.settings.teacherOus) };
+      renderDirState(d);
+      renderOuList($("stuous"), "studentOus"); renderOuList($("teaous"), "teacherOus");
+    }
+    $("dirload").onclick = async () => {
+      $("dirmsg").textContent = "Loading…";
+      try {
+        dirOus = await api("GET", "/api/directory/ous");
+        $("dirmsg").textContent = `${dirOus.length} org units found.`;
+        $("dirsave").disabled = $("dirsync").disabled = false;
+        renderOuList($("stuous"), "studentOus"); renderOuList($("teaous"), "teacherOus");
+      } catch (e) { $("dirmsg").textContent = ""; showErr(e); }
+    };
+    const saveDir = () => api("PUT", "/api/directory/settings", {
+      studentOus: [...dirSel.studentOus], teacherOus: [...dirSel.teacherOus],
+    });
+    $("dirsave").onclick = async () => {
+      try { await saveDir(); showErr(); $("dirmsg").textContent = "Selection saved."; } catch (e) { showErr(e); }
+    };
+    $("dirsync").onclick = async () => {
+      $("dirmsg").textContent = "Syncing…"; $("dirsync").disabled = true;
+      try {
+        await saveDir();
+        const r = await api("POST", "/api/directory/sync", {});
+        showErr(); $("dirmsg").textContent = `Done: ${r.students} students, ${r.teachers} teachers.`;
+        loadUsers(); loadDirSettings();
+      } catch (e) { $("dirmsg").textContent = ""; showErr(e); }
+      $("dirsync").disabled = false;
+    };
+
+    // ---------- student picker (inside each class) ----------
+    function buildPicker(ta) {
+      const box = el("div", { className: "picker" });
+      const search = el("input", { placeholder: "Search students by name or email", size: 32 });
+      const ouSel = el("select", {}, el("option", { value: "", textContent: "All grades / OUs" }));
+      const results = el("div", { className: "results muted", textContent: "Type to search, or pick a grade." });
+      const addSel = el("button", { type: "button", textContent: "Add checked", disabled: true });
+      const addAll = el("button", { type: "button", textContent: "Add all shown", disabled: true });
+      let shown = [];
+      api("GET", "/api/directory/ous-in-use").then((rows) => {
+        for (const r of rows) ouSel.append(el("option", { value: r.ou, textContent: `${r.ou} (${r.n})` }));
+      }).catch(() => {});
+      const addEmails = (emails) => {
+        const cur = new Set(ta.value.split(/[\s,;]+/).filter(Boolean).map((s) => s.toLowerCase()));
+        for (const e of emails) cur.add(e);
+        ta.value = [...cur].sort().join("\n");
+      };
+      let timer = null;
+      const run = async () => {
+        if (!search.value.trim() && !ouSel.value) { shown = []; results.className = "results muted"; results.textContent = "Type to search, or pick a grade."; addSel.disabled = addAll.disabled = true; return; }
+        const qs = new URLSearchParams({ q: search.value, ou: ouSel.value });
+        try { shown = await api("GET", "/api/directory/students?" + qs); } catch (e) { return showErr(e); }
+        results.className = "results";
+        results.replaceChildren(...(shown.length ? shown.map((s) => {
+          const cb = el("input", { type: "checkbox", value: s.email });
+          return el("label", {}, cb, ` ${s.name || s.email}  `, el("span", { className: "muted", textContent: s.email }));
+        }) : [el("span", { className: "muted", textContent: "No matches." })]));
+        addSel.disabled = addAll.disabled = !shown.length;
+      };
+      search.oninput = () => { clearTimeout(timer); timer = setTimeout(run, 250); };
+      ouSel.onchange = run;
+      addSel.onclick = () => addEmails([...results.querySelectorAll("input:checked")].map((c) => c.value));
+      addAll.onclick = () => addEmails(shown.map((s) => s.email));
+      box.append(el("div", { className: "row" }, search, ouSel, addSel, addAll), results,
+        el("div", { className: "muted", textContent: "Added students show in the box below — click Save to keep them." }));
+      return box;
+    }
+
+    // ---------- boot ----------
+    async function start() {
+      try { me = await api("GET", "/api/me"); } catch { return showLogin(); }
+      $("login").classList.add("hidden");
+      $("app").classList.remove("hidden");
+      $("who").textContent = `${me.email} (${me.role})`;
+      if (me.role === "admin") {
+        $("adminpanel").classList.remove("hidden");
+        document.querySelectorAll(".admin-only").forEach((n) => n.classList.remove("hidden"));
+        loadUsers();
+        loadDirSettings().catch(showErr);
+      }
+      await loadClasses();
+      connectWs();
+    }
+    start();
+  </script>
+</body>
+</html>

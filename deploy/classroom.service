@@ -1,0 +1,25 @@
+[Unit]
+Description=Classroom Manager server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=classroom
+Group=classroom
+WorkingDirectory=/opt/classroom/server
+Environment=NODE_ENV=production
+# npm start loads /opt/classroom/server/.env
+ExecStart=/usr/bin/npm start
+Restart=always
+RestartSec=3
+
+# Light hardening
+NoNewPrivileges=true
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/opt/classroom
+
+[Install]
+WantedBy=multi-user.target

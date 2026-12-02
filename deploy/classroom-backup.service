@@ -1,0 +1,10 @@
+[Unit]
+Description=Classroom Manager database backup
+
+[Service]
+Type=oneshot
+User=classroom
+Group=classroom
+ExecStart=/usr/bin/node /opt/classroom/deploy/backup.mjs /opt/classroom/server/classroom.db /opt/classroom/backups 14
+PrivateTmp=true
+NoNewPrivileges=true
