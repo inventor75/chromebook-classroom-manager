@@ -3,9 +3,30 @@
 Assumes HTTPS is provided in front of the app, for example a Cloudflare Tunnel, that serves your hostname
 (this guide uses `classroom.example.org`) and forwards to http://localhost:3000. Replace it with your own.
 
-This guide covers a first install. To update an existing install, replace only the code (`server/src`,
-`server/public`, `extension`, `deploy`) and restart the service. Never overwrite or delete `server/.env`,
-`server/*.db*`, `server/service-account.json` or `backups/`.
+This guide covers a first install. To update an existing install, use the updater (next section).
+Never overwrite or delete `server/.env`, `server/*.db*`, `server/service-account.json` or `backups/`.
+
+## Updating an existing install
+
+`deploy/update.sh` pulls the latest code from GitHub, backs up the database first, installs dependencies if
+they changed, type-checks, restarts the service, and waits for `/health`. If anything fails it restores the
+previous version automatically. It never touches `.env`, the database, the Google key or `backups/`.
+
+First time on a server that was installed by hand (not from git). Download the script, read it, then run it:
+```bash
+curl -fsSL https://raw.githubusercontent.com/inventor75/chromebook-classroom-manager/main/deploy/update.sh -o /tmp/update.sh
+less /tmp/update.sh
+sudo bash /tmp/update.sh --check     # shows which files differ from GitHub; changes nothing
+sudo bash /tmp/update.sh             # saves a copy of the current code, asks to confirm, then connects to GitHub
+```
+After that, every update is:
+```bash
+sudo /opt/classroom/deploy/update.sh --check     # optional: see what's coming
+sudo /opt/classroom/deploy/update.sh
+sudo /opt/classroom/deploy/update.sh --rollback  # undo the last update
+```
+The updater needs `git`, `curl` and Node 22.13+. It prints a note when the student extension changed:
+students get extension updates through the Chrome Web Store / Google Admin, not from this server.
 
 ## 1. Package on your PC (PowerShell)
 ```powershell
