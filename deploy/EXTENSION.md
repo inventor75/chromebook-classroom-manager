@@ -41,6 +41,18 @@ specific version (see Google's help article "Pin Chrome app or extension updates
 reviewed a new release. Extensions and servers update independently, so releases keep older and newer versions
 compatible (see `server/src/protocol.ts`).
 
+### Join codes: pin the icon, and how Chromebooks are identified
+Students join a class by clicking the extension's icon and typing the code the teacher shows. In Google Admin, set the
+extension to **Pin to browser toolbar** (Apps & extensions → the extension → "Pin to browser toolbar") so students
+don't have to find it under the puzzle piece.
+
+A *Chromebook code* ties the Chromebook itself to a class (from extension 0.8.0). The extension reads the Chromebook's
+Google Admin device ID, serial number, asset ID and location with the `enterprise.deviceAttributes` permission. Chrome
+only answers when the extension is force-installed by policy, the Chromebook is enrolled in your domain, and the
+signed-in student belongs to that same domain. Anywhere else (a personal Chromebook, a guest), a Chromebook code is
+refused with a message; student codes still work. The asset ID or location from Google Admin is used as the
+Chromebook's name until a teacher renames it (for example "Seat 12").
+
 ### Hide the policy page from students
 
 The policy contains your student key, and students can normally open `chrome://policy`. In Google Admin, block that page

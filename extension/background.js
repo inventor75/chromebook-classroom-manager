@@ -34,6 +34,29 @@ async function getDeviceId() {
   return id;
 }
 
+// Which Chromebook this is, from Google Admin (chrome.enterprise.deviceAttributes). It only works on a school-managed
+// Chromebook with this extension force-installed and a student from the school's own domain signed in; anywhere else
+// the answers are empty. Lets a teacher tie the Chromebooks in their room to a class with a join code.
+// Without a policy (a test machine) we use a made-up "local-" ID so the feature can still be tried.
+let hardware = null; // { id, serial, asset, loc }
+async function getHardware(cfg) {
+  if (hardware) return hardware;
+  const da = chrome.enterprise?.deviceAttributes;
+  const ask = (fn) =>
+    new Promise((resolve) => {
+      try {
+        da[fn]((v) => resolve(chrome.runtime.lastError ? "" : String(v || "")));
+      } catch {
+        resolve("");
+      }
+    });
+  let id = "", serial = "", asset = "", loc = "";
+  if (da) [id, serial, asset, loc] = await Promise.all(["getDirectoryDeviceId", "getDeviceSerialNumber", "getDeviceAssetId", "getDeviceAnnotatedLocation"].map(ask));
+  if (!id && !cfg.managed) id = "local-" + (await getDeviceId());
+  hardware = { id, serial, asset, loc };
+  return hardware;
+}
+
 async function connect() {
   if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
   const cfg = await getConfig();
@@ -61,14 +84,22 @@ async function connect() {
   const group = typeof cfg.group === "string" ? cfg.group.slice(0, 100) : "";
   // `proto` and `ext` tell the server which version of this conversation we speak and which extension build this is,
   // so servers and extensions on different versions keep working together (see server/src/protocol.ts).
-  const url = `${cfg.serverUrl}/ws/student?deviceId=${encodeURIComponent(deviceId)}&email=${encodeURIComponent(email)}&group=${encodeURIComponent(group)}&proto=${PROTOCOL}&ext=${encodeURIComponent(chrome.runtime.getManifest().version)}`;
+  const hw = await getHardware(cfg);
+  const q = new URLSearchParams({ deviceId, email, group, proto: PROTOCOL, ext: chrome.runtime.getManifest().version });
+  if (hw.id) for (const [k, v] of Object.entries({ hw: hw.id, serial: hw.serial, asset: hw.asset, loc: hw.loc })) if (v) q.set(k, v.slice(0, 200));
+  const url = `${cfg.serverUrl}/ws/student?${q}`;
   if (!/^[A-Za-z0-9._~+-]+$/.test(cfg.studentKey ?? "")) return; // would be rejected by the browser anyway
   const sock = new WebSocket(url, ["classroom", cfg.studentKey]);
   ws = sock;
-  sock.onopen = () => (lastSeen = Date.now());
+  sock.onopen = () => {
+    lastSeen = Date.now();
+    connectedEmail = email;
+  };
   sock.onmessage = (e) => handleCommand(JSON.parse(e.data));
   sock.onclose = () => {
     if (ws === sock) ws = null;
+    connectedEmail = "";
+    for (const [id, p] of pendingJoins) p({ ok: false, error: "Lost the connection to the classroom server. Try again." }), pendingJoins.delete(id);
     setMode("off");
   };
 }
@@ -84,6 +115,29 @@ function handleCommand(msg) {
   else if (msg.type === "rules") setRules(msg);
   else if (msg.type === "announce") showAnnouncement(msg);
   else if (msg.type === "closeTabs") closeTabs(msg.tabIds);
+  else if (msg.type === "joinResult") pendingJoins.get(msg.id)?.(msg), pendingJoins.delete(msg.id);
+}
+
+// ---------- join a class with a code (typed in the toolbar popup) ----------
+// The server decides what the code does: a student code adds this student to the class, a Chromebook code adds this
+// Chromebook (whoever uses it later shows up in that class).
+let connectedEmail = "";
+let joinSeq = 0;
+const pendingJoins = new Map(); // request id -> function that answers the popup
+function joinClass(code) {
+  return new Promise((resolve) => {
+    if (!ws || ws.readyState !== WebSocket.OPEN) {
+      connect();
+      return resolve({ ok: false, error: "Not connected to the classroom server yet. Wait a few seconds and try again." });
+    }
+    const id = ++joinSeq;
+    pendingJoins.set(id, resolve);
+    ws.send(JSON.stringify({ type: "join", id, code: String(code).slice(0, 20) }));
+    setTimeout(() => {
+      if (!pendingJoins.delete(id)) return;
+      resolve({ ok: false, error: "The server didn't answer. It may need an update before codes work." });
+    }, 10_000);
+  });
 }
 
 // ---------- website rules ----------
@@ -366,8 +420,24 @@ async function broadcastMode() {
   for (const t of tabs) chrome.tabs.sendMessage(t.id, { type: "mode", mode }).catch(() => {});
 }
 
+const POPUP_URL = chrome.runtime.getURL("popup.html");
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === "getMode") sendResponse({ mode });
+  else if (sender.id === chrome.runtime.id && (sender.url || "").startsWith(POPUP_URL)) {
+    // The toolbar popup: what to show, and joining a class.
+    if (msg.type === "status") {
+      getConfig().then(async (cfg) => {
+        const hw = await getHardware(cfg);
+        sendResponse({ connected: !!ws && ws.readyState === WebSocket.OPEN, email: connectedEmail, mode,
+          identified: !!hw.id, managed: !!cfg.managed, version: chrome.runtime.getManifest().version });
+      });
+      return true; // answer comes later
+    }
+    if (msg.type === "join") {
+      joinClass(msg.code).then(sendResponse);
+      return true;
+    }
+  }
   // The blocked page tells us which site it replaced; pass it on so the teacher sees who tried what.
   else if (msg.type === "blocked" && sender.id === chrome.runtime.id && (sender.url || "").startsWith(BLOCKED_PAGE)) {
     if (rulesState && ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "blocked", url: String(msg.url).slice(0, 500) }));

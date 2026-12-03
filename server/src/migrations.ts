@@ -114,4 +114,42 @@ CREATE INDEX idx_activity_at ON activity_log (at);
 CREATE INDEX idx_activity_class ON activity_log (class_id, at);
 `),
   },
+  {
+    version: 5,
+    name: "Chromebooks in classes, and join codes",
+    // devices: every Chromebook the extension has identified (Google Admin's device ID, or "local-..." on an
+    // unmanaged test machine), with what Google Admin knows about it and a name a teacher can give it.
+    // class_devices: Chromebooks tied to a class ("whoever is on these, this class can see them").
+    // join_codes: short codes a teacher puts up; typed into the extension, they add the student (kind 'students')
+    // or the Chromebook (kind 'devices') to the class. One code per class and kind at a time.
+    up: (db) =>
+      db.exec(`
+CREATE TABLE devices (
+  device_id  TEXT PRIMARY KEY,
+  name       TEXT,
+  serial     TEXT,
+  asset_id   TEXT,
+  location   TEXT,
+  last_email TEXT,
+  first_seen INTEGER NOT NULL,
+  last_seen  INTEGER NOT NULL
+);
+CREATE TABLE class_devices (
+  class_id  INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+  device_id TEXT NOT NULL,
+  added_at  INTEGER NOT NULL,
+  PRIMARY KEY (class_id, device_id)
+);
+CREATE INDEX idx_classdev_device ON class_devices (device_id);
+CREATE TABLE join_codes (
+  code       TEXT PRIMARY KEY,
+  class_id   INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+  kind       TEXT NOT NULL CHECK (kind IN ('students', 'devices')),
+  created_by TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  UNIQUE (class_id, kind)
+);
+`),
+  },
 ];

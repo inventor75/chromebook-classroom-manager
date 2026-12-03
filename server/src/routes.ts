@@ -48,7 +48,24 @@ import {
   type User,
 } from "./db.js";
 
+import {
+  activeJoinCodes,
+  canManageDevice,
+  classDevices,
+  createJoinCode,
+  getDevice,
+  removeDeviceFromClass,
+  renameDevice,
+  stopJoinCode,
+  type JoinKind,
+} from "./devices.js";
+
 const clean = (s: unknown, max = 100) => String(s ?? "").trim().slice(0, max);
+
+/** A class as the dashboard sees it: students, Chromebooks tied to it, and join codes that still work. */
+const withMembers = (c: ClassRow) => ({ ...classWithStudents(c), devices: classDevices(c.id), codes: activeJoinCodes(c.id) });
+const loadClass = (id: number) =>
+  db.prepare("SELECT id, name, period, owner_email FROM classes WHERE id = ?").get(id) as unknown as ClassRow | undefined;
 
 function canEdit(user: User, c: ClassRow) {
   return user.role === "admin" || c.owner_email === user.email;
@@ -175,7 +192,7 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
             .prepare("SELECT id, name, period, owner_email FROM classes WHERE owner_email = ? ORDER BY period, name")
             .all(u.email)
     ) as unknown as ClassRow[];
-    return rows.map(classWithStudents);
+    return rows.map(withMembers);
   });
 
   app.post("/api/classes", { preHandler: requireUser }, async (req, reply) => {
@@ -195,7 +212,7 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
     onRosterChange();
     logActivity({ actor: u.email, action: "class-create", classId: id, target: owner !== u.email ? `owner ${owner}` : "" });
     const row = db.prepare("SELECT id, name, period, owner_email FROM classes WHERE id = ?").get(id) as unknown as ClassRow;
-    return classWithStudents(row);
+    return withMembers(row);
   });
 
   app.patch("/api/classes/:id", { preHandler: requireUser }, async (req, reply) => {
@@ -219,7 +236,14 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
     if (name !== c.name) changes.push(`renamed from "${c.name}"`);
     if (owner !== c.owner_email) changes.push(`owner ${c.owner_email} → ${owner}`);
     if (b.students !== undefined) {
-      const after = parseEmails(b.students);
+      // With studentsBefore (what the teacher's page showed), only the teacher's own additions and removals are
+      // applied, so a student who joined with a code while the page was open isn't dropped by Save.
+      let after = parseEmails(b.students);
+      if (b.studentsBefore !== undefined) {
+        const shown = new Set(parseEmails(b.studentsBefore));
+        const wanted = new Set(after);
+        after = [...new Set([...[...before].filter((e) => wanted.has(e) || !shown.has(e)), ...after])];
+      }
       setClassStudents(id, after);
       const added = after.filter((e) => !before.has(e)).length;
       const removed = [...before].filter((e) => !after.includes(e)).length;
@@ -227,7 +251,7 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
     }
     onRosterChange();
     if (changes.length) logActivity({ actor: u.email, action: "class-edit", classId: id, detail: changes.join("; ") });
-    return classWithStudents({ id, name, period, owner_email: owner });
+    return withMembers({ id, name, period, owner_email: owner });
   });
 
   app.delete("/api/classes/:id", { preHandler: requireUser }, async (req, reply) => {
@@ -239,6 +263,50 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
     db.prepare("DELETE FROM classes WHERE id = ?").run(id);
     onRosterChange();
     return { ok: true };
+  });
+
+  // ---- join codes and Chromebooks in a class ----
+  const kindOf = (k: unknown): JoinKind | null => (k === "students" || k === "devices" ? k : null);
+  app.post("/api/classes/:id/join-code", { preHandler: requireUser }, async (req, reply) => {
+    const u = req.user!;
+    const c = loadClass(Number((req.params as any).id));
+    if (!c || !canEdit(u, c)) return reply.code(404).send({ error: "class not found" });
+    const kind = kindOf((req.body as any)?.kind);
+    if (!kind) return reply.code(400).send({ error: "kind must be students or devices" });
+    const code = createJoinCode(c.id, kind, u.email);
+    logActivity({ actor: u.email, action: "join-code", classId: c.id, target: kind === "devices" ? "Chromebook code" : "student code" });
+    return code;
+  });
+  app.delete("/api/classes/:id/join-code/:kind", { preHandler: requireUser }, async (req, reply) => {
+    const u = req.user!;
+    const c = loadClass(Number((req.params as any).id));
+    if (!c || !canEdit(u, c)) return reply.code(404).send({ error: "class not found" });
+    const kind = kindOf((req.params as any).kind);
+    if (!kind) return reply.code(400).send({ error: "kind must be students or devices" });
+    stopJoinCode(c.id, kind);
+    return { ok: true };
+  });
+  app.delete("/api/classes/:id/devices/:deviceId", { preHandler: requireUser }, async (req, reply) => {
+    const u = req.user!;
+    const c = loadClass(Number((req.params as any).id));
+    if (!c || !canEdit(u, c)) return reply.code(404).send({ error: "class not found" });
+    const deviceId = String((req.params as any).deviceId);
+    const label = getDevice(deviceId)?.label ?? deviceId;
+    if (!removeDeviceFromClass(c.id, deviceId)) return reply.code(404).send({ error: "that Chromebook isn't in this class" });
+    onRosterChange();
+    logActivity({ actor: u.email, action: "device-remove", classId: c.id, target: label });
+    return { ok: true };
+  });
+  app.patch("/api/devices/:deviceId", { preHandler: requireUser }, async (req, reply) => {
+    const u = req.user!;
+    const deviceId = String((req.params as any).deviceId);
+    if (!canManageDevice(u, deviceId)) return reply.code(404).send({ error: "Chromebook not found" });
+    const before = getDevice(deviceId)!.label;
+    renameDevice(deviceId, (req.body as any)?.name);
+    const after = getDevice(deviceId)!;
+    if (after.label !== before) logActivity({ actor: u.email, action: "device-rename", target: after.label, detail: `was "${before}"` });
+    onRosterChange();
+    return after;
   });
 
   // ---- students teachers can pick from (seen on a Chromebook and/or imported from Google) ----

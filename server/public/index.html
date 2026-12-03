@@ -68,6 +68,21 @@
     .scrollbox { max-height: 32rem; overflow: auto; border: 1px solid #ddd; border-radius: 6px; }
     .toc a { margin-right: .75rem; }
     h2.sub { margin-top: 1.5rem; }
+    .chip button { border: 0; background: none; cursor: pointer; padding: 0 .15rem; font-size: .8rem; color: #555; }
+    .members h4 { margin: .6rem 0 .1rem; font-size: .9rem; }
+    .codes { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: .4rem 0; }
+    .codebox { border: 1px dashed #1a5fb4; border-radius: 6px; padding: .2rem .5rem; background: #f3f8ff; }
+    .codebox b { font-family: ui-monospace, monospace; font-size: 1.1rem; letter-spacing: .06em; }
+    .tile.empty .shot span { font-size: .8rem; }
+    #codeview { position: fixed; inset: 0; background: #fff; z-index: 11; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 1rem; overflow: auto; }
+    #codeview.hidden { display: none; }
+    #cvclass { font-size: 2rem; font-weight: 600; margin: 0; }
+    #cvkind { font-size: 1.3rem; color: #444; margin: .25rem 0 0; }
+    #cvcode { font: 700 min(16vw, 9rem)/1.1 ui-monospace, monospace; letter-spacing: .08em; margin: 1.5rem 0; color: #1a5fb4; }
+    #cvcode.expired { color: #aaa; text-decoration: line-through; }
+    #cvsteps { font-size: 1.25rem; text-align: left; line-height: 1.6; }
+    #cvjoined { max-width: 60rem; color: #1e6b31; }
+    #cvclose { position: absolute; top: 1rem; right: 1rem; }
   </style>
 </head>
 <body>
@@ -381,6 +396,22 @@
       <img id="zimg" alt="">
       <div id="ztabs"></div>
     </div>
+  </div>
+
+  <!-- A join code, big enough to put on the projector. -->
+  <div id="codeview" class="hidden">
+    <button id="cvclose">Close</button>
+    <p id="cvclass"></p>
+    <p id="cvkind"></p>
+    <div id="cvcode"></div>
+    <ol id="cvsteps">
+      <li>On the Chromebook, click the <b>Classroom Manager</b> icon at the top right<br><span class="muted">(if you don't see it, click the puzzle piece first)</span>.</li>
+      <li>Type the code above and click <b>Join</b>.</li>
+    </ol>
+    <p id="cvnote" class="muted"></p>
+    <p id="cvuntil" class="muted"></p>
+    <p id="cvjoined"></p>
+    <p><button id="cvstop">Stop this code</button></p>
   </div>
 
   <script src="/app.js"></script>

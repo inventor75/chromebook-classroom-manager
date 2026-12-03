@@ -114,8 +114,12 @@ Docker:
 - [x] "End class" button, activity log (Settings), act on selected students, pop-up messages to students.
 - [x] Extension 0.7.0: every open tab listed in the zoom view, close tabs (one, or all web tabs), alerts when a
       student reaches a blocked site. Admin area split into Users and Settings.
+- [x] Join codes (extension 0.8.0): a student code adds the student; a Chromebook code ties that Chromebook to the
+      class (device ID from `chrome.enterprise.deviceAttributes`), so whoever uses it shows up there. A Chromebook can
+      be in several classes. Class lists from a CSV file.
 - [ ] Saved website lists ("scenes") and timed focus sessions.
-- [ ] Class periods / schedule; cart (device) classes from `chrome.enterprise.deviceAttributes`.
+- [ ] Class periods / schedule.
+- [ ] Optional: list every Chromebook the server knows (Settings), and import names/rooms from Google Admin.
 - [ ] Co-teachers and substitutes; monitoring only during school hours.
 - [ ] UI refresh, logo and icons (16/48/128), store screenshots.
 - [ ] Privacy policy page; optional Chrome Web Store listing.

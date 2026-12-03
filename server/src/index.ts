@@ -28,6 +28,15 @@ import { SERVER_PROTOCOL, isSupportedProtocol, parseExtVersion, parseProtocol } 
 import { extensionDistDir } from "./paths.js";
 import { startBackupScheduler } from "./backup.js";
 import { describeStudents, logActivity, startActivityPruning } from "./activity.js";
+import {
+  classDeviceIds,
+  classIdsForDevice,
+  cleanDeviceId,
+  deviceIdsVisibleTo,
+  getDevice,
+  recordDevice,
+  redeemJoinCode,
+} from "./devices.js";
 
 const PORT = Number(getConfig("PORT", "3000"));
 const sameKey = (a: unknown, b: string) => {
@@ -39,7 +48,8 @@ const MAX_FRAME_CHARS = 600_000;
 type MonitorMode = "off" | "thumb" | "full";
 
 interface Student {
-  deviceId: string;
+  deviceId: string; // the extension's own random ID for this Chromebook profile (one connection each)
+  hw: string; // Google Admin's device ID for the Chromebook ("" if unknown); ties it to classes by hardware
   email: string;
   connectedAt: number;
   socket: WebSocket;
@@ -51,6 +61,7 @@ interface Student {
   rulesClassId: number | null; // the class whose website rules this student is under right now
   blockedSeen: Map<string, number>; // site -> last time a blocked visit was reported (stops a flood of alerts)
   blockedTimes: number[]; // recent blocked reports, to cap them per minute
+  joinTimes: number[]; // recent join-code tries, to stop guessing
 }
 
 /** True if the student's extension is at least `min` (e.g. "0.7.0"). Unknown versions count as old. */
@@ -103,12 +114,43 @@ const send = (socket: WebSocket, msg: unknown) => {
   if (socket.readyState === 1) socket.send(JSON.stringify(msg));
 };
 
-/** Online students this teacher is allowed to see (members of their classes; admins see all). */
+/**
+ * Who a teacher may see: students in their classes, plus whoever is on a Chromebook tied to one of their classes.
+ * Admins see everyone. Returns a test to run on each connected student.
+ */
+function visibilityFor(user: User) {
+  const emails = visibleStudentEmails(user);
+  const devices = deviceIdsVisibleTo(user);
+  return (s: Student) => emails === "all" || emails.has(s.email) || (!!s.hw && devices !== "all" && devices.has(s.hw));
+}
+
+/** Online students this teacher is allowed to see. `hw` lets the dashboard show which Chromebook they're on. */
 function presenceFor(user: User) {
-  const visible = visibleStudentEmails(user);
+  const canSee = visibilityFor(user);
   return [...students.values()]
-    .filter((s) => visible === "all" || visible.has(s.email))
-    .map(({ deviceId, email, connectedAt }) => ({ deviceId, email, connectedAt }));
+    .filter(canSee)
+    .map(({ deviceId, hw, email, connectedAt }) => ({ deviceId, hw, email, connectedAt }));
+}
+
+/**
+ * Everyone in a class right now: its students (by email) plus whoever is signed in on its Chromebooks.
+ * Null if this user can't watch the class.
+ */
+function classMembers(user: User, classId: number): string[] | null {
+  const list = watchableStudents(user, classId);
+  if (!list) return null;
+  const devices = classDeviceIds(classId);
+  if (!devices.size) return list;
+  const out = new Set(list);
+  for (const s of students.values()) if (s.hw && devices.has(s.hw)) out.add(s.email);
+  return [...out];
+}
+
+/** Every class a connected student is in: by their email and by the Chromebook they're on. */
+function classIdsFor(s: Student): number[] {
+  const ids = classIdsForStudent(s.email);
+  if (!s.hw) return ids;
+  return [...new Set([...ids, ...classIdsForDevice(s.hw)])];
 }
 
 const sendPresence = (socket: WebSocket, t: TeacherConn) =>
@@ -139,7 +181,7 @@ function recomputeMonitoring() {
 /** Re-read the watched class from the DB (roster edits, deletes, ownership changes). */
 function refreshWatch(t: TeacherConn) {
   if (t.watchClassId === null) return;
-  const list = watchableStudents(t.user, t.watchClassId);
+  const list = classMembers(t.user, t.watchClassId);
   if (!list) {
     t.watchClassId = null;
     t.watching = new Set();
@@ -155,7 +197,7 @@ function recomputeLocks() {
   for (const s of students.values()) {
     if (!locks.size && !studentLocks.size && !s.lockKey) continue;
     let info: LockInfo | null = studentLocks.get(s.email) ?? null;
-    for (const cid of locks.size ? classIdsForStudent(s.email) : []) {
+    for (const cid of locks.size ? classIdsFor(s) : []) {
       const l = locks.get(cid);
       if (l && (!info || l.until > info.until)) info = l;
     }
@@ -189,7 +231,7 @@ function recomputeRules() {
     if (!rules.size && !s.rulesKey) continue;
     let info: RulesInfo | null = null;
     s.rulesClassId = null;
-    for (const cid of classIdsForStudent(s.email)) {
+    for (const cid of classIdsFor(s)) {
       const r = rules.get(cid);
       if (r && (!info || r.until > info.until)) (info = r), (s.rulesClassId = cid);
     }
@@ -299,7 +341,7 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
       t.watching = new Set();
       t.focus = null;
     } else {
-      const list = watchableStudents(t.user, Number(m.classId));
+      const list = classMembers(t.user, Number(m.classId));
       if (!list) return send(socket, { type: "error", error: "no access to that class" });
       t.watchClassId = Number(m.classId);
       t.watching = new Set(list);
@@ -401,7 +443,7 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
  */
 function targets(socket: WebSocket, t: TeacherConn, m: any) {
   const classId = Number(m.classId);
-  const list = watchableStudents(t.user, classId);
+  const list = classMembers(t.user, classId);
   if (list === null) {
     send(socket, { type: "error", error: "no access to that class" });
     return null;
@@ -465,10 +507,29 @@ function onBlocked(s: Student, rawUrl: unknown) {
   if (s.blockedSeen.size > 200) s.blockedSeen.clear();
   logActivity({ actor: s.email, action: "blocked-site", classId: s.rulesClassId, target: host, detail: url });
   const out = { type: "blocked", email: s.email, host, url, at: now, classId: s.rulesClassId };
-  for (const [ts, t] of teachers) {
-    const visible = visibleStudentEmails(t.user);
-    if (visible === "all" || visible.has(s.email)) send(ts, out);
-  }
+  for (const [ts, t] of teachers) if (visibilityFor(t.user)(s)) send(ts, out);
+}
+
+/**
+ * A student typed a join code into the extension's popup. Adds them, or the Chromebook they're on, to the class,
+ * answers the extension, and tells the class's teachers so their page updates.
+ */
+function onJoin(s: Student, m: any) {
+  const reply = (r: object) => send(s.socket, { type: "joinResult", id: m.id, ...r });
+  const now = Date.now();
+  s.joinTimes = s.joinTimes.filter((x) => now - x < 60_000);
+  if (s.joinTimes.length >= 5) return reply({ ok: false, error: "Too many tries. Wait a minute, then try again." });
+  s.joinTimes.push(now);
+  const r = redeemJoinCode(m.code, { email: s.email, deviceId: s.hw }, now);
+  if (!r.ok) return reply(r);
+  const device = r.kind === "devices" ? getDevice(s.hw) : null;
+  reply({ ok: true, kind: r.kind, className: r.className, already: r.already, device: device?.label ?? "" });
+  if (r.already) return;
+  logActivity({ actor: s.email, action: "joined", classId: r.classId,
+    target: r.kind === "devices" ? `Chromebook ${device?.label ?? s.hw}` : s.email });
+  onRosterChange();
+  const out = { type: "joined", classId: r.classId, kind: r.kind, email: s.email, device: device?.label ?? "" };
+  for (const [ts, t] of teachers) if (watchableStudents(t.user, r.classId) !== null) send(ts, out);
 }
 
 bootstrapAdmins();
@@ -574,6 +635,9 @@ app.get("/ws/student", { websocket: true }, (socket, req) => {
     return;
   }
   const deviceId = q.deviceId;
+  // Google Admin's ID for this Chromebook (extension 0.8.0+ on a managed Chromebook), plus what Admin knows about it.
+  const hw = cleanDeviceId(q.hw);
+  if (hw) recordDevice(hw, { serial: q.serial, assetId: q.asset, location: q.loc, email: q.email });
   // Which conversation version the extension speaks (see protocol.ts). Very old extensions send nothing = 1.
   const proto = parseProtocol(q.proto);
   if (!isSupportedProtocol(proto)) {
@@ -585,6 +649,7 @@ app.get("/ws/student", { websocket: true }, (socket, req) => {
   students.get(deviceId)?.socket.close(4409, "replaced");
   const student: Student = {
     deviceId,
+    hw,
     email: normEmail(q.email),
     connectedAt: Date.now(),
     socket,
@@ -598,9 +663,11 @@ app.get("/ws/student", { websocket: true }, (socket, req) => {
     rulesClassId: null,
     blockedSeen: new Map(),
     blockedTimes: [],
+    joinTimes: [],
   };
   students.set(deviceId, student);
   send(socket, { type: "hello", protocol: SERVER_PROTOCOL }); // lets a newer extension adapt to an older server
+  if (hw) for (const t of teachers.values()) refreshWatch(t); // on a classroom's Chromebook: now part of that class
   broadcastPresence();
   recomputeMonitoring(); // a class may already be being watched
   recomputeLocks(); // ...or locked: a reloaded Chromebook is re-locked right away
@@ -614,6 +681,7 @@ app.get("/ws/student", { websocket: true }, (socket, req) => {
       return;
     }
     if (m.type === "blocked") return onBlocked(student, m.url);
+    if (m.type === "join") return onJoin(student, m);
     if (m.type !== "frame" || student.monitor === "off") return; // ignore frames nobody asked for
     const image =
       typeof m.image === "string" && m.image.length < MAX_FRAME_CHARS && m.image.startsWith("data:image/jpeg;base64,")
@@ -634,7 +702,9 @@ app.get("/ws/student", { websocket: true }, (socket, req) => {
 
   socket.on("close", () => {
     if (students.get(deviceId)?.socket === socket) students.delete(deviceId);
+    if (hw) for (const t of teachers.values()) refreshWatch(t);
     broadcastPresence();
+    if (hw) recomputeMonitoring();
   });
 });
 

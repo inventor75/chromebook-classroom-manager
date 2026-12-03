@@ -20,6 +20,10 @@ can visit during class. The server runs on hardware you control.
   "not available right now" page for anything disallowed.
 - **Google Admin directory sync** (read-only): import students and teachers from the organizational
   units you choose. Teachers pick students from a searchable list instead of typing emails.
+- **Join codes**: a teacher puts a code on the board; students type it into the extension's toolbar popup.
+  A *student code* adds the student to the class. A *Chromebook code* ties that Chromebook to the class, so whoever
+  uses it later shows up there (handy for classroom sets and carts). No device IDs to look up.
+- **Class lists from a CSV**: every email address in the file is added.
 - **Daily database backups**, made by the server itself, with 14-day retention and a download button.
 
 ## How it fits together

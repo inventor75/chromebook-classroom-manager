@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Classroom Manager</title>
+  <style>
+    body { font-family: system-ui, sans-serif; width: 300px; margin: 0; padding: 1rem; font-size: .95rem; }
+    h1 { font-size: 1.05rem; margin: 0 0 .5rem; }
+    .muted { color: #666; font-size: .85rem; }
+    #status { margin: 0 0 .75rem; }
+    #status .dot { display: inline-block; width: .6rem; height: .6rem; border-radius: 50%; background: #bbb; margin-right: .35rem; }
+    #status.on .dot { background: #1e8e3e; }
+    form { display: flex; gap: .4rem; }
+    input { flex: 1; font-size: 1.2rem; letter-spacing: .12em; text-transform: uppercase; padding: .35rem .5rem; min-width: 0; }
+    button { font-size: 1rem; padding: .35rem .75rem; }
+    #result { margin: .6rem 0 0; min-height: 1.2em; }
+    #result.ok { color: #1e6b31; }
+    #result.err { color: #b00020; }
+    #viewed { margin-top: .75rem; color: #b00020; }
+  </style>
+</head>
+<body>
+  <h1>Classroom Manager</h1>
+  <p id="status"><span class="dot"></span><span id="statustext">Checking…</span></p>
+  <label for="code"><b>Join a class</b></label>
+  <p class="muted" style="margin:.2rem 0 .4rem">Type the code your teacher is showing.</p>
+  <form id="f">
+    <input id="code" autocomplete="off" spellcheck="false" maxlength="9" placeholder="ABC-DEF" autofocus>
+    <button>Join</button>
+  </form>
+  <p id="result"></p>
+  <p id="viewed" hidden>Your teacher can see your screen right now.</p>
+  <p class="muted" id="ver"></p>
+  <script src="popup.js"></script>
+</body>
+</html>
