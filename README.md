@@ -106,10 +106,8 @@ excludes them.
 
 ## Roadmap
 
-- Stronger per-device identity for student connections.
-- Saved website lists, an "end class" button, and an action log.
-- CSV class-list import.
-- Container image.
+See [ROADMAP.md](ROADMAP.md) for the full plan. In short: local accounts with optional Google sign-in, students
+discovered automatically, a first-run setup wizard, a Docker image, setup docs, then new features.
 
 ## License
 
