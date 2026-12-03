@@ -3,8 +3,10 @@
 // (owner_email NULL, made by an admin). Applying one just sends the usual "rules" message with its mode and sites.
 import { db } from "./db.js";
 
-export type RuleMode = "allow" | "block";
-export interface RuleSet { id: number; name: string; mode: RuleMode; sites: string[]; shared: boolean; owner: string | null }
+export type RuleMode = "allow" | "block" | "open"; // "open" = no website limits, only the options
+export interface RuleOptions { oneTab: boolean; mute: boolean }
+export interface RuleSet { id: number; name: string; mode: RuleMode; sites: string[]; options: RuleOptions; shared: boolean; owner: string | null }
+export const cleanOptions = (o: any): RuleOptions => ({ oneTab: o?.oneTab === true, mute: o?.mute === true });
 
 /** "https://www.YouTube.com/x, khanacademy.org" -> ["youtube.com", "khanacademy.org"] */
 export function normSites(raw: unknown): string[] {
@@ -24,8 +26,11 @@ export function normSites(raw: unknown): string[] {
   return [...out].slice(0, 200);
 }
 
-interface Row { id: number; name: string; mode: RuleMode; sites: string; owner_email: string | null }
-const toSet = (r: Row): RuleSet => ({ id: r.id, name: r.name, mode: r.mode, sites: JSON.parse(r.sites), shared: r.owner_email === null, owner: r.owner_email });
+interface Row { id: number; name: string; mode: RuleMode; sites: string; options: string; owner_email: string | null }
+const toSet = (r: Row): RuleSet => ({
+  id: r.id, name: r.name, mode: r.mode, sites: JSON.parse(r.sites), options: cleanOptions(JSON.parse(r.options || "{}")),
+  shared: r.owner_email === null, owner: r.owner_email,
+});
 
 /** Shared sets first, then the teacher's own. */
 export function listRuleSets(email: string): RuleSet[] {
@@ -41,17 +46,17 @@ export function getRuleSet(id: number): RuleSet | null {
 }
 
 export function saveRuleSet(
-  id: number | null, owner: string | null, name: string, mode: RuleMode, sites: string[],
+  id: number | null, owner: string | null, name: string, mode: RuleMode, sites: string[], options: RuleOptions,
 ): number {
   const now = Date.now();
   if (id === null) {
     return Number(
-      db.prepare("INSERT INTO rule_sets (name, mode, sites, owner_email, updated_at) VALUES (?, ?, ?, ?, ?)")
-        .run(name, mode, JSON.stringify(sites), owner, now).lastInsertRowid,
+      db.prepare("INSERT INTO rule_sets (name, mode, sites, options, owner_email, updated_at) VALUES (?, ?, ?, ?, ?, ?)")
+        .run(name, mode, JSON.stringify(sites), JSON.stringify(options), owner, now).lastInsertRowid,
     );
   }
-  db.prepare("UPDATE rule_sets SET name = ?, mode = ?, sites = ?, updated_at = ? WHERE id = ?")
-    .run(name, mode, JSON.stringify(sites), now, id);
+  db.prepare("UPDATE rule_sets SET name = ?, mode = ?, sites = ?, options = ?, updated_at = ? WHERE id = ?")
+    .run(name, mode, JSON.stringify(sites), JSON.stringify(options), now, id);
   return id;
 }
 

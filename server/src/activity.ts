@@ -21,6 +21,8 @@ export type ActivityAction =
   | "lock"
   | "unlock"
   | "rules"
+  | "mute"
+  | "unmute"
   | "ruleset-save"
   | "ruleset-delete"
   | "rules-off"

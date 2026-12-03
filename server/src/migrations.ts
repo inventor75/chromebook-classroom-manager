@@ -174,4 +174,35 @@ CREATE INDEX idx_rulesets_owner ON rule_sets (owner_email);
       ins.run("Research (block distractions)", "block", JSON.stringify(["youtube.com","tiktok.com","instagram.com","facebook.com","snapchat.com","x.com","twitter.com","reddit.com","twitch.tv","discord.com","roblox.com","poki.com","coolmathgames.com","netflix.com"]), Date.now());
     },
   },
+  {
+    version: 7,
+    name: "Rule sets get options (one tab only, mute) and a no-site-limits mode",
+    up: (db) => {
+      db.exec(`
+ALTER TABLE rule_sets ADD COLUMN options TEXT NOT NULL DEFAULT '{}';
+UPDATE rule_sets SET options = '{"oneTab":true,"mute":true}' WHERE owner_email IS NULL AND name LIKE 'Testing%';
+`);
+      // The CHECK on mode only allowed allow/block; rebuild the table so "open" is allowed too.
+      db.exec(`
+CREATE TABLE rule_sets_new (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  name        TEXT NOT NULL,
+  mode        TEXT NOT NULL CHECK (mode IN ('allow', 'block', 'open')),
+  sites       TEXT NOT NULL,
+  options     TEXT NOT NULL DEFAULT '{}',
+  owner_email TEXT,
+  updated_at  INTEGER NOT NULL
+);
+INSERT INTO rule_sets_new (id, name, mode, sites, options, owner_email, updated_at)
+  SELECT id, name, mode, sites, options, owner_email, updated_at FROM rule_sets;
+DROP TABLE rule_sets;
+ALTER TABLE rule_sets_new RENAME TO rule_sets;
+CREATE INDEX idx_rulesets_owner ON rule_sets (owner_email);
+`);
+      // Example for essays: edit the sites to match your school.
+      db.prepare("INSERT INTO rule_sets (name, mode, sites, options, owner_email, updated_at) VALUES (?, 'allow', ?, ?, NULL, ?)")
+        .run("Essay (Canvas + Google Docs)", JSON.stringify(["instructure.com", "docs.google.com", "drive.google.com", "accounts.google.com", "gstatic.com", "googleusercontent.com"]),
+          JSON.stringify({ oneTab: false, mute: false }), Date.now());
+    },
+  },
 ];

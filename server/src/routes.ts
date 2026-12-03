@@ -24,7 +24,7 @@ import { cleanPublicUrl, completeSetup, needsSetup, verifySetupCode } from "./se
 import { rotateStudentKey, studentKey, studentKeyLockedByEnvironment } from "./secrets.js";
 import { extensionInfo, policyFor } from "./extension.js";
 import { SERVER_PROTOCOL } from "./protocol.js";
-import { canChangeRuleSet, deleteRuleSet, getRuleSet, listRuleSets, normSites, saveRuleSet } from "./rulesets.js";
+import { canChangeRuleSet, cleanOptions, deleteRuleSet, getRuleSet, listRuleSets, normSites, saveRuleSet } from "./rulesets.js";
 import { activityKeepDays, listActivity, logActivity } from "./activity.js";
 import {
   directoryAdminEmail,
@@ -76,6 +76,7 @@ function canEdit(user: User, c: ClassRow) {
 export interface LiveHooks {
   onStudentKeyChange: () => void;
   connectedVersions: () => { version: string; count: number }[];
+  studentHealth: () => unknown[];
 }
 
 export function registerRoutes(app: FastifyInstance, onRosterChange: () => void, live: LiveHooks) {
@@ -269,9 +270,14 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
   // ---- saved website rule sets ("Testing", "Research", ...) ----
   const ruleBody = (b: any) => {
     const name = String(b?.name ?? "").trim().slice(0, 60);
-    const mode = b?.mode === "allow" || b?.mode === "block" ? b.mode : null;
-    const sites = normSites(b?.sites);
-    return !name ? "give the rule set a name" : !mode ? "choose allow or block" : !sites.length ? "add at least one website" : { name, mode, sites };
+    const mode = b?.mode === "allow" || b?.mode === "block" || b?.mode === "open" ? b.mode : null;
+    const options = cleanOptions(b?.options);
+    const sites = mode === "open" ? [] : normSites(b?.sites);
+    if (!name) return "give the rule set a name";
+    if (!mode) return "choose a mode";
+    if (mode !== "open" && !sites.length) return "add at least one website";
+    if (mode === "open" && !options.oneTab && !options.mute) return "choose at least one option, or a site list";
+    return { name, mode, sites, options };
   };
   app.get("/api/rule-sets", { preHandler: requireUser }, async (req) => listRuleSets(req.user!.email));
   app.post("/api/rule-sets", { preHandler: requireUser }, async (req, reply) => {
@@ -279,7 +285,7 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
     const b = ruleBody(req.body);
     if (typeof b === "string") return reply.code(400).send({ error: b });
     const shared = u.role === "admin" && (req.body as any)?.shared === true;
-    const id = saveRuleSet(null, shared ? null : u.email, b.name, b.mode, b.sites);
+    const id = saveRuleSet(null, shared ? null : u.email, b.name, b.mode, b.sites, b.options);
     logActivity({ actor: u.email, action: "ruleset-save", target: b.name, detail: shared ? "shared" : "" });
     return getRuleSet(id);
   });
@@ -289,7 +295,7 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
     if (!cur || !canChangeRuleSet(cur, u)) return reply.code(404).send({ error: "rule set not found" });
     const b = ruleBody(req.body);
     if (typeof b === "string") return reply.code(400).send({ error: b });
-    saveRuleSet(cur.id, cur.owner, b.name, b.mode, b.sites);
+    saveRuleSet(cur.id, cur.owner, b.name, b.mode, b.sites, b.options);
     logActivity({ actor: u.email, action: "ruleset-save", target: b.name, detail: cur.shared ? "shared" : "" });
     return getRuleSet(cur.id);
   });
@@ -577,6 +583,8 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
       serverProtocol: SERVER_PROTOCOL,
     };
   });
+
+  app.get("/api/settings/chromebooks", { preHandler: requireAdmin }, async () => live.studentHealth());
 
   // Database backups (made daily by the server itself; see backup.ts).
   const backupState = () => ({ enabled: backupsEnabled(), folder: backupDir(), backups: listBackups() });

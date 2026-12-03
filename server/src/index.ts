@@ -63,6 +63,21 @@ interface Student {
   blockedSeen: Map<string, number>; // site -> last time a blocked visit was reported (stops a flood of alerts)
   blockedTimes: number[]; // recent blocked reports, to cap them per minute
   joinTimes: number[]; // recent join-code tries, to stop guessing
+  idle: "active" | "idle" | "locked"; // from the extension (0.9.0+); "active" until it says otherwise
+  health: Health | null; // last health report from the extension (0.9.0+)
+  healthAt: number;
+}
+
+/** What an extension reports about itself every 30 seconds or so (cleaned in cleanHealth). */
+interface Health {
+  uptimeSec: number;
+  connectedSec: number;
+  reconnects: number;
+  errors: { at: number; what: string }[];
+  locked: boolean;
+  rules: string;
+  oneTab: boolean;
+  muted: boolean;
 }
 
 /** True if the student's extension is at least `min` (e.g. "0.7.0"). Unknown versions count as old. */
@@ -76,6 +91,8 @@ function extAtLeast(s: Student, min: string) {
 }
 /** Extension version that understands messages, closing tabs, the tab list and blocked-site reports. */
 const EXT_CLASSROOM_TOOLS = "0.7.0";
+/** Extension version that understands mute, one-tab mode, idle status and health reports. */
+const EXT_MODES = "0.9.0";
 
 interface TeacherConn {
   user: User;
@@ -103,8 +120,10 @@ const DEFAULT_LOCK_MSG = "Eyes up — your teacher has locked your screen.";
 
 // Website rules by class id (in memory; expire on their own like locks).
 interface RulesInfo {
-  mode: "allow" | "block";
+  mode: "allow" | "block" | "open"; // "open" = no website limits, only the options below
   sites: string[];
+  oneTab: boolean; // close every other tab and window (test mode)
+  mute: boolean; // keep audio muted
   by: string;
   until: number;
 }
@@ -130,7 +149,7 @@ function presenceFor(user: User) {
   const canSee = visibilityFor(user);
   return [...students.values()]
     .filter(canSee)
-    .map(({ deviceId, hw, email, connectedAt }) => ({ deviceId, hw, email, connectedAt }));
+    .map(({ deviceId, hw, email, connectedAt, idle }) => ({ deviceId, hw, email, connectedAt, idle }));
 }
 
 /**
@@ -236,13 +255,13 @@ function recomputeRules() {
       const r = rules.get(cid);
       if (r && (!info || r.until > info.until)) (info = r), (s.rulesClassId = cid);
     }
-    const key = info ? `${info.mode}|${info.until}|${info.sites.join(",")}` : "";
+    const key = info ? `${info.mode}|${info.until}|${info.oneTab}|${info.mute}|${info.sites.join(",")}` : "";
     if (key === s.rulesKey) continue;
     s.rulesKey = key;
     send(
       s.socket,
       info
-        ? { type: "rules", mode: info.mode, sites: info.sites, by: info.by, until: info.until }
+        ? { type: "rules", mode: info.mode, sites: info.sites, by: info.by, until: info.until, oneTab: info.oneTab, mute: info.mute }
         : { type: "rules", mode: "off" },
     );
   }
@@ -250,8 +269,9 @@ function recomputeRules() {
 
 function sendRulesState(only?: [WebSocket, TeacherConn]) {
   for (const [socket, t] of only ? [only] : teachers) {
-    const out: Record<number, { mode: string; sites: string[] }> = {};
-    for (const [id, r] of rules) if (watchableStudents(t.user, id) !== null) out[id] = { mode: r.mode, sites: r.sites };
+    const out: Record<number, { mode: string; sites: string[]; oneTab: boolean; mute: boolean }> = {};
+    for (const [id, r] of rules)
+      if (watchableStudents(t.user, id) !== null) out[id] = { mode: r.mode, sites: r.sites, oneTab: r.oneTab, mute: r.mute };
     send(socket, { type: "rulesState", rules: out });
   }
 }
@@ -362,12 +382,16 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
     if (m.mode === "off") {
       if (!rules.delete(id)) return sendRulesState([socket, t]);
       logActivity({ actor: t.user.email, action: "rules-off", classId: id });
-    } else if (m.mode === "allow" || m.mode === "block") {
-      const sites = normSites(m.sites);
-      if (!sites.length) return send(socket, { type: "error", error: "add at least one website" });
-      rules.set(id, { mode: m.mode, sites, by: t.user.name ?? t.user.email, until: Date.now() + RULES_MAX_MS });
+    } else if (m.mode === "allow" || m.mode === "block" || m.mode === "open") {
+      const sites = m.mode === "open" ? [] : normSites(m.sites);
+      const oneTab = m.oneTab === true, mute = m.mute === true;
+      if (m.mode !== "open" && !sites.length) return send(socket, { type: "error", error: "add at least one website" });
+      if (m.mode === "open" && !oneTab && !mute) return send(socket, { type: "error", error: "choose at least one option, or a site list" });
+      rules.set(id, { mode: m.mode, sites, oneTab, mute, by: t.user.name ?? t.user.email, until: Date.now() + RULES_MAX_MS });
+      const opts = [oneTab && "one tab only", mute && "muted"].filter(Boolean).join(", ");
       logActivity({ actor: t.user.email, action: "rules", classId: id,
-        target: m.mode === "allow" ? "only allow" : "block", detail: sites.join(", ") });
+        target: m.mode === "allow" ? "only allow" : m.mode === "block" ? "block" : "no site limits",
+        detail: [sites.join(", "), opts].filter(Boolean).join(" | ") });
     } else {
       return send(socket, { type: "error", error: "unknown mode" });
     }
@@ -404,6 +428,14 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
     const titles = Array.isArray(m.titles) ? m.titles.map((x: unknown) => String(x).slice(0, 80)).slice(0, 5).join(", ") : "";
     logActivity({ actor: t.user.email, action: "close-tabs", classId: tg.classId, target: describeStudents(tg.only),
       detail: tabIds ? `${tabIds.length} tab(s)${titles ? ": " + titles : ""}` : "all web tabs" });
+  } else if (m.type === "mute") {
+    // Silence (or restore) audio on every web tab of the chosen students.
+    const tg = targets(socket, t, m);
+    if (!tg) return;
+    const muted = m.muted !== false;
+    const r = sendToStudents(tg.members, { type: "mute", muted }, EXT_MODES);
+    send(socket, { type: "sent", what: muted ? "mute" : "unmute", ...r });
+    logActivity({ actor: t.user.email, action: muted ? "mute" : "unmute", classId: tg.classId, target: describeStudents(tg.only) });
   } else if (m.type === "endClass") {
     // One click at the end of the lesson: release every lock and website rule this class set.
     const id = Number(m.classId);
@@ -411,6 +443,7 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
     locks.delete(id);
     for (const [e, l] of studentLocks) if (l.classId === id) studentLocks.delete(e);
     rules.delete(id);
+    sendToStudents(new Set(classMembers(t.user, id) ?? []), { type: "mute", muted: false }, EXT_MODES);
     recomputeLocks();
     recomputeRules();
     sendLocks();
@@ -457,6 +490,17 @@ function sendToStudents(emails: Set<string>, msg: unknown, needs?: string) {
     count++;
   }
   return { count, old };
+}
+
+const num = (x: unknown, max: number) => Math.max(0, Math.min(max, Math.round(Number(x) || 0)));
+function cleanHealth(m: any): Health {
+  const errors = Array.isArray(m.errors)
+    ? m.errors.slice(-5).map((e: any) => ({ at: num(e?.at, 8.64e15), what: String(e?.what ?? "").slice(0, 160) }))
+    : [];
+  return {
+    uptimeSec: num(m.uptimeSec, 1e9), connectedSec: num(m.connectedSec, 1e9), reconnects: num(m.reconnects, 1e6), errors,
+    locked: m.locked === true, rules: String(m.rules ?? "").slice(0, 10), oneTab: m.oneTab === true, muted: m.muted === true,
+  };
 }
 
 /** Cleans the tab list an extension reports with its screen frames. */
@@ -596,6 +640,14 @@ registerRoutes(app, onRosterChange, {
     // The student key was rotated: drop every Chromebook. They reconnect only once their policy has the new key.
     for (const s of students.values()) s.socket.close(4401, "key changed");
   },
+  // Every connected Chromebook with its self-reported health (Settings → Chromebook health, admins only).
+  studentHealth: () =>
+    [...students.values()]
+      .map((s) => ({
+        email: s.email, version: s.version, connectedAt: s.connectedAt, idle: s.idle, hw: s.hw,
+        healthAt: s.healthAt, health: s.health,
+      }))
+      .sort((a, b) => a.email.localeCompare(b.email)),
   // How many connected Chromebooks run each extension version (shown on the Settings page).
   connectedVersions: () => {
     const counts = new Map<string, number>();
@@ -647,6 +699,9 @@ app.get("/ws/student", { websocket: true }, (socket, req) => {
     blockedSeen: new Map(),
     blockedTimes: [],
     joinTimes: [],
+    idle: "active",
+    health: null,
+    healthAt: 0,
   };
   students.set(deviceId, student);
   send(socket, { type: "hello", protocol: SERVER_PROTOCOL }); // lets a newer extension adapt to an older server
@@ -665,6 +720,16 @@ app.get("/ws/student", { websocket: true }, (socket, req) => {
     }
     if (m.type === "blocked") return onBlocked(student, m.url);
     if (m.type === "join") return onJoin(student, m);
+    if (m.type === "idle") {
+      const st = m.state === "idle" || m.state === "locked" ? m.state : "active";
+      if (st !== student.idle) { student.idle = st; broadcastPresence(); }
+      return;
+    }
+    if (m.type === "health") {
+      student.health = cleanHealth(m);
+      student.healthAt = Date.now();
+      return;
+    }
     if (m.type !== "frame" || student.monitor === "off") return; // ignore frames nobody asked for
     const image =
       typeof m.image === "string" && m.image.length < MAX_FRAME_CHARS && m.image.startsWith("data:image/jpeg;base64,")

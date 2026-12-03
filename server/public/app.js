@@ -90,6 +90,7 @@ function connectWs() {
     const m = JSON.parse(e.data);
     if (m.type === "presence") {
       online = new Set(m.students.map((s) => s.email));
+      idleBy = new Map(m.students.filter((s) => s.idle && s.idle !== "active").map((s) => [s.email, s.idle]));
       hwOnline = new Map(m.students.filter((s) => s.hw).map((s) => [s.hw, s.email]));
       renderClasses();
       // On a class with Chromebooks, who sits at which one changes the tiles; otherwise just the online dots.
@@ -175,22 +176,25 @@ function updateLockUi() {
   }
 }
 let rulesById = {};
+let idleBy = new Map(); // email -> "idle" | "locked" for students whose Chromebook is not in use
 // fill = true copies the active rules into the form (when the panel opens or rules change elsewhere)
 function updateRulesUi(fill) {
   if (!watching) return;
   const r = rulesById[watching.id];
+  const opts = r ? [r.oneTab && "one tab only", r.mute && "muted"].filter(Boolean).join(", ") : "";
   $("rulestatus").textContent = r
-    ? (r.mode === "allow" ? `ACTIVE: only ${r.sites.length} allowed site(s)` : `ACTIVE: ${r.sites.length} blocked site(s)`)
+    ? "ACTIVE: " + (r.mode === "allow" ? `only ${r.sites.length} allowed site(s)` : r.mode === "block" ? `${r.sites.length} blocked site(s)` : "no site limits") + (opts ? ` (${opts})` : "")
     : "";
   if (fill && !(document.activeElement && document.activeElement.id === "rulesites")) {
     $("rulemode").value = r ? r.mode : "off";
+    $("ruleonetab").checked = !!(r && r.oneTab); $("rulemute").checked = !!(r && r.mute);
     if (r) $("rulesites").value = r.sites.join("\n");
   }
 }
 function showSent(m) {
-  const verb = { openUrl: "Opened on", announce: "Message shown on", closeTabs: "Closed tabs on" }[m.what] || "Sent to";
+  const verb = { openUrl: "Opened on", announce: "Message shown on", closeTabs: "Closed tabs on", mute: "Muted", unmute: "Unmuted" }[m.what] || "Sent to";
   let text = `${verb} ${plural(m.count, "online Chromebook")}.`;
-  if (m.old) text += ` ${plural(m.old, "Chromebook")} skipped: the extension there needs to update to 0.7.0 first.`;
+  if (m.old) text += ` ${plural(m.old, "Chromebook")} skipped: the extension there needs to update first (this needs extension 0.9.0).`;
   $("livestatus").textContent = text;
 }
 
@@ -202,8 +206,9 @@ async function loadRuleSets(keepId) {
   sel.textContent = "";
   if (!ruleSets.length) sel.append(el("option", { value: "" }, "(none saved yet)"));
   for (const r of ruleSets) {
-    const tag = r.mode === "allow" ? "only allow" : "block";
-    sel.append(el("option", { value: String(r.id) }, `${r.name}  [${tag}, ${r.sites.length} sites${r.shared ? ", shared" : ""}]`));
+    const tag = r.mode === "allow" ? `only allow ${r.sites.length} sites` : r.mode === "block" ? `block ${r.sites.length} sites` : "no site limits";
+    const extra = [r.options.oneTab && "one tab", r.options.mute && "muted", r.shared && "shared"].filter(Boolean);
+    sel.append(el("option", { value: String(r.id) }, `${r.name}  [${tag}${extra.length ? ", " + extra.join(", ") : ""}]`));
   }
   if (keepId) sel.value = String(keepId);
   syncRuleSetButtons();
@@ -215,22 +220,27 @@ function syncRuleSetButtons() {
   const mine = !!r && (me.role === "admin" || !r.shared);
   $("rsupdate").disabled = !mine; $("rsdelete").disabled = !mine;
 }
+function fillEditor(r) {
+  $("rulemode").value = r.mode; $("rulesites").value = r.sites.join("\n");
+  $("ruleonetab").checked = !!r.options.oneTab; $("rulemute").checked = !!r.options.mute;
+}
 $("rulesetsel").onchange = () => {
   syncRuleSetButtons();
   const r = currentRuleSet();
-  if (r) { $("rulemode").value = r.mode; $("rulesites").value = r.sites.join("\n"); } // preview it in the editor
+  if (r) fillEditor(r); // preview it in the editor
 };
 $("rsapply").onclick = () => {
   const r = currentRuleSet();
   if (!r) return;
   showErr();
-  $("rulemode").value = r.mode; $("rulesites").value = r.sites.join("\n");
-  wsSend({ type: "rules", classId: watching.id, mode: r.mode, sites: r.sites });
+  fillEditor(r);
+  wsSend({ type: "rules", classId: watching.id, mode: r.mode, sites: r.sites, oneTab: !!r.options.oneTab, mute: !!r.options.mute });
 };
-const typedRules = () => ({ mode: $("rulemode").value, sites: $("rulesites").value });
+const typedRules = () => ({ mode: $("rulemode").value, sites: $("rulesites").value,
+  options: { oneTab: $("ruleonetab").checked, mute: $("rulemute").checked } });
 $("rsnew").onclick = async () => {
   const t = typedRules();
-  if (t.mode === "off") return showErr(new Error("Choose 'Only allow these sites' or 'Block these sites' first, and list the sites."));
+  if (t.mode === "off") return showErr(new Error("Choose a mode first (and list the sites, unless you pick 'No site limits')."));
   const name = prompt("Name for this rule set (for example: Unit 3 test)");
   if (!name || !name.trim()) return;
   const shared = me.role === "admin" && confirm("Share it with all teachers?\nOK = shared, Cancel = only for you.");
@@ -239,7 +249,7 @@ $("rsnew").onclick = async () => {
 $("rsupdate").onclick = async () => {
   const r = currentRuleSet(), t = typedRules();
   if (!r) return;
-  if (t.mode === "off") return showErr(new Error("Choose 'Only allow these sites' or 'Block these sites' first."));
+  if (t.mode === "off") return showErr(new Error("Choose a mode first."));
   if (!confirm(`Replace "${r.name}" with what is typed below?`)) return;
   try { await api("PUT", `/api/rule-sets/${r.id}`, { name: r.name, ...t }); await loadRuleSets(r.id); } catch (e) { showErr(e); }
 };
@@ -249,9 +259,12 @@ $("rsdelete").onclick = async () => {
   try { await api("DELETE", `/api/rule-sets/${r.id}`); await loadRuleSets(); } catch (e) { showErr(e); }
 };
 
+$("mutebtn").onclick = () => cmd("mute", { muted: true });
+$("unmutebtn").onclick = () => cmd("mute", { muted: false });
 $("rulebtn").onclick = () => {
   showErr();
-  wsSend({ type: "rules", classId: watching.id, mode: $("rulemode").value, sites: $("rulesites").value });
+  wsSend({ type: "rules", classId: watching.id, mode: $("rulemode").value, sites: $("rulesites").value,
+    oneTab: $("ruleonetab").checked, mute: $("rulemute").checked });
 };
 $("lockbtn").onclick = () => cmd("lock", { locked: true, message: $("lockmsg").value });
 $("unlockbtn").onclick = () => {
@@ -319,7 +332,7 @@ function watchClass(c) {
   $("livestatus").textContent = ""; $("lockmsg").value = ""; $("annmsg").value = "";
   wsSend({ type: "watch", classId: c.id });
   loadRuleSets();
-  $("rulemode").value = "off"; $("rulesites").value = "";
+  $("rulemode").value = "off"; $("rulesites").value = ""; $("ruleonetab").checked = false; $("rulemute").checked = false;
   updateRulesUi(true);
   buildGrid();
   loadRecentAlerts(c.id);
@@ -392,6 +405,9 @@ function updateTiles() {
   for (const t of document.querySelectorAll("#grid .tile")) {
     const isOn = online.has(t.dataset.email);
     t.classList.toggle("offline", !isOn);
+    const away = isOn ? idleBy.get(t.dataset.email) : null;
+    t.classList.toggle("away", !!away);
+    if (away) t.dataset.away = away === "locked" ? "screen locked" : "away";
     if (!isOn) t.querySelector(".shot span").textContent = t.dataset.email ? "offline" : "off, or nobody signed in";
   }
 }
@@ -956,12 +972,12 @@ $("settingsback").onclick = () => showView("classes");
 
 // ---- activity log ----
 const ACT_KINDS = {
-  class: "lock,unlock,rules,rules-off,ruleset-save,ruleset-delete,open-url,announce,close-tabs,end-class",
+  class: "lock,unlock,mute,unmute,rules,rules-off,ruleset-save,ruleset-delete,open-url,announce,close-tabs,end-class",
   blocked: "blocked-site",
   admin: "class-create,class-edit,class-delete,join-code,joined,device-remove,device-rename,user-create,user-remove,user-role,user-password,user-google,settings",
 };
 const ACT_WORDS = {
-  lock: "Locked screens", unlock: "Unlocked screens", rules: "Set website rules", "rules-off": "Removed website rules", "ruleset-save": "Saved a rule set", "ruleset-delete": "Deleted a rule set",
+  lock: "Locked screens", unlock: "Unlocked screens", rules: "Set website rules", "rules-off": "Removed website rules", mute: "Muted audio", unmute: "Unmuted audio", "ruleset-save": "Saved a rule set", "ruleset-delete": "Deleted a rule set",
   "open-url": "Opened a page", announce: "Sent a message", "close-tabs": "Closed tabs", "end-class": "Ended class",
   "blocked-site": "Tried a blocked site", "class-create": "Created a class", "class-edit": "Changed a class",
   "class-delete": "Deleted a class", "join-code": "Put up a join code", joined: "Joined with a code",
@@ -1086,3 +1102,24 @@ async function start() {
 }
 start();
   
+
+// ---- Chromebook health (Settings, admins) ----
+$("hlthbtn").onclick = async () => {
+  const box = $("hlthbox");
+  box.textContent = "Loading…";
+  try {
+    const rows = await api("GET", "/api/settings/chromebooks");
+    if (!rows.length) return void (box.textContent = "No Chromebooks are connected right now.");
+    const mins = (s) => (s >= 3600 ? Math.round(s / 360) / 10 + " h" : Math.max(1, Math.round(s / 60)) + " min");
+    const t = el("table", { className: "hlth" },
+      el("tr", {}, ...["Student", "Extension", "Connected", "Reconnects", "Status", "Recent errors"].map((h) => el("th", {}, h))));
+    for (const r of rows) {
+      const h = r.health;
+      const bits = !h ? ["(no report yet)"] : [r.idle === "active" ? "active" : r.idle, h.locked && "locked", h.rules && "rules: " + h.rules, h.oneTab && "one tab", h.muted && "muted"].filter(Boolean);
+      const errs = h && h.errors.length ? h.errors.map((e) => `${clock(e.at)} ${e.what}`).join(" • ") : "";
+      t.append(el("tr", {}, el("td", {}, r.email), el("td", {}, r.version), el("td", {}, mins((Date.now() - r.connectedAt) / 1000)),
+        el("td", {}, h ? String(h.reconnects) : ""), el("td", {}, bits.join(", ")), el("td", { className: errs ? "bad" : "" }, errs || "none")));
+    }
+    box.replaceChildren(t);
+  } catch (e) { box.textContent = e.message; }
+};

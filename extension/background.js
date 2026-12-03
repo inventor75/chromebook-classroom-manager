@@ -12,6 +12,17 @@ let timer = null;
 // change would confuse an older server, and keep the server accepting the previous number.
 const PROTOCOL = 1;
 let serverProtocol = 1; // what the server says it speaks (from its "hello"); not needed yet, kept for future use
+// Last few errors this worker hit, and connection counters, reported to the server as "health" so an admin can see
+// which Chromebooks are struggling. Only short error text; never page content.
+const recentErrors = [];
+const noteError = (what) => {
+  recentErrors.push({ at: Date.now(), what: String(what).slice(0, 160) });
+  if (recentErrors.length > 5) recentErrors.shift();
+};
+self.addEventListener("error", (e) => noteError(e.message));
+self.addEventListener("unhandledrejection", (e) => noteError(e.reason?.message ?? e.reason));
+const startedAt = Date.now();
+let reconnects = 0, connectedSince = 0;
 let askedForEmail = false; // only open the "type your email" page once per browser session
 
 // When the student saves their email on the identify page, connect right away.
@@ -94,11 +105,16 @@ async function connect() {
   sock.onopen = () => {
     lastSeen = Date.now();
     connectedEmail = email;
+    connectedSince = Date.now();
+    reconnects++;
+    sendHealth();
+    sendIdle(true);
   };
   sock.onmessage = (e) => handleCommand(JSON.parse(e.data));
   sock.onclose = () => {
     if (ws === sock) ws = null;
     connectedEmail = "";
+    connectedSince = 0;
     for (const [id, p] of pendingJoins) p({ ok: false, error: "Lost the connection to the classroom server. Try again." }), pendingJoins.delete(id);
     setMode("off");
   };
@@ -115,6 +131,7 @@ function handleCommand(msg) {
   else if (msg.type === "rules") setRules(msg);
   else if (msg.type === "announce") showAnnouncement(msg);
   else if (msg.type === "closeTabs") closeTabs(msg.tabIds);
+  else if (msg.type === "mute") setMute(msg);
   else if (msg.type === "joinResult") pendingJoins.get(msg.id)?.(msg), pendingJoins.delete(msg.id);
 }
 
@@ -186,13 +203,13 @@ async function installRules() {
   const old = await chrome.declarativeNetRequest.getSessionRules();
   await chrome.declarativeNetRequest.updateSessionRules({
     removeRuleIds: old.map((r) => r.id),
-    addRules: rulesState ? await buildRules() : [],
+    addRules: rulesState && rulesState.mode !== "open" ? await buildRules() : [],
   });
 }
 
 // Rules only affect new navigations, so also move tabs that are already on a disallowed site.
 async function sweepOpenTabs() {
-  if (!rulesState) return;
+  if (!rulesState || rulesState.mode === "open") return;
   const allowed = rulesState.mode === "allow" ? await allowedDomains() : null;
   for (const tab of await chrome.tabs.query({})) {
     let host;
@@ -210,18 +227,25 @@ async function sweepOpenTabs() {
   }
 }
 
+// mode "open" = no website limits, only the options (one tab, mute) below.
 async function setRules(msg) {
-  if (msg.mode !== "allow" && msg.mode !== "block") return clearRules();
-  rulesState = { mode: msg.mode, sites: msg.sites ?? [], until: msg.until, by: msg.by };
+  if (msg.mode !== "allow" && msg.mode !== "block" && msg.mode !== "open") return clearRules();
+  rulesState = {
+    mode: msg.mode, sites: msg.sites ?? [], until: msg.until, by: msg.by,
+    oneTab: msg.oneTab === true, mute: msg.mute === true,
+  };
   await chrome.storage.session.set({ rules: rulesState });
   await installRules();
   await sweepOpenTabs();
+  if (rulesState.oneTab) await enforceOneTab(true);
+  applyMute();
 }
 
 async function clearRules() {
   rulesState = null;
   await chrome.storage.session.remove("rules");
   await installRules();
+  applyMute();
 }
 
 function checkRulesExpiry() {
@@ -233,6 +257,105 @@ function checkRulesExpiry() {
 chrome.storage.session.get("rules").then(({ rules }) => {
   if (rules) rulesState = rules; // session rules themselves survive worker restarts
 });
+
+// ---------- one tab only (a test mode option) ----------
+// While rulesState.oneTab is on: any other tab or window is closed the moment it opens, and the ones already open are
+// closed when the mode starts. The one tab that is kept is the tab the student was looking at. Extension pages (the
+// lock screen, a teacher's message, the blocked page) are never touched. If the student closes their only tab, the
+// next one they open becomes the kept tab, so they are never locked out of the browser.
+const isExtPage = (t) => (t.url || t.pendingUrl || "").startsWith(chrome.runtime.getURL(""));
+let keptTabId = null;
+
+async function enforceOneTab(starting) {
+  if (!rulesState?.oneTab) return;
+  const all = (await chrome.tabs.query({})).filter((t) => !isExtPage(t));
+  if (!all.length) return;
+  let keep = all.find((t) => t.id === keptTabId);
+  if (!keep || starting) {
+    const [active] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+    keep = (active && !isExtPage(active) && active) || all.find((t) => t.active) || all[0];
+  }
+  keptTabId = keep.id;
+  const extra = all.filter((t) => t.id !== keep.id).map((t) => t.id);
+  if (extra.length) await chrome.tabs.remove(extra).catch(() => {});
+  chrome.windows.update(keep.windowId, { focused: true }).catch(() => {});
+  chrome.tabs.update(keep.id, { active: true }).catch(() => {});
+}
+
+chrome.tabs.onCreated.addListener(async (tab) => {
+  if (!rulesState?.oneTab || isExtPage(tab)) return;
+  const others = (await chrome.tabs.query({})).filter((t) => t.id !== tab.id && !isExtPage(t));
+  if (others.length) chrome.tabs.remove(tab.id).catch(() => {});
+  else keptTabId = tab.id; // the student's only tab was closed: this one takes its place
+});
+chrome.tabs.onRemoved.addListener((id) => {
+  if (id === keptTabId) keptTabId = null;
+});
+
+// ---------- mute ----------
+// "Mute all" from the teacher, or the Mute option of a mode. Held until the teacher unmutes, the mode ends, the
+// server has been gone too long, or it times out; tabs opened meanwhile are muted too.
+let muteState = null; // { until } when a teacher pressed "Mute all"
+const MUTE_MAX_MS = 2 * 60 * 60 * 1000;
+const muteWanted = () => !!muteState || !!rulesState?.mute;
+let wasMuted = false;
+
+async function applyMute() {
+  const want = muteWanted();
+  if (!want && !wasMuted) return;
+  wasMuted = want;
+  for (const t of await chrome.tabs.query({})) {
+    if (t.mutedInfo?.muted !== want) chrome.tabs.update(t.id, { muted: want }).catch(() => {});
+  }
+}
+function setMute(msg) {
+  muteState = msg.muted ? { until: Date.now() + MUTE_MAX_MS } : null;
+  chrome.storage.session.set({ mute: muteState });
+  if (!msg.muted) chrome.storage.session.remove("mute");
+  applyMute();
+}
+chrome.storage.session.get("mute").then(({ mute }) => { if (mute) muteState = mute; });
+chrome.tabs.onCreated.addListener((tab) => { if (muteWanted()) chrome.tabs.update(tab.id, { muted: true }).catch(() => {}); });
+chrome.tabs.onUpdated.addListener((id, change, tab) => {
+  // a tab that navigated may have been unmuted by the student
+  if (muteWanted() && (change.status === "complete" || change.mutedInfo) && !tab.mutedInfo?.muted) chrome.tabs.update(id, { muted: true }).catch(() => {});
+});
+function checkMuteExpiry() {
+  if (!muteState) return;
+  const serverGone = !ws || ws.readyState !== WebSocket.OPEN;
+  if (Date.now() > muteState.until || (serverGone && Date.now() - lastSeen > FAILSAFE_MS)) setMute({ muted: false });
+}
+
+// ---------- idle / active ----------
+// "active", "idle" (no keyboard or mouse for a minute) or "locked" (Chromebook screen locked). Teachers see an
+// "away" marker; nothing about what the student was doing is sent.
+let idleState = "active";
+if (chrome.idle) {
+  chrome.idle.setDetectionInterval(60);
+  chrome.idle.onStateChanged.addListener((st) => { idleState = st; sendIdle(); });
+  chrome.idle.queryState(60, (st) => { idleState = st; });
+}
+let lastIdleSent = "";
+function sendIdle(force) {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  if (!force && idleState === lastIdleSent) return;
+  lastIdleSent = idleState;
+  ws.send(JSON.stringify({ type: "idle", state: idleState }));
+}
+
+// ---------- health ----------
+function sendHealth() {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  ws.send(JSON.stringify({
+    type: "health",
+    version: chrome.runtime.getManifest().version,
+    uptimeSec: Math.round((Date.now() - startedAt) / 1000),
+    connectedSec: connectedSince ? Math.round((Date.now() - connectedSince) / 1000) : 0,
+    reconnects,
+    errors: recentErrors,
+    locked: !!lockState, rules: rulesState ? rulesState.mode : "", oneTab: !!rulesState?.oneTab, muted: wasMuted,
+  }));
+}
 
 // ---------- message from the teacher (pops up on screen) ----------
 const ANNOUNCE_URL = chrome.runtime.getURL("announce.html");
@@ -277,6 +400,11 @@ async function openUrl(raw) {
     url = u.toString();
   } catch {
     return;
+  }
+  if (rulesState?.oneTab && keptTabId !== null) {
+    // one-tab mode: the page replaces what the student has open rather than opening a second tab
+    const kept = await chrome.tabs.update(keptTabId, { url, active: true }).catch(() => null);
+    if (kept) return void chrome.windows.update(kept.windowId, { focused: true }).catch(() => {});
   }
   const tab = await chrome.tabs.create({ url, active: true });
   chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
@@ -449,6 +577,10 @@ chrome.alarms.create("keepalive", { periodInMinutes: 0.5 });
 chrome.alarms.onAlarm.addListener(() => {
   checkLockExpiry();
   checkRulesExpiry();
+  checkMuteExpiry();
+  if (rulesState?.oneTab) enforceOneTab(false);
+  sendHealth();
+  sendIdle(true);
   connect();
 });
 chrome.runtime.onStartup.addListener(connect);

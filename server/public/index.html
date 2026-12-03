@@ -32,6 +32,10 @@
     #grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: .75rem; }
     .tile { border: 1px solid #ddd; border-radius: 8px; overflow: hidden; cursor: pointer; background: #fafafa; }
     .tile.offline { opacity: .45; cursor: default; }
+    .tile.away { outline: 2px dashed #e8a200; }
+    .tile.away::after { content: attr(data-away); position: absolute; top: 4px; right: 4px; background: #e8a200; color: #fff; font-size: .7rem; padding: 0 .4rem; border-radius: 99px; }
+    .tile { position: relative; }
+    .hlth { border-collapse: collapse; font-size: .85rem; } .hlth td, .hlth th { border-bottom: 1px solid #eee; padding: .2rem .6rem; text-align: left; } .hlth .bad { color: #b3261e; }
     .tile .shot { aspect-ratio: 16/10; background: #222; display: flex; align-items: center; justify-content: center; color: #aaa; font-size: .85rem; }
     .tile img[hidden], .tile span[hidden] { display: none; }
     .tile img { width: 100%; height: 100%; object-fit: contain; display: block; }
@@ -209,6 +213,8 @@
         </div>
         <div class="row">
           <button id="closetabsbtn">✖ Close all web tabs</button>
+          <button id="mutebtn">🔇 Mute all</button>
+          <button id="unmutebtn">🔊 Unmute</button>
           <span class="muted">To close single tabs, click a student's screen.</span>
         </div>
         <div class="row">
@@ -225,7 +231,10 @@
             <option value="off">No restrictions</option>
             <option value="allow">Only allow these sites</option>
             <option value="block">Block these sites</option>
+            <option value="open">No site limits (use only the options)</option>
           </select>
+          <label title="Closes every other tab and window, and blocks opening new ones. Good for tests."><input type="checkbox" id="ruleonetab"> One tab only</label>
+          <label title="Keeps audio muted on every tab."><input type="checkbox" id="rulemute"> Mute audio</label>
           <button id="rulebtn">Apply</button>
           <strong id="rulestatus"></strong>
         </div>
@@ -323,6 +332,8 @@
           <p class="muted">The policy contains your student key. Treat it like a password and don't post it anywhere public.</p>
         </div>
         <p id="extconnected" class="muted"></p>
+        <div class="row"><button id="hlthbtn" type="button">Show Chromebook health</button> <span class="muted">Version, connection and recent errors for each connected Chromebook (extension 0.9.0 and newer).</span></div>
+        <div id="hlthbox"></div>
 
         <h2 id="sec-backups" class="sub">Backups</h2>
         <p id="bkstate" class="muted"></p>
@@ -422,6 +433,6 @@
     <p><button id="cvstop">Stop this code</button></p>
   </div>
 
-  <script src="/app.js?v=2"></script>
+  <script src="/app.js?v=3"></script>
 </body>
 </html>
