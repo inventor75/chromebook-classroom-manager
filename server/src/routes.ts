@@ -24,6 +24,7 @@ import { cleanPublicUrl, completeSetup, needsSetup, verifySetupCode } from "./se
 import { rotateStudentKey, studentKey, studentKeyLockedByEnvironment } from "./secrets.js";
 import { extensionInfo, policyFor } from "./extension.js";
 import { SERVER_PROTOCOL } from "./protocol.js";
+import { canChangeRuleSet, deleteRuleSet, getRuleSet, listRuleSets, normSites, saveRuleSet } from "./rulesets.js";
 import { activityKeepDays, listActivity, logActivity } from "./activity.js";
 import {
   directoryAdminEmail,
@@ -262,6 +263,42 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
     logActivity({ actor: u.email, action: "class-delete", classId: id, detail: `owner ${c.owner_email}` });
     db.prepare("DELETE FROM classes WHERE id = ?").run(id);
     onRosterChange();
+    return { ok: true };
+  });
+
+  // ---- saved website rule sets ("Testing", "Research", ...) ----
+  const ruleBody = (b: any) => {
+    const name = String(b?.name ?? "").trim().slice(0, 60);
+    const mode = b?.mode === "allow" || b?.mode === "block" ? b.mode : null;
+    const sites = normSites(b?.sites);
+    return !name ? "give the rule set a name" : !mode ? "choose allow or block" : !sites.length ? "add at least one website" : { name, mode, sites };
+  };
+  app.get("/api/rule-sets", { preHandler: requireUser }, async (req) => listRuleSets(req.user!.email));
+  app.post("/api/rule-sets", { preHandler: requireUser }, async (req, reply) => {
+    const u = req.user!;
+    const b = ruleBody(req.body);
+    if (typeof b === "string") return reply.code(400).send({ error: b });
+    const shared = u.role === "admin" && (req.body as any)?.shared === true;
+    const id = saveRuleSet(null, shared ? null : u.email, b.name, b.mode, b.sites);
+    logActivity({ actor: u.email, action: "ruleset-save", target: b.name, detail: shared ? "shared" : "" });
+    return getRuleSet(id);
+  });
+  app.put("/api/rule-sets/:id", { preHandler: requireUser }, async (req, reply) => {
+    const u = req.user!;
+    const cur = getRuleSet(Number((req.params as any).id));
+    if (!cur || !canChangeRuleSet(cur, u)) return reply.code(404).send({ error: "rule set not found" });
+    const b = ruleBody(req.body);
+    if (typeof b === "string") return reply.code(400).send({ error: b });
+    saveRuleSet(cur.id, cur.owner, b.name, b.mode, b.sites);
+    logActivity({ actor: u.email, action: "ruleset-save", target: b.name, detail: cur.shared ? "shared" : "" });
+    return getRuleSet(cur.id);
+  });
+  app.delete("/api/rule-sets/:id", { preHandler: requireUser }, async (req, reply) => {
+    const u = req.user!;
+    const cur = getRuleSet(Number((req.params as any).id));
+    if (!cur || !canChangeRuleSet(cur, u)) return reply.code(404).send({ error: "rule set not found" });
+    deleteRuleSet(cur.id);
+    logActivity({ actor: u.email, action: "ruleset-delete", target: cur.name });
     return { ok: true };
   });
 

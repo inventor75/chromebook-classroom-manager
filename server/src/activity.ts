@@ -21,6 +21,8 @@ export type ActivityAction =
   | "lock"
   | "unlock"
   | "rules"
+  | "ruleset-save"
+  | "ruleset-delete"
   | "rules-off"
   | "open-url"
   | "announce"

@@ -27,6 +27,7 @@ import { needsSetup, setupCode } from "./setup.js";
 import { SERVER_PROTOCOL, isSupportedProtocol, parseExtVersion, parseProtocol } from "./protocol.js";
 import { extensionDistDir } from "./paths.js";
 import { startBackupScheduler } from "./backup.js";
+import { normSites } from "./rulesets.js";
 import { describeStudents, logActivity, startActivityPruning } from "./activity.js";
 import {
   classDeviceIds,
@@ -253,24 +254,6 @@ function sendRulesState(only?: [WebSocket, TeacherConn]) {
     for (const [id, r] of rules) if (watchableStudents(t.user, id) !== null) out[id] = { mode: r.mode, sites: r.sites };
     send(socket, { type: "rulesState", rules: out });
   }
-}
-
-/** "https://www.YouTube.com/x, khanacademy.org" -> ["youtube.com", "khanacademy.org"] */
-function normSites(raw: unknown): string[] {
-  const parts = Array.isArray(raw) ? raw : String(raw ?? "").split(/[\s,;]+/);
-  const out = new Set<string>();
-  for (const p of parts) {
-    let s = String(p).trim().toLowerCase();
-    if (!s) continue;
-    if (!/^[a-z][a-z0-9+.-]*:\/\//.test(s)) s = "https://" + s;
-    try {
-      const host = new URL(s).hostname.replace(/^www\./, "");
-      if (/^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(host)) out.add(host);
-    } catch {
-      /* ignore junk */
-    }
-  }
-  return [...out].slice(0, 200);
 }
 
 function pruneLocks() {

@@ -212,6 +212,14 @@
           <span class="muted">To close single tabs, click a student's screen.</span>
         </div>
         <div class="row">
+          <label for="rulesetsel"><strong>Rule sets:</strong></label>
+          <select id="rulesetsel"></select>
+          <button id="rsapply" title="Apply this set to the whole class now">Apply to class</button>
+          <button id="rsnew" type="button" title="Save the mode and sites typed below as a new set">Save below as new…</button>
+          <button id="rsupdate" type="button" title="Replace the selected set with the mode and sites typed below">Update selected</button>
+          <button id="rsdelete" type="button">Delete</button>
+        </div>
+        <div class="row">
           <label for="rulemode"><strong>Websites (whole class):</strong></label>
           <select id="rulemode">
             <option value="off">No restrictions</option>
@@ -414,6 +422,6 @@
     <p><button id="cvstop">Stop this code</button></p>
   </div>
 
-  <script src="/app.js"></script>
+  <script src="/app.js?v=2"></script>
 </body>
 </html>

@@ -152,4 +152,26 @@ CREATE TABLE join_codes (
 );
 `),
   },
+  {
+    version: 6,
+    name: "Saved website rule sets",
+    // owner_email NULL = shared with every teacher (made by an admin). The two starting sets are only examples:
+    // an admin or teacher edits the site lists to match the school.
+    up: (db) => {
+      db.exec(`
+CREATE TABLE rule_sets (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  name        TEXT NOT NULL,
+  mode        TEXT NOT NULL CHECK (mode IN ('allow', 'block')),
+  sites       TEXT NOT NULL,
+  owner_email TEXT,
+  updated_at  INTEGER NOT NULL
+);
+CREATE INDEX idx_rulesets_owner ON rule_sets (owner_email);
+`);
+      const ins = db.prepare("INSERT INTO rule_sets (name, mode, sites, owner_email, updated_at) VALUES (?, ?, ?, NULL, ?)");
+      ins.run("Testing (only allow these)", "allow", JSON.stringify(["docs.google.com","drive.google.com","classroom.google.com","forms.google.com","accounts.google.com","gstatic.com","googleusercontent.com"]), Date.now());
+      ins.run("Research (block distractions)", "block", JSON.stringify(["youtube.com","tiktok.com","instagram.com","facebook.com","snapchat.com","x.com","twitter.com","reddit.com","twitch.tv","discord.com","roblox.com","poki.com","coolmathgames.com","netflix.com"]), Date.now());
+    },
+  },
 ];

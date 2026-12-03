@@ -1,0 +1,64 @@
+// Saved website rule sets ("Testing", "Research", ...): a name, a mode and a list of sites that a teacher can apply
+// to a class with one click. A set belongs to a teacher (owner_email) or is shared with every teacher
+// (owner_email NULL, made by an admin). Applying one just sends the usual "rules" message with its mode and sites.
+import { db } from "./db.js";
+
+export type RuleMode = "allow" | "block";
+export interface RuleSet { id: number; name: string; mode: RuleMode; sites: string[]; shared: boolean; owner: string | null }
+
+/** "https://www.YouTube.com/x, khanacademy.org" -> ["youtube.com", "khanacademy.org"] */
+export function normSites(raw: unknown): string[] {
+  const parts = Array.isArray(raw) ? raw : String(raw ?? "").split(/[\s,;]+/);
+  const out = new Set<string>();
+  for (const p of parts) {
+    let s = String(p).trim().toLowerCase();
+    if (!s) continue;
+    if (!/^[a-z][a-z0-9+.-]*:\/\//.test(s)) s = "https://" + s;
+    try {
+      const host = new URL(s).hostname.replace(/^www\./, "");
+      if (/^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(host)) out.add(host);
+    } catch {
+      /* ignore junk */
+    }
+  }
+  return [...out].slice(0, 200);
+}
+
+interface Row { id: number; name: string; mode: RuleMode; sites: string; owner_email: string | null }
+const toSet = (r: Row): RuleSet => ({ id: r.id, name: r.name, mode: r.mode, sites: JSON.parse(r.sites), shared: r.owner_email === null, owner: r.owner_email });
+
+/** Shared sets first, then the teacher's own. */
+export function listRuleSets(email: string): RuleSet[] {
+  const rows = db
+    .prepare("SELECT * FROM rule_sets WHERE owner_email IS NULL OR owner_email = ? ORDER BY owner_email IS NOT NULL, name COLLATE NOCASE")
+    .all(email) as unknown as Row[];
+  return rows.map(toSet);
+}
+
+export function getRuleSet(id: number): RuleSet | null {
+  const r = db.prepare("SELECT * FROM rule_sets WHERE id = ?").get(id) as unknown as Row | undefined;
+  return r ? toSet(r) : null;
+}
+
+export function saveRuleSet(
+  id: number | null, owner: string | null, name: string, mode: RuleMode, sites: string[],
+): number {
+  const now = Date.now();
+  if (id === null) {
+    return Number(
+      db.prepare("INSERT INTO rule_sets (name, mode, sites, owner_email, updated_at) VALUES (?, ?, ?, ?, ?)")
+        .run(name, mode, JSON.stringify(sites), owner, now).lastInsertRowid,
+    );
+  }
+  db.prepare("UPDATE rule_sets SET name = ?, mode = ?, sites = ?, updated_at = ? WHERE id = ?")
+    .run(name, mode, JSON.stringify(sites), now, id);
+  return id;
+}
+
+export function deleteRuleSet(id: number) {
+  db.prepare("DELETE FROM rule_sets WHERE id = ?").run(id);
+}
+
+/** Can this person change this set? Admins can change anything; teachers only their own. */
+export const canChangeRuleSet = (s: RuleSet, user: { email: string; role: string }) =>
+  user.role === "admin" || s.owner === user.email;

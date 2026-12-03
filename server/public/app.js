@@ -194,6 +194,61 @@ function showSent(m) {
   $("livestatus").textContent = text;
 }
 
+// ---- saved rule sets ("Testing", "Research", ...) ----
+let ruleSets = [];
+async function loadRuleSets(keepId) {
+  try { ruleSets = await api("GET", "/api/rule-sets"); } catch (e) { ruleSets = []; }
+  const sel = $("rulesetsel");
+  sel.textContent = "";
+  if (!ruleSets.length) sel.append(el("option", { value: "" }, "(none saved yet)"));
+  for (const r of ruleSets) {
+    const tag = r.mode === "allow" ? "only allow" : "block";
+    sel.append(el("option", { value: String(r.id) }, `${r.name}  [${tag}, ${r.sites.length} sites${r.shared ? ", shared" : ""}]`));
+  }
+  if (keepId) sel.value = String(keepId);
+  syncRuleSetButtons();
+}
+const currentRuleSet = () => ruleSets.find((r) => String(r.id) === $("rulesetsel").value) || null;
+function syncRuleSetButtons() {
+  const r = currentRuleSet();
+  $("rsapply").disabled = !r;
+  const mine = !!r && (me.role === "admin" || !r.shared);
+  $("rsupdate").disabled = !mine; $("rsdelete").disabled = !mine;
+}
+$("rulesetsel").onchange = () => {
+  syncRuleSetButtons();
+  const r = currentRuleSet();
+  if (r) { $("rulemode").value = r.mode; $("rulesites").value = r.sites.join("\n"); } // preview it in the editor
+};
+$("rsapply").onclick = () => {
+  const r = currentRuleSet();
+  if (!r) return;
+  showErr();
+  $("rulemode").value = r.mode; $("rulesites").value = r.sites.join("\n");
+  wsSend({ type: "rules", classId: watching.id, mode: r.mode, sites: r.sites });
+};
+const typedRules = () => ({ mode: $("rulemode").value, sites: $("rulesites").value });
+$("rsnew").onclick = async () => {
+  const t = typedRules();
+  if (t.mode === "off") return showErr(new Error("Choose 'Only allow these sites' or 'Block these sites' first, and list the sites."));
+  const name = prompt("Name for this rule set (for example: Unit 3 test)");
+  if (!name || !name.trim()) return;
+  const shared = me.role === "admin" && confirm("Share it with all teachers?\nOK = shared, Cancel = only for you.");
+  try { const r = await api("POST", "/api/rule-sets", { name, ...t, shared }); await loadRuleSets(r.id); } catch (e) { showErr(e); }
+};
+$("rsupdate").onclick = async () => {
+  const r = currentRuleSet(), t = typedRules();
+  if (!r) return;
+  if (t.mode === "off") return showErr(new Error("Choose 'Only allow these sites' or 'Block these sites' first."));
+  if (!confirm(`Replace "${r.name}" with what is typed below?`)) return;
+  try { await api("PUT", `/api/rule-sets/${r.id}`, { name: r.name, ...t }); await loadRuleSets(r.id); } catch (e) { showErr(e); }
+};
+$("rsdelete").onclick = async () => {
+  const r = currentRuleSet();
+  if (!r || !confirm(`Delete the rule set "${r.name}"?`)) return;
+  try { await api("DELETE", `/api/rule-sets/${r.id}`); await loadRuleSets(); } catch (e) { showErr(e); }
+};
+
 $("rulebtn").onclick = () => {
   showErr();
   wsSend({ type: "rules", classId: watching.id, mode: $("rulemode").value, sites: $("rulesites").value });
@@ -263,6 +318,7 @@ function watchClass(c) {
   screensOn = true; $("screens").textContent = "Hide screens"; $("grid").classList.remove("noshots");
   $("livestatus").textContent = ""; $("lockmsg").value = ""; $("annmsg").value = "";
   wsSend({ type: "watch", classId: c.id });
+  loadRuleSets();
   $("rulemode").value = "off"; $("rulesites").value = "";
   updateRulesUi(true);
   buildGrid();
@@ -900,12 +956,12 @@ $("settingsback").onclick = () => showView("classes");
 
 // ---- activity log ----
 const ACT_KINDS = {
-  class: "lock,unlock,rules,rules-off,open-url,announce,close-tabs,end-class",
+  class: "lock,unlock,rules,rules-off,ruleset-save,ruleset-delete,open-url,announce,close-tabs,end-class",
   blocked: "blocked-site",
   admin: "class-create,class-edit,class-delete,join-code,joined,device-remove,device-rename,user-create,user-remove,user-role,user-password,user-google,settings",
 };
 const ACT_WORDS = {
-  lock: "Locked screens", unlock: "Unlocked screens", rules: "Set website rules", "rules-off": "Removed website rules",
+  lock: "Locked screens", unlock: "Unlocked screens", rules: "Set website rules", "rules-off": "Removed website rules", "ruleset-save": "Saved a rule set", "ruleset-delete": "Deleted a rule set",
   "open-url": "Opened a page", announce: "Sent a message", "close-tabs": "Closed tabs", "end-class": "Ended class",
   "blocked-site": "Tried a blocked site", "class-create": "Created a class", "class-edit": "Changed a class",
   "class-delete": "Deleted a class", "join-code": "Put up a join code", joined: "Joined with a code",
