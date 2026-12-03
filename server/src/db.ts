@@ -1,8 +1,12 @@
 import { DatabaseSync } from "node:sqlite";
+import fs from "node:fs";
+import path from "node:path";
 import { migrate } from "./migrate.js";
 import { migrations } from "./migrations.js";
+import { dbFile } from "./paths.js";
 
-const DB_FILE = process.env.DB_PATH ?? "classroom.db";
+export const DB_FILE = dbFile();
+if (DB_FILE !== ":memory:") fs.mkdirSync(path.dirname(DB_FILE), { recursive: true });
 
 /** The one shared database connection for the whole server. */
 export const db = new DatabaseSync(DB_FILE);

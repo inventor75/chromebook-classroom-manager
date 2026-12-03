@@ -1,0 +1,11 @@
+{
+  // Production build (used by the Docker image): compiles src/ to plain JavaScript in dist/, without the tests.
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noEmit": false,
+    "outDir": "dist",
+    "rootDir": "src",
+    "sourceMap": true
+  },
+  "exclude": ["src/**/*.test.ts"]
+}

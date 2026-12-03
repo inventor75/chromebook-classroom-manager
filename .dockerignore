@@ -1,0 +1,21 @@
+# Only the server's source goes into the image. Never secrets or data.
+**/node_modules
+**/dist
+**/.env
+**/.env.*
+!**/.env.example
+**/*.db
+**/*.db-*
+**/*.bak
+**/*.pem
+**/service-account*.json
+**/google-service-account*.json
+data/
+backups/
+extension-dist/
+.git
+.github
+extension/
+tools/
+*.md
+!LICENSE

@@ -213,6 +213,11 @@
         </div>
         <p id="extconnected" class="muted"></p>
 
+        <h2>Backups</h2>
+        <p id="bkstate" class="muted"></p>
+        <div class="row"><button id="bknow" type="button">Back up now</button> <span id="bkmsg" class="muted"></span></div>
+        <ul id="bklist" class="muted"></ul>
+
         <h2>Accounts (admin)</h2>
         <p class="muted">Create an account for a teacher (or another admin). They sign in with their email address and the password you set here (the email is not verified and nothing is ever sent to it). Tick “must change” if they should choose their own password at first sign-in; leave it off if you are typing it in for them.</p>
         <form id="newlocal" class="row">
@@ -629,7 +634,7 @@
     function renderDirState(d) {
       const st = d.status;
       $("dirstate").textContent = !d.configured
-        ? "Not configured on the server yet: set GOOGLE_SERVICE_ACCOUNT_FILE in .env (see deploy/DIRECTORY.md)."
+        ? "Not configured on the server yet: put the Google key in the server's data folder as google-service-account.json and set DIRECTORY_ADMIN_EMAIL, then restart (see deploy/DIRECTORY.md)."
         : st ? `Last sync ${fmtTime(st.at)}: ${st.ok ? `${st.students} students, ${st.teachers} teachers` : "FAILED — " + st.message}` : "Never synced.";
       $("dirload").disabled = !d.configured;
     }
@@ -777,6 +782,7 @@
         $("live").classList.add("hidden");
         loadServerSettings().catch(showErr);
         loadExtensionSettings().catch(showErr);
+        loadBackups().catch(showErr);
       } else if (wasLive) { $("live").classList.remove("hidden"); wasLive = false; }
     }
     $("settingsbtn").onclick = () => showSettings(true);
@@ -815,6 +821,29 @@
       b.textContent = "Copied"; setTimeout(() => (b.textContent = "Copy"), 1500);
     });
     $("extbannerbtn").onclick = () => { showSettings(true); $("extsection").scrollIntoView(); };
+
+    // ---- Backups ----
+    function renderBackups(b) {
+      $("bknow").disabled = !b.enabled;
+      $("bkstate").textContent = b.enabled
+        ? `The server saves a copy of its database once a day in ${b.folder} and keeps two weeks of copies. Download one now and then to keep it somewhere else too.`
+        : "Automatic backups are turned off on this server (BACKUPS=off).";
+      const list = $("bklist"); list.replaceChildren();
+      for (const f of b.backups.slice(0, 15)) {
+        const li = document.createElement("li");
+        const a = document.createElement("a");
+        a.href = "/api/settings/backups/" + encodeURIComponent(f.name); a.textContent = f.name;
+        li.append(a, ` (${Math.max(1, Math.round(f.size / 1024))} KB, ${new Date(f.at).toLocaleString()})`);
+        list.append(li);
+      }
+      if (b.enabled && !b.backups.length) list.innerHTML = "<li>No backups yet. The first one is made about a minute after the server starts.</li>";
+    }
+    async function loadBackups() { renderBackups(await api("GET", "/api/settings/backups")); }
+    $("bknow").onclick = async () => {
+      $("bknow").disabled = true; $("bkmsg").textContent = "Backing up…";
+      try { renderBackups(await api("POST", "/api/settings/backups", {})); $("bkmsg").textContent = "Done."; showErr(); }
+      catch (e) { $("bkmsg").textContent = ""; showErr(e); $("bknow").disabled = false; }
+    };
 
     $("skeyshow").onclick = () => { keyShown = !keyShown; renderKey(); };
     $("skeyrotate").onclick = async () => {

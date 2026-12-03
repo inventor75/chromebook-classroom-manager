@@ -2,6 +2,8 @@
 .env
 *.env
 service-account*.json
+google-service-account*.json
+data/
 *.db
 *.db-shm
 *.db-wal
@@ -11,6 +13,7 @@ backups/
 # dependencies and caches
 node_modules/
 .npm/
+server/dist/
 
 # service-user shell dotfiles that live in this home folder
 .bash_logout

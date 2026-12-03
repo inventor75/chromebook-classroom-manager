@@ -75,11 +75,30 @@ the Docker image stays a single small container. Self-hosting stays possible for
 - [ ] Later: Chrome Web Store listing under the same central model (different extension ID).
 
 ### Phase 5: Docker
-- [ ] Multi-stage `Dockerfile`: non-root user, single `/data` volume, healthcheck, small image.
-- [ ] `docker-compose.yml`: one service, one volume; optional profile with a Cloudflare tunnel or Caddy for HTTPS.
-- [ ] Backups run inside the app (replaces the systemd timer); restore documented.
-- [ ] GitHub Action that builds and publishes the image; upgrading = pull the new image.
-- [ ] Move the school server from systemd to Docker; keep `deploy/update.sh` working until then.
+Prep (done before the Dockerfile):
+- [x] `@fastify/static` upgraded to v11 (security fixes).
+- [x] One Node version: 24 LTS (`engines`, `.nvmrc`, CI).
+- [x] Everything the server keeps lives in one data folder (`DATA_DIR`): database, backups, Google key, extension files.
+- [x] Backups run inside the app (replaces the systemd timer).
+
+Docker:
+- [x] Multi-stage `Dockerfile`: non-root user, single `/data` volume, healthcheck, clean shutdown.
+- [x] `docker-compose.yml`: one service, one folder; optional `tunnel` (Cloudflare) or `caddy` profile for HTTPS.
+- [x] Restore from a backup documented (deploy/DOCKER.md).
+- [x] GitHub Action that builds and publishes the image (amd64 + arm64) on version tags; CI runs the container and
+      checks it. Make the GHCR package public after the first publish.
+- [ ] Test on the school's Ubuntu machine: install, wizard, tunnel, extension policy, a real class.
+- [ ] Rebuild the school server on Docker (fresh install; the old systemd server is retired). Then remove the
+      systemd files and `deploy/update.sh`.
+
+### Phase 5b: Security hardening (right after Docker)
+- [ ] Close a teacher's live dashboard connection when their account is removed, their password changes or they
+      sign out elsewhere (today it keeps working until they reload).
+- [ ] Security headers on the dashboard (`@fastify/helmet`: no framing by other sites, content security policy).
+- [ ] Session cookie `Secure` automatically when `PUBLIC_URL` is https.
+- [ ] Sign-in rate limit per network address too (needs the real client address behind Cloudflare/Caddy: trust proxy).
+- [ ] Tell teachers in the UI that a server restart releases locks and website rules (by design).
+- [ ] Reminder: anyone with the student key can claim any student email until verified identity (Phase 8) lands.
 
 ### Phase 6: Documentation
 - [ ] Quick start (compose up, open the wizard).

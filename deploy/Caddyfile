@@ -1,0 +1,6 @@
+# Used by the "caddy" profile in docker-compose.yml. Set DOMAIN in .env (for example classroom.yourschool.org).
+# Caddy gets and renews the HTTPS certificate by itself; WebSockets pass through automatically.
+{$DOMAIN} {
+	encode gzip
+	reverse_proxy classroom:3000
+}

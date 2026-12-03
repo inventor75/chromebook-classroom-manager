@@ -20,7 +20,7 @@ can visit during class. The server runs on hardware you control.
   "not available right now" page for anything disallowed.
 - **Google Admin directory sync** (read-only): import students and teachers from the organizational
   units you choose. Teachers pick students from a searchable list instead of typing emails.
-- **Nightly database backups** with 14-day retention.
+- **Daily database backups**, made by the server itself, with 14-day retention and a download button.
 
 ## How it fits together
 
@@ -36,7 +36,8 @@ Google Admin: force-install + policy
 |---|---|
 | `server/` | Node + TypeScript (Fastify, ws, SQLite). Also serves the dashboard from `server/public/`. |
 | `extension/` | Chrome Manifest V3 extension for student devices. |
-| `deploy/` | systemd service, backup job, and setup guides. |
+| `deploy/` | Setup guides, Docker helpers, and the older systemd files. |
+| `Dockerfile`, `docker-compose.yml` | The container image and how to run it. |
 
 Teacher accounts are an allowlist: nobody can sign in unless an admin created their account (or it was
 imported from a directory OU you select). Google is optional: you can run entirely on local accounts and connect
@@ -81,9 +82,21 @@ sites), `identity` and `identity.email` (know which student is signed in), `stor
 If you publish it to the Chrome Web Store, you will need to justify each one; a private listing
 limited to your domain is the easiest route.
 
+## Install (Docker)
+
+```bash
+git clone https://github.com/inventor75/chromebook-classroom-manager.git classroom
+cd classroom
+docker compose up -d --build
+docker compose logs classroom     # prints the first-time setup code
+```
+
+Open `http://<this machine>:3000` and follow the setup wizard. Everything the server keeps lives in `./data`. For
+HTTPS, upgrades, backups and restore, see [deploy/DOCKER.md](deploy/DOCKER.md).
+
 ## Quick start (development)
 
-Requires Node 22.13 or newer.
+Requires Node 24 or newer (the version is pinned in `.nvmrc`).
 
 ```
 cd server
@@ -103,10 +116,14 @@ options page, so students can't change it.
 
 ## Configuration
 
-Set these in `server/.env` (see `server/.env.example`). Anything set here wins over the same setting saved from the web pages, and shows as read-only there.
+With Docker, set these in `.env` next to `docker-compose.yml` (see `.env.example`); otherwise in `server/.env` (see
+`server/.env.example`). All are optional. Anything set here wins over the same setting saved from the web pages, and shows as read-only there.
 
 | Variable | Purpose |
 |---|---|
+| `DATA_DIR` | The one folder where the server keeps everything: `classroom.db`, `backups/`, an optional `google-service-account.json` and an optional `extension-dist/`. Defaults to the folder the server starts in. |
+| `BACKUPS`, `BACKUP_KEEP_DAYS` | Daily backups are on by default and kept 14 days. `BACKUPS=off` turns them off. |
+| `PORT` | The port to listen on (default 3000). |
 | `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `ADMIN_NAME` | Optional: create the first admin (an email address, a password and a name) without the wizard. |
 | `ADMIN_EMAILS` | Optional: comma-separated admins who sign in with Google. |
 | `GOOGLE_CLIENT_ID`, `ALLOWED_DOMAIN` | Optional: turn on Google sign-in (can also be done later in Settings). |
@@ -114,17 +131,17 @@ Set these in `server/.env` (see `server/.env.example`). Anything set here wins o
 | `PUBLIC_URL`, `SCHOOL_NAME` | The https address of this server (used to build the policy shown in Settings), and your school's name. |
 | `EXTENSION_ID`, `EXTENSION_UPDATE_URL` | Where the extension is published. Defaults come from `server/extension-defaults.json`. |
 | `COOKIE_SECURE` | Set `true` once the server is behind HTTPS. |
-| `GOOGLE_SERVICE_ACCOUNT_FILE`, `DIRECTORY_ADMIN_EMAIL` | Optional: enable the Google directory sync. |
+| `DIRECTORY_ADMIN_EMAIL` | Optional: enable the Google directory sync (with the key saved as `google-service-account.json` in the data folder, or at `GOOGLE_SERVICE_ACCOUNT_FILE`). |
 
 ## Deploying
 
-- `deploy/DEPLOY.md`: first install on Ubuntu with a systemd service.
+- `deploy/DOCKER.md`: install, HTTPS (Cloudflare Tunnel or Caddy), upgrades, backups and restore.
+- `deploy/EXTENSION.md`: get the extension onto Chromebooks with Google Admin.
 - `deploy/DIRECTORY.md`: set up the read-only Google directory sync.
-- `deploy/classroom-backup.*` and `deploy/backup.mjs`: nightly SQLite backups.
+- `deploy/DEPLOY.md`, `deploy/update.sh`, `deploy/*.service`: the older systemd install, kept for now.
 
-In production you need HTTPS in front of the app (for example a Cloudflare Tunnel), a Google OAuth
-client for teacher sign-in, and a Google Admin policy that force-installs the extension and
-supplies its server address and key.
+In production you need HTTPS in front of the app and a Google Admin policy that force-installs the extension and
+supplies its server address and key. Google sign-in is optional.
 
 Never commit `.env`, the database, backups, or the Google service-account key. The `.gitignore`
 excludes them.

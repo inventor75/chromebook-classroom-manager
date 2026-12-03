@@ -1,0 +1,63 @@
+# Chromebook Classroom Manager
+#
+#   docker compose up -d                      start it (then open http://<this machine>:3000)
+#   docker compose logs classroom             shows the first-time setup code
+#   docker compose pull && docker compose up -d   upgrade to the newest published version
+#
+# Everything it keeps (database, backups, optional Google key) is in ./data next to this file.
+# Settings are optional: copy .env.example to .env to change them. See deploy/DOCKER.md.
+
+services:
+  classroom:
+    image: ghcr.io/inventor75/chromebook-classroom-manager:latest
+    build: .                    # used by `docker compose up --build`, or if the image can't be pulled
+    restart: unless-stopped
+    init: true
+    ports:
+      - "${PORT:-3000}:3000"
+    volumes:
+      - ./data:/data
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      PORT: "3000"              # inside the container; change the published port with PORT in .env instead
+      DATA_DIR: /data
+
+  # ---- Optional HTTPS, pick ONE (Chromebooks and Google sign-in need https) ----
+
+  # Cloudflare Tunnel: no open ports, works behind school firewalls.
+  #   docker compose --profile tunnel up -d     (needs TUNNEL_TOKEN in .env)
+  # In the Cloudflare dashboard, point the tunnel's public hostname at  http://classroom:3000
+  tunnel:
+    profiles: ["tunnel"]
+    image: cloudflare/cloudflared:latest
+    command: tunnel --no-autoupdate run
+    restart: unless-stopped
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
+    depends_on:
+      - classroom
+
+  # Caddy: gets a free certificate automatically. Needs a domain name pointing at this machine and ports 80 + 443
+  # reachable from the internet.
+  #   docker compose --profile caddy up -d      (needs DOMAIN in .env)
+  caddy:
+    profiles: ["caddy"]
+    image: caddy:2
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:-}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - classroom
+
+volumes:
+  caddy-data:
+  caddy-config:

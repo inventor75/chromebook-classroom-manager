@@ -1,4 +1,8 @@
-# Deploy to the Ubuntu server
+# Deploy to an Ubuntu server without Docker (legacy)
+
+> **Use [DOCKER.md](DOCKER.md) instead.** This systemd setup is kept for existing installs and will be removed in a
+> later release. Since the server now backs itself up and keeps its data in one folder (`DATA_DIR`), the separate
+> backup timer below is no longer needed.
 
 Assumes HTTPS is provided in front of the app, for example a Cloudflare Tunnel, that serves your hostname
 (this guide uses `classroom.example.org`) and forwards to http://localhost:3000. Replace it with your own.

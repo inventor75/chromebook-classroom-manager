@@ -1,4 +1,8 @@
 import type { FastifyInstance } from "fastify";
+import fs from "node:fs";
+import path from "node:path";
+import { backupPath, backupsEnabled, listBackups, pruneBackups, runBackup } from "./backup.js";
+import { backupDir } from "./paths.js";
 import {
   COOKIE,
   accountForGoogleEmail,
@@ -394,6 +398,30 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
       connected: live.connectedVersions(),
       serverProtocol: SERVER_PROTOCOL,
     };
+  });
+
+  // Database backups (made daily by the server itself; see backup.ts).
+  const backupState = () => ({ enabled: backupsEnabled(), folder: backupDir(), backups: listBackups() });
+  app.get("/api/settings/backups", { preHandler: requireAdmin }, async () => backupState());
+  app.post("/api/settings/backups", { preHandler: requireAdmin }, async (_req, reply) => {
+    if (!backupsEnabled()) return reply.code(409).send({ error: "Backups are turned off on this server (BACKUPS=off)." });
+    try {
+      runBackup();
+      pruneBackups();
+    } catch (e: any) {
+      return reply.code(500).send({ error: `Backup failed: ${e?.message ?? e}` });
+    }
+    return backupState();
+  });
+  // Download a backup, so an admin can keep a copy somewhere other than this server.
+  app.get("/api/settings/backups/:name", { preHandler: requireAdmin }, async (req, reply) => {
+    const p = backupPath((req.params as { name: string }).name);
+    if (!p) return reply.code(404).send({ error: "no such backup" });
+    return reply
+      .header("Content-Type", "application/octet-stream")
+      .header("Content-Disposition", `attachment; filename="${path.basename(p)}"`)
+      .header("Cache-Control", "no-store")
+      .send(fs.createReadStream(p));
   });
 
   // Replace the student key. Every Chromebook disconnects until its Google Admin policy has the new key.

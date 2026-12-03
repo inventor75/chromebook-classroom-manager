@@ -3,7 +3,6 @@ import cookie from "@fastify/cookie";
 import websocket from "@fastify/websocket";
 import fastifyStatic from "@fastify/static";
 import { createHash, timingSafeEqual } from "node:crypto";
-import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import type { WebSocket } from "ws";
@@ -11,6 +10,7 @@ import { COOKIE, bootstrapAdmins, userFromToken } from "./auth.js";
 import {
   classExists,
   classIdsForStudent,
+  db,
   normEmail,
   visibleStudentEmails,
   watchableStudents,
@@ -24,6 +24,8 @@ import { recordSeenStudent } from "./students.js";
 import { ensureStudentKey, studentKey } from "./secrets.js";
 import { needsSetup, setupCode } from "./setup.js";
 import { SERVER_PROTOCOL, isSupportedProtocol, parseExtVersion, parseProtocol } from "./protocol.js";
+import { extensionDistDir } from "./paths.js";
+import { startBackupScheduler } from "./backup.js";
 
 const PORT = Number(getConfig("PORT", "3000"));
 const sameKey = (a: unknown, b: string) => {
@@ -341,6 +343,7 @@ const app = Fastify({
   },
 });
 startDirectoryScheduler((m) => app.log.info(m));
+startBackupScheduler((m) => app.log.info(m), (m) => app.log.error(m));
 await app.register(cookie);
 await app.register(websocket, { options: { maxPayload: 1_000_000 } });
 await app.register(fastifyStatic, {
@@ -349,20 +352,21 @@ await app.register(fastifyStatic, {
 
 // Self-hosted extension (Google Admin "custom URL" install): update.xml + the signed .crx. Public on purpose
 // (Chrome fetches them with no login) and contains no secrets. Built by tools/pack-extension.mjs and copied
-// into <install>/extension-dist/. Skipped if that folder doesn't exist.
-const extDist = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "extension-dist");
-if (fs.existsSync(extDist)) {
+// into <data folder>/extension-dist/ (see paths.ts). Skipped if that folder doesn't exist at startup.
+const extDist = extensionDistDir();
+if (extDist) {
   await app.register(fastifyStatic, {
     root: extDist,
     prefix: "/ext/",
     decorateReply: false,
     cacheControl: false,
-    setHeaders: (res, p) => {
-      res.setHeader("Cache-Control", "no-cache");
-      if (p.endsWith(".crx")) res.setHeader("Content-Type", "application/x-chrome-extension");
-      else if (p.endsWith(".xml")) res.setHeader("Content-Type", "text/xml; charset=utf-8");
+    setHeaders: (reply, p) => {
+      reply.header("Cache-Control", "no-cache");
+      if (p.endsWith(".crx")) reply.header("Content-Type", "application/x-chrome-extension");
+      else if (p.endsWith(".xml")) reply.header("Content-Type", "text/xml; charset=utf-8");
     },
   });
+  app.log.info(`serving the self-hosted extension from ${extDist} at /ext/`);
 }
 
 registerRoutes(app, onRosterChange, {
@@ -378,7 +382,8 @@ registerRoutes(app, onRosterChange, {
   },
 });
 
-app.get("/health", async () => ({ ok: true, students: students.size }));
+// Polled every 30 s by Docker's health check, so it's kept out of the log.
+app.get("/health", { logLevel: "silent" }, async () => ({ ok: true, students: students.size }));
 
 app.get("/ws/student", { websocket: true }, (socket, req) => {
   const q = req.query as Record<string, string>;
@@ -472,3 +477,24 @@ app.get("/ws/teacher", { websocket: true }, (socket, req) => {
 });
 
 await app.listen({ port: PORT, host: "0.0.0.0" });
+
+// Clean shutdown (docker stop, systemctl stop, Ctrl+C): stop accepting connections, then close the database so
+// nothing is cut off halfway through a write. Chromebooks reconnect by themselves when the server is back.
+let stopping = false;
+for (const sig of ["SIGTERM", "SIGINT"] as const) {
+  process.on(sig, async () => {
+    if (stopping) return;
+    stopping = true;
+    app.log.info(`${sig} received, shutting down`);
+    const force = setTimeout(() => process.exit(1), 8000);
+    force.unref();
+    try {
+      for (const s of students.values()) s.socket.close(1012, "server restarting");
+      for (const sock of teachers.keys()) sock.close(1012, "server restarting");
+      await app.close();
+      db.close();
+    } finally {
+      process.exit(0);
+    }
+  });
+}
