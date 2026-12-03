@@ -130,7 +130,7 @@ With Docker, set these in `.env` next to `docker-compose.yml` (see `.env.example
 | `STUDENT_KEY` | Shared secret the extension sends. Made automatically if not set; must match the Google Admin policy. |
 | `PUBLIC_URL`, `SCHOOL_NAME` | The https address of this server (used to build the policy shown in Settings), and your school's name. |
 | `EXTENSION_ID`, `EXTENSION_UPDATE_URL` | Where the extension is published. Defaults come from `server/extension-defaults.json`. |
-| `COOKIE_SECURE` | Set `true` once the server is behind HTTPS. |
+| `COOKIE_SECURE` | Normally leave unset: the sign-in cookie is https-only automatically for visits over https. `true`/`false` force it. |
 | `DIRECTORY_ADMIN_EMAIL` | Optional: enable the Google directory sync (with the key saved as `google-service-account.json` in the data folder, or at `GOOGLE_SERVICE_ACCOUNT_FILE`). |
 
 ## Deploying

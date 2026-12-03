@@ -59,8 +59,7 @@ docker compose --profile caddy up -d
 **Your own reverse proxy** (nginx, Traefik, a load balancer): forward to port 3000 and allow WebSocket upgrades on
 `/ws/`.
 
-Then: set `COOKIE_SECURE=true` in `.env` (and `docker compose up -d`), save the https address under Settings →
-Server, and if you use Google sign-in, add that address to the OAuth client's "Authorized JavaScript origins".
+Then save the https address under Settings → Server, and if you use Google sign-in, add that address to the OAuth client's "Authorized JavaScript origins".
 Always add `--profile tunnel` (or `caddy`) to later `up` commands, or put `COMPOSE_PROFILES=tunnel` in `.env`.
 
 ## Upgrading

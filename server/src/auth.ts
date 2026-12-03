@@ -79,13 +79,27 @@ export function userFromToken(token: string | undefined): User | null {
   return row ? { email: row.email, name: row.name, role: row.role, mustChange: row.mc === 1 } : null;
 }
 
+/**
+ * Should the login cookie be marked Secure (only ever sent over https)? COOKIE_SECURE=true/false forces it; by
+ * default it follows the request: yes when the browser reached us over https, either directly or through a proxy
+ * such as Cloudflare Tunnel or Caddy (they say so in X-Forwarded-Proto). A plain-http visit, for example by local IP
+ * during setup, still gets a cookie that works. (A client faking the header can only make its own cookie stricter.)
+ */
+export function cookieShouldBeSecure(req: FastifyRequest): boolean {
+  const forced = getConfig("COOKIE_SECURE").trim().toLowerCase();
+  if (forced === "true") return true;
+  if (forced === "false") return false;
+  const fwd = String(req.headers["x-forwarded-proto"] ?? "").split(",")[0].trim().toLowerCase();
+  return fwd === "https" || req.protocol === "https";
+}
+
 export function setSessionCookie(reply: FastifyReply, token: string) {
   reply.setCookie(COOKIE, token, {
     httpOnly: true,
     sameSite: "lax",
     path: "/",
     maxAge: SESSION_MS / 1000,
-    secure: getConfig("COOKIE_SECURE") === "true",
+    secure: cookieShouldBeSecure(reply.request),
   });
 }
 

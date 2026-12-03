@@ -1,4 +1,4 @@
-﻿# Roadmap
+# Roadmap
 
 The order we build things in, and the decisions behind it. Tick items off as they land.
 `PLAN.md` is the original Alpha 1 plan; this file replaces its "what's next" role.
@@ -57,7 +57,7 @@ The order we build things in, and the decisions behind it. Tick items off as the
 ### Phase 3: First-run wizard and Settings
 - [x] Wizard: create admin, optionally add teachers, enter the public HTTPS address, finish. Locked by a one-time setup code from the server log, and disabled forever once an admin exists.
 - [x] Settings page: server address, school name, student key (view / make a new one), accounts, and connecting Google sign-in later.
-- [ ] Connect Google directory sync from the Settings page (upload the service-account key in the browser; today it is still a file path in the environment).
+- [x] Connect Google directory sync from the Settings page (upload the service-account key in the browser, set the admin email; no restart).
 - [ ] Network settings area (admin): view and change the listening port and similar options, with checks that they are sensible and safe. Needs care in Docker, where the container port and the published port are different things, and a restart is required after a change.
 
 ### Phase 4: Extension distribution (centrally hosted)
@@ -92,12 +92,12 @@ Docker:
       systemd files and `deploy/update.sh`.
 
 ### Phase 5b: Security hardening (right after Docker)
-- [ ] Close a teacher's live dashboard connection when their account is removed, their password changes or they
+- [x] Close a teacher's live dashboard connection when their account is removed, their password changes or they
       sign out elsewhere (today it keeps working until they reload).
-- [ ] Security headers on the dashboard (`@fastify/helmet`: no framing by other sites, content security policy).
-- [ ] Session cookie `Secure` automatically when `PUBLIC_URL` is https.
-- [ ] Sign-in rate limit per network address too (needs the real client address behind Cloudflare/Caddy: trust proxy).
-- [ ] Tell teachers in the UI that a server restart releases locks and website rules (by design).
+- [x] Security headers on the dashboard (`@fastify/helmet`: no framing by other sites, content security policy).
+- [x] Session cookie `Secure` automatically for visits over https (directly or via a proxy); `COOKIE_SECURE` forces it.
+- [ ] Sign-in rate limit per network address too (needs the real client address behind Cloudflare/Caddy: trust proxy). (Set aside until the planned features land.)
+- [ ] Tell teachers in the UI that a server restart releases locks and website rules (by design). (Set aside until the planned features land.)
 - [ ] Reminder: anyone with the student key can claim any student email until verified identity (Phase 8) lands.
 
 ### Phase 6: Documentation

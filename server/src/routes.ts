@@ -24,7 +24,19 @@ import { cleanPublicUrl, completeSetup, needsSetup, verifySetupCode } from "./se
 import { rotateStudentKey, studentKey, studentKeyLockedByEnvironment } from "./secrets.js";
 import { extensionInfo, policyFor } from "./extension.js";
 import { SERVER_PROTOCOL } from "./protocol.js";
-import { directoryConfigured, getSettings, getStatus, listOus, runSync, saveSettings } from "./directory.js";
+import {
+  directoryAdminEmail,
+  directoryConfigured,
+  getSettings,
+  getStatus,
+  keyLockedByEnvironment,
+  keySummary,
+  listOus,
+  removeServiceAccountKey,
+  runSync,
+  saveServiceAccountKey,
+  saveSettings,
+} from "./directory.js";
 import {
   classWithStudents,
   db,
@@ -245,11 +257,46 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
   );
 
   // Admin: choose which OUs to import, and run the sync.
-  app.get("/api/directory/settings", { preHandler: requireAdmin }, async () => ({
+  const directoryState = () => ({
     configured: directoryConfigured(),
     settings: getSettings(),
     status: getStatus(),
-  }));
+    key: { ...keySummary(), lockedByEnvironment: keyLockedByEnvironment() },
+    adminEmail: directoryAdminEmail(),
+    adminEmailLockedByEnvironment: !!process.env.DIRECTORY_ADMIN_EMAIL,
+  });
+  app.get("/api/directory/settings", { preHandler: requireAdmin }, async () => directoryState());
+
+  // Upload the Google service-account key (the JSON file's text). Stored in the data folder, never sent back.
+  app.put("/api/directory/key", { preHandler: requireAdmin, bodyLimit: 64 * 1024 }, async (req, reply) => {
+    const text = (req.body as { key?: unknown } | undefined)?.key;
+    if (typeof text !== "string" || !text.trim()) return reply.code(400).send({ error: "Choose the key file first." });
+    try {
+      saveServiceAccountKey(text);
+    } catch (e: any) {
+      return reply.code(400).send({ error: e.message });
+    }
+    req.log.info({ by: req.user!.email }, "directory key uploaded");
+    return directoryState();
+  });
+  app.delete("/api/directory/key", { preHandler: requireAdmin }, async (req, reply) => {
+    try {
+      removeServiceAccountKey();
+    } catch (e: any) {
+      return reply.code(409).send({ error: e.message });
+    }
+    req.log.info({ by: req.user!.email }, "directory key removed");
+    return directoryState();
+  });
+  // The Google admin the sync acts as (needs permission to read users and org units).
+  app.put("/api/directory/admin-email", { preHandler: requireAdmin }, async (req, reply) => {
+    if (process.env.DIRECTORY_ADMIN_EMAIL)
+      return reply.code(409).send({ error: "This is set by the server's environment (DIRECTORY_ADMIN_EMAIL). Change it there." });
+    const email = normEmail(String((req.body as { email?: unknown } | undefined)?.email ?? ""));
+    if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return reply.code(400).send({ error: "Enter an email address." });
+    setConfig("DIRECTORY_ADMIN_EMAIL", email);
+    return directoryState();
+  });
 
   app.get("/api/directory/ous", { preHandler: requireAdmin }, async (_req, reply) => {
     try {

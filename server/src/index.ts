@@ -1,5 +1,6 @@
 import Fastify from "fastify";
 import cookie from "@fastify/cookie";
+import helmet from "@fastify/helmet";
 import websocket from "@fastify/websocket";
 import fastifyStatic from "@fastify/static";
 import { createHash, timingSafeEqual } from "node:crypto";
@@ -50,6 +51,7 @@ interface Student {
 
 interface TeacherConn {
   user: User;
+  token: string; // the login session this dashboard opened with; re-checked when accounts change
   watchClassId: number | null;
   watching: Set<string>; // student emails in the class being watched
   focus: string | null; // student currently zoomed in on
@@ -345,6 +347,31 @@ const app = Fastify({
 startDirectoryScheduler((m) => app.log.info(m));
 startBackupScheduler((m) => app.log.info(m), (m) => app.log.error(m));
 await app.register(cookie);
+// Standard browser protections on every response. The content security policy only lets the dashboard run its own
+// script (public/app.js) and Google's sign-in, so a script injected into the page would be refused; and no other
+// site may show the dashboard inside a frame (prevents tricking a signed-in teacher into clicking things).
+const GSI = "https://accounts.google.com/gsi/";
+await app.register(helmet, {
+  contentSecurityPolicy: {
+    useDefaults: false,
+    directives: {
+      defaultSrc: ["'self'"],
+      scriptSrc: ["'self'", GSI + "client"],
+      styleSrc: ["'self'", "'unsafe-inline'", GSI + "style"], // inline styles are only looks, not code
+      imgSrc: ["'self'", "data:"], // live screen thumbnails arrive as data: images
+      connectSrc: ["'self'", GSI],
+      frameSrc: [GSI],
+      fontSrc: ["'self'"],
+      objectSrc: ["'none'"],
+      baseUri: ["'self'"],
+      formAction: ["'self'"],
+      frameAncestors: ["'none'"],
+    },
+  },
+  // Google's sign-in popup needs to talk back to this page, and Google needs to see which site is asking.
+  crossOriginOpenerPolicy: { policy: "same-origin-allow-popups" },
+  referrerPolicy: { policy: "strict-origin-when-cross-origin" },
+});
 await app.register(websocket, { options: { maxPayload: 1_000_000 } });
 await app.register(fastifyStatic, {
   root: path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "public"),
@@ -456,15 +483,54 @@ app.get("/ws/student", { websocket: true }, (socket, req) => {
   });
 });
 
+const originHost = (o: string) => {
+  try {
+    return new URL(o).host;
+  } catch {
+    return null;
+  }
+};
+
+/**
+ * Re-check every open dashboard against the database. An account that was removed, signed out, given a new
+ * password or sent back to "choose a new password" loses its live connection at once (close code 4401); an account
+ * whose role changed is asked to reload (4403) so the page shows the right controls.
+ */
+function revalidateTeachers() {
+  let changed = false;
+  for (const [socket, t] of teachers) {
+    const u = userFromToken(t.token);
+    if (!u || u.mustChange) {
+      teachers.delete(socket);
+      socket.close(4401, "signed out");
+      changed = true;
+    } else if (u.role !== t.user.role) {
+      teachers.delete(socket);
+      socket.close(4403, "account changed");
+      changed = true;
+    } else {
+      t.user = u; // picks up a new display name
+    }
+  }
+  if (changed) recomputeMonitoring(); // stop any screen capture that teacher was causing
+}
+// Account changes all go through the admin/account API, so check right after any successful change there.
+app.addHook("onResponse", async (req, reply) => {
+  if (req.method !== "GET" && req.url.startsWith("/api/") && reply.statusCode < 400 && teachers.size) revalidateTeachers();
+});
+// ...and once a minute for sessions that simply expired.
+setInterval(revalidateTeachers, 60_000).unref();
+
 app.get("/ws/teacher", { websocket: true }, (socket, req) => {
   // Browsers send the login cookie on same-origin WebSockets; reject cross-site pages.
   const origin = req.headers.origin;
-  const user = userFromToken(req.cookies[COOKIE]);
-  if (!user || user.mustChange || (origin && new URL(origin).host !== req.headers.host)) {
+  const token = req.cookies[COOKIE];
+  const user = userFromToken(token);
+  if (!user || user.mustChange || (origin && originHost(origin) !== req.headers.host)) {
     socket.close(4401, "unauthorized");
     return;
   }
-  const t: TeacherConn = { user, watchClassId: null, watching: new Set(), focus: null };
+  const t: TeacherConn = { user, token: token!, watchClassId: null, watching: new Set(), focus: null };
   teachers.set(socket, t);
   sendPresence(socket, t);
   sendLocks([socket, t]);

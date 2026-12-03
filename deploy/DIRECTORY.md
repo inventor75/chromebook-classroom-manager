@@ -14,20 +14,20 @@ Security → Access and data control → API controls → **Domain-wide delegati
 - OAuth scopes (comma separated):
   `https://www.googleapis.com/auth/admin.directory.user.readonly,https://www.googleapis.com/auth/admin.directory.orgunit.readonly`
 
-## 3. Server
-```bash
-sudo install -o classroom -g classroom -m 600 ~/service-account.json /opt/classroom/server/service-account.json
-sudo -u classroom nano /opt/classroom/server/.env
-```
-Add to `.env`:
-```
-GOOGLE_SERVICE_ACCOUNT_FILE=/opt/classroom/server/service-account.json
-# Super admin the service account acts as (defaults to the first ADMIN_EMAILS entry)
-DIRECTORY_ADMIN_EMAIL=you@yourschool.org
-```
-```bash
-sudo systemctl restart classroom
-```
+## 3. Classroom Manager
+Sign in as an admin → Settings → "Google directory sync" → **Connect to Google**:
+1. **Upload key:** choose the JSON file from step 1.3. The server keeps it in its data folder
+   (`data/google-service-account.json`, readable only by the server) and never shows it again. It also shows the
+   service account's Client ID, which is the number Google Admin asks for in step 2.
+2. **Google admin it acts as:** an admin account in your Google Workspace that may read users and org units (a super
+   admin is simplest). Save.
+
+No restart needed. Then delete the downloaded key from your computer: the server has its copy. Backups made by the
+server don't include the key, so if you move servers, upload it again (or keep a copy somewhere safe).
+
+Alternative for scripted installs: put the key file somewhere the server can read it and set
+`GOOGLE_SERVICE_ACCOUNT_FILE=/path/to/key.json` and `DIRECTORY_ADMIN_EMAIL=you@yourschool.org` in `.env`. Settings
+set this way show as read-only in the web page.
 
 ## 4. Use it
 Sign in as an admin → "Google directory sync" → Load OUs → tick student OUs and teacher OUs → Save & sync now.

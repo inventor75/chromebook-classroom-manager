@@ -1,4 +1,5 @@
-import { existsSync, readFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import { JWT } from "google-auth-library";
 import { db, normEmail } from "./db.js";
 import { getConfig } from "./config.js";
@@ -6,26 +7,95 @@ import { defaultGoogleKeyFile } from "./paths.js";
 
 // Read-only sync of students/teachers from Google Workspace org units (Admin SDK Directory API).
 // Needs a service account with domain-wide delegation for these two scopes (see deploy/DIRECTORY.md).
-// The key is GOOGLE_SERVICE_ACCOUNT_FILE if set, otherwise google-service-account.json in the data folder.
-const KEY_FILE =
-  getConfig("GOOGLE_SERVICE_ACCOUNT_FILE") || (existsSync(defaultGoogleKeyFile()) ? defaultGoogleKeyFile() : "");
-const IMPERSONATE = normEmail(getConfig("DIRECTORY_ADMIN_EMAIL") || getConfig("ADMIN_EMAILS").split(",")[0] || "");
+// Both pieces can be set from the Settings page (the key is uploaded and saved in the data folder) or, for older
+// installs, with GOOGLE_SERVICE_ACCOUNT_FILE and DIRECTORY_ADMIN_EMAIL. They are read each time, so changes made in
+// the web page take effect without a restart.
 const SCOPES = [
   "https://www.googleapis.com/auth/admin.directory.user.readonly",
   "https://www.googleapis.com/auth/admin.directory.orgunit.readonly",
 ];
 const API = "https://admin.googleapis.com/admin/directory/v1";
 
-export const directoryConfigured = () => !!KEY_FILE && !!IMPERSONATE;
+/** The key file in use, or "" if there is none. */
+export function keyFile(): string {
+  const fromEnv = getConfig("GOOGLE_SERVICE_ACCOUNT_FILE");
+  if (fromEnv) return fromEnv;
+  return existsSync(defaultGoogleKeyFile()) ? defaultGoogleKeyFile() : "";
+}
+/** True when the key location is fixed by the server's environment, so the web page can't replace it. */
+export const keyLockedByEnvironment = () => !!process.env.GOOGLE_SERVICE_ACCOUNT_FILE;
+/** The Google admin the service account acts as. Falls back to the first Google-sign-in admin. */
+export const directoryAdminEmail = () =>
+  normEmail(getConfig("DIRECTORY_ADMIN_EMAIL") || getConfig("ADMIN_EMAILS").split(",")[0] || "");
 
-let client: JWT | null = null;
-function getClient(): JWT {
-  if (!directoryConfigured()) throw new Error("Directory sync is not configured on the server (see deploy/DIRECTORY.md).");
-  if (!client) {
-    const key = JSON.parse(readFileSync(KEY_FILE, "utf8"));
-    client = new JWT({ email: key.client_email, key: key.private_key, scopes: SCOPES, subject: IMPERSONATE });
+export const directoryConfigured = () => !!keyFile() && !!directoryAdminEmail();
+
+export interface ServiceAccountKey {
+  client_email: string;
+  client_id: string;
+  private_key: string;
+  project_id?: string;
+}
+
+/** Checks that text is a Google service-account key (JSON). Returns the parsed key or throws a readable error. */
+export function parseServiceAccountKey(text: string): ServiceAccountKey {
+  let k: any;
+  try {
+    k = JSON.parse(text);
+  } catch {
+    throw new Error("That file isn't JSON. Download the key from Google Cloud as JSON (Keys → Add key → JSON).");
   }
-  return client;
+  if (k?.type !== "service_account") throw new Error("That isn't a service-account key (it should say \"type\": \"service_account\").");
+  if (typeof k.client_email !== "string" || !/^[^@\s]+@[^@\s]+$/.test(k.client_email)) throw new Error("The key has no client_email.");
+  if (typeof k.private_key !== "string" || !k.private_key.includes("BEGIN PRIVATE KEY")) throw new Error("The key has no private key in it.");
+  if (typeof k.client_id !== "string" || !/^\d+$/.test(k.client_id)) throw new Error("The key has no client_id.");
+  return k;
+}
+
+/** What the Settings page may show about the key: never the private key itself. */
+export function keySummary(): { present: boolean; clientEmail?: string; clientId?: string; error?: string } {
+  const f = keyFile();
+  if (!f) return { present: false };
+  try {
+    const k = parseServiceAccountKey(readFileSync(f, "utf8"));
+    return { present: true, clientEmail: k.client_email, clientId: k.client_id };
+  } catch (e: any) {
+    return { present: true, error: `The key file can't be used: ${e.message}` };
+  }
+}
+
+/** Save an uploaded key in the data folder (readable only by the server). */
+export function saveServiceAccountKey(text: string): ServiceAccountKey {
+  if (keyLockedByEnvironment()) throw new Error("The key is set by the server's environment (GOOGLE_SERVICE_ACCOUNT_FILE). Change it there.");
+  const k = parseServiceAccountKey(text);
+  const dest = defaultGoogleKeyFile();
+  mkdirSync(path.dirname(dest), { recursive: true });
+  const tmp = dest + ".partial";
+  writeFileSync(tmp, JSON.stringify(k, null, 2), { mode: 0o600 });
+  renameSync(tmp, dest);
+  chmodSync(dest, 0o600);
+  client = null;
+  return k;
+}
+
+export function removeServiceAccountKey() {
+  if (keyLockedByEnvironment()) throw new Error("The key is set by the server's environment (GOOGLE_SERVICE_ACCOUNT_FILE). Change it there.");
+  rmSync(defaultGoogleKeyFile(), { force: true });
+  client = null;
+}
+
+let client: { file: string; mtime: number; subject: string; jwt: JWT } | null = null;
+function getClient(): JWT {
+  if (!directoryConfigured()) throw new Error("Directory sync isn't set up yet: upload the Google key and enter the admin email in Settings.");
+  const file = keyFile();
+  const subject = directoryAdminEmail();
+  const mtime = statSync(file).mtimeMs;
+  // Rebuild the client whenever the key or the admin email changes.
+  if (!client || client.file !== file || client.mtime !== mtime || client.subject !== subject) {
+    const key = parseServiceAccountKey(readFileSync(file, "utf8"));
+    client = { file, mtime, subject, jwt: new JWT({ email: key.client_email, key: key.private_key, scopes: SCOPES, subject }) };
+  }
+  return client.jwt;
 }
 
 async function gget<T>(path: string, params: Record<string, string>): Promise<T> {
@@ -185,8 +255,9 @@ export async function runSync(): Promise<SyncStatus> {
 
 /** Nightly refresh: checked hourly, runs when the last successful sync is over 23h old. */
 export function startDirectoryScheduler(log: (m: string) => void) {
-  if (!directoryConfigured()) return;
+  // Always scheduled: sync can be set up later from the Settings page without a restart.
   const tick = async () => {
+    if (!directoryConfigured()) return;
     const s = getSettings();
     if (!s.studentOus.length && !s.teacherOus.length) return;
     const last = getStatus();
