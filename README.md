@@ -9,7 +9,9 @@ can visit during class. The server runs on hardware you control.
 
 ## Features
 
-- **Teacher dashboard** (web): sign in with Google, build and edit your own classes, see who is online.
+- **Teacher dashboard** (web): sign in with an email and password, or optionally with Google. Build and edit your
+  own classes, see who is online. Students are discovered automatically when their Chromebook connects.
+- **First-run setup wizard**: no config files to hand-edit to get started.
 - **Live screen view**: thumbnails of the whole class; click a student to zoom. Only while a teacher
   is watching.
 - **Push a URL** to every online student in a class.
@@ -36,8 +38,28 @@ Google Admin: force-install + policy
 | `extension/` | Chrome Manifest V3 extension for student devices. |
 | `deploy/` | systemd service, backup job, and setup guides. |
 
-Teacher accounts are an allowlist: a school Google account alone is not enough. Admins are set in
-the server config, and teachers are added by an admin or imported from a directory OU you select.
+Teacher accounts are an allowlist: nobody can sign in unless an admin created their account (or it was
+imported from a directory OU you select). Google is optional: you can run entirely on local accounts and connect
+Google later from the Settings page.
+
+## Open source, and where the extension comes from
+
+Everything here is MIT-licensed and open: the server, the dashboard and the Chromebook extension. You can read it,
+change it, and run your own copy of all of it.
+
+There are two ways to get the extension onto your Chromebooks:
+
+1. **Use the published extension (easiest).** The maintainer hosts a signed build. In Google Admin you add it by its
+   ID and update address (the Settings page shows both, plus the exact policy to paste), and you point it at *your*
+   server with your own address and student key. Student data only ever goes to your server; the extension host only
+   sees update checks.
+2. **Host your own copy (full control).** Build and sign it yourself with `tools/pack-extension.mjs` and serve it
+   from your own server or any static host. See [deploy/EXTENSION.md](deploy/EXTENSION.md). Choose this if you want
+   to audit or modify the extension, or you don't want to depend on anyone else's update host.
+
+Know what you are trusting with option 1: whoever controls the update address and the signing key controls the code
+running on student devices. The code is open for inspection, and Google Admin lets you pin an extension to a specific
+version so nothing changes without your say-so (see [deploy/EXTENSION.md](deploy/EXTENSION.md)).
 
 ## Privacy and safety
 
@@ -70,8 +92,9 @@ cp .env.example .env     # then edit it
 npm start
 ```
 
-Open http://localhost:3000. With no `GOOGLE_CLIENT_ID` set, a password-less development login is
-enabled. Never run that way on a real server.
+Open http://localhost:3000. On first start the server prints a setup code in its log; the wizard asks for it and then
+creates your admin account. (Or set `ADMIN_USERNAME` and `ADMIN_PASSWORD` in `.env` to create the first admin without
+the wizard.) `DEV_LOGIN=true` enables a passwordless login for local development only; never use it on a real server.
 
 To try the extension, open `chrome://extensions`, enable **Developer mode**, choose **Load
 unpacked**, and select the `extension` folder. Its options page lets you set the server address,
@@ -80,14 +103,16 @@ options page, so students can't change it.
 
 ## Configuration
 
-Set these in `server/.env` (see `server/.env.example`).
+Set these in `server/.env` (see `server/.env.example`). Anything set here wins over the same setting saved from the web pages, and shows as read-only there.
 
 | Variable | Purpose |
 |---|---|
-| `ADMIN_EMAILS` | Comma-separated admin accounts. |
-| `ALLOWED_DOMAIN` | Only Google accounts on this domain can sign in. |
-| `GOOGLE_CLIENT_ID` | OAuth client ID for teacher sign-in. Leave blank only for local development. |
-| `STUDENT_KEY` | Shared secret the extension sends. Must match the policy in Google Admin. |
+| `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `ADMIN_NAME` | Optional: create the first admin (an email address, a password and a name) without the wizard. |
+| `ADMIN_EMAILS` | Optional: comma-separated admins who sign in with Google. |
+| `GOOGLE_CLIENT_ID`, `ALLOWED_DOMAIN` | Optional: turn on Google sign-in (can also be done later in Settings). |
+| `STUDENT_KEY` | Shared secret the extension sends. Made automatically if not set; must match the Google Admin policy. |
+| `PUBLIC_URL`, `SCHOOL_NAME` | The https address of this server (used to build the policy shown in Settings), and your school's name. |
+| `EXTENSION_ID`, `EXTENSION_UPDATE_URL` | Where the extension is published. Defaults come from `server/extension-defaults.json`. |
 | `COOKIE_SECURE` | Set `true` once the server is behind HTTPS. |
 | `GOOGLE_SERVICE_ACCOUNT_FILE`, `DIRECTORY_ADMIN_EMAIL` | Optional: enable the Google directory sync. |
 

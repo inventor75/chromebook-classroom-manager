@@ -19,10 +19,13 @@ import {
 import { registerRoutes } from "./routes.js";
 import { startDirectoryScheduler } from "./directory.js";
 import { getConfig } from "./config.js";
+import { bootstrapLocalAdmin } from "./accounts.js";
+import { recordSeenStudent } from "./students.js";
+import { ensureStudentKey, studentKey } from "./secrets.js";
+import { needsSetup, setupCode } from "./setup.js";
+import { SERVER_PROTOCOL, isSupportedProtocol, parseExtVersion, parseProtocol } from "./protocol.js";
 
 const PORT = Number(getConfig("PORT", "3000"));
-// Shared secret baked into the extension policy (Google Admin). Replaced by per-device auth later.
-const STUDENT_KEY = getConfig("STUDENT_KEY", "dev-student");
 const sameKey = (a: unknown, b: string) => {
   const x = createHash("sha256").update(String(a ?? "")).digest();
   return timingSafeEqual(x, createHash("sha256").update(b).digest());
@@ -36,6 +39,8 @@ interface Student {
   email: string;
   connectedAt: number;
   socket: WebSocket;
+  proto: number; // protocol number the extension speaks
+  version: string; // the extension's own version, e.g. "0.6.0" ("unknown" if it didn't say)
   monitor: MonitorMode;
   lockKey: string; // what lock state this student's extension was last told ("" = unlocked, "?" = not told yet)
   rulesKey: string; // same idea for website rules
@@ -313,6 +318,18 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
 }
 
 bootstrapAdmins();
+await bootstrapLocalAdmin();
+// The shared key in the extension policy (Google Admin). Made automatically if nobody configured one.
+if (ensureStudentKey()) console.log("No STUDENT_KEY was set, so a random one was created. An admin can see it on the Settings page.");
+if (needsSetup()) {
+  console.log(
+    `\n=============================================\n` +
+      ` FIRST-TIME SETUP\n` +
+      ` Open the server's address in a browser and enter this setup code:\n\n` +
+      `     ${setupCode()}\n` +
+      `=============================================\n`,
+  );
+}
 
 // Never write the shared student key to the logs, even from older extensions that still send it in the URL.
 const redactUrl = (u: string) => u.replace(/([?&]key=)[^&]*/gi, "$1[redacted]");
@@ -348,7 +365,18 @@ if (fs.existsSync(extDist)) {
   });
 }
 
-registerRoutes(app, onRosterChange);
+registerRoutes(app, onRosterChange, {
+  onStudentKeyChange: () => {
+    // The student key was rotated: drop every Chromebook. They reconnect only once their policy has the new key.
+    for (const s of students.values()) s.socket.close(4401, "key changed");
+  },
+  // How many connected Chromebooks run each extension version (shown on the Settings page).
+  connectedVersions: () => {
+    const counts = new Map<string, number>();
+    for (const s of students.values()) counts.set(s.version, (counts.get(s.version) ?? 0) + 1);
+    return [...counts].map(([version, count]) => ({ version, count })).sort((a, b) => b.count - a.count);
+  },
+});
 
 app.get("/health", async () => ({ ok: true, students: students.size }));
 
@@ -358,17 +386,27 @@ app.get("/ws/student", { websocket: true }, (socket, req) => {
   // The old ?key= form is still accepted so extensions that haven't updated yet keep working.
   const offered = String(req.headers["sec-websocket-protocol"] ?? "").split(",").map((s) => s.trim());
   const key = offered[0] === "classroom" && offered[1] ? offered[1] : q.key;
-  if (!sameKey(key, STUDENT_KEY) || !q.deviceId || !q.email) {
+  if (!sameKey(key, studentKey()) || !q.deviceId || !q.email) {
     socket.close(4401, "unauthorized");
     return;
   }
   const deviceId = q.deviceId;
+  // Which conversation version the extension speaks (see protocol.ts). Very old extensions send nothing = 1.
+  const proto = parseProtocol(q.proto);
+  if (!isSupportedProtocol(proto)) {
+    socket.close(4426, "extension too old"); // update the extension (it normally does this by itself)
+    return;
+  }
+  // Remember this student so teachers can find them when building a class (no roster or Google sync needed).
+  recordSeenStudent(q.email, q.group);
   students.get(deviceId)?.socket.close(4409, "replaced");
   const student: Student = {
     deviceId,
     email: normEmail(q.email),
     connectedAt: Date.now(),
     socket,
+    proto,
+    version: parseExtVersion(q.ext),
     monitor: "off",
     // "?" = extension state unknown, so the first recompute always tells it explicitly. This is what
     // releases a lock/rules the extension kept across a server restart that forgot them.
@@ -376,6 +414,7 @@ app.get("/ws/student", { websocket: true }, (socket, req) => {
     rulesKey: "?",
   };
   students.set(deviceId, student);
+  send(socket, { type: "hello", protocol: SERVER_PROTOCOL }); // lets a newer extension adapt to an older server
   broadcastPresence();
   recomputeMonitoring(); // a class may already be being watched
   recomputeLocks(); // ...or locked: a reloaded Chromebook is re-locked right away
@@ -416,7 +455,7 @@ app.get("/ws/teacher", { websocket: true }, (socket, req) => {
   // Browsers send the login cookie on same-origin WebSockets; reject cross-site pages.
   const origin = req.headers.origin;
   const user = userFromToken(req.cookies[COOKIE]);
-  if (!user || (origin && new URL(origin).host !== req.headers.host)) {
+  if (!user || user.mustChange || (origin && new URL(origin).host !== req.headers.host)) {
     socket.close(4401, "unauthorized");
     return;
   }

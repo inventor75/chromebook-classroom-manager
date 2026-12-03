@@ -8,6 +8,8 @@
 // --key   your private signing key (PEM). Created on first run if it doesn't exist.
 //         KEEP IT SAFE AND OUT OF GIT: the extension ID is derived from it. Lose it or change it and every
 //         Chromebook sees a brand-new, different extension.
+// --prefix path on that address where the files are served. Default /ext, which is what the Classroom server uses
+//         when it hosts the files itself. Use --prefix "" when you publish them at the root of your own static host.
 // --out   output folder (default ./extension-dist). Copy its contents to <install>/extension-dist/ on the server.
 //
 // The packaged copy gets an update_url pointing at --url; the manifest in the repo is left untouched.
@@ -25,6 +27,7 @@ const die = (m) => { console.error("ERROR: " + m); process.exit(1); };
 if (!args.url || !args.key) die("usage: node tools/pack-extension.mjs --url https://your-server --key path/to/key.pem [--out dir]");
 const base = args.url.replace(/\/+$/, "");
 if (!/^https:\/\//.test(base)) die("--url must start with https:// (Chrome requires HTTPS for self-hosted extensions)");
+const prefix = (args.prefix ?? "/ext").replace(/\/+$/, "");
 const outDir = path.resolve(args.out ?? path.join(root, "extension-dist"));
 const keyPath = path.resolve(args.key);
 if (path.relative(root, keyPath) && !path.relative(root, keyPath).startsWith("..")) die("keep the key OUTSIDE the repository folder.");
@@ -57,7 +60,7 @@ const files = [];
 const mf = files.find((f) => f.name === "manifest.json");
 if (!mf) die("extension/manifest.json not found");
 const manifest = JSON.parse(mf.data.toString("utf8"));
-manifest.update_url = `${base}/ext/update.xml`;
+manifest.update_url = `${base}${prefix}/update.xml`;
 mf.data = Buffer.from(JSON.stringify(manifest, null, 2) + "\n");
 const version = manifest.version;
 
@@ -110,7 +113,7 @@ fs.writeFileSync(path.join(outDir, "update.xml"),
 `<?xml version='1.0' encoding='UTF-8'?>
 <gupdate xmlns='http://www.google.com/update2/response' protocol='2.0'>
   <app appid='${extId}'>
-    <updatecheck codebase='${base}/ext/${crxName}' version='${version}' />
+    <updatecheck codebase='${base}${prefix}/${crxName}' version='${version}' />
   </app>
 </gupdate>
 `);
@@ -122,8 +125,8 @@ console.log(`Packed version ${version}
 
 Next:
   1. Copy both files into  <install>/extension-dist/  on the server (e.g. /opt/classroom/extension-dist/) and restart the service once.
-  2. Check  ${base}/ext/update.xml  opens in a browser.
+  2. Check  ${base}${prefix}/update.xml  opens in a browser.
   3. Google Admin: Devices > Chrome > Apps & extensions > Users & browsers > pick the test OU >
-     (+) Add from custom URL: ID ${extId}, URL ${base}/ext/update.xml, then Force install.
+     (+) Add from custom URL: ID ${extId}, URL ${base}${prefix}/update.xml, then Force install.
   4. Set the policy: {"serverUrl": {"Value": "wss://<your-host>"}, "studentKey": {"Value": "<key>"}}
 `);

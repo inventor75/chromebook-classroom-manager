@@ -8,10 +8,20 @@ const DEV_DEFAULTS = { serverUrl: "ws://localhost:3000", studentKey: "dev-studen
 let ws = null;
 let mode = "off"; // "off" | "thumb" | "full" -- set by the server only while a teacher is watching
 let timer = null;
+// Version of the extension<->server conversation this build speaks (server/src/protocol.ts). Raise it only when a
+// change would confuse an older server, and keep the server accepting the previous number.
+const PROTOCOL = 1;
+let serverProtocol = 1; // what the server says it speaks (from its "hello"); not needed yet, kept for future use
+let askedForEmail = false; // only open the "type your email" page once per browser session
+
+// When the student saves their email on the identify page, connect right away.
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && changes.typedEmail) connect();
+});
 
 async function getConfig() {
   const managed = await chrome.storage.managed.get(null).catch(() => ({}));
-  if (managed.serverUrl) return { ...managed, emailOverride: "" };
+  if (managed.serverUrl) return { ...managed, emailOverride: "", managed: true };
   const local = await chrome.storage.local.get(["serverUrl", "studentKey", "emailOverride"]);
   return { ...DEV_DEFAULTS, ...Object.fromEntries(Object.entries(local).filter(([, v]) => v)) };
 }
@@ -28,12 +38,30 @@ async function connect() {
   if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
   const cfg = await getConfig();
   const info = await chrome.identity.getProfileUserInfo({ accountStatus: "ANY" });
-  const email = cfg.emailOverride || info.email;
-  if (!email) return;
+  let email = cfg.emailOverride || info.email;
+  if (!email) {
+    // Chrome has no signed-in account (for example a school that isn't on Google accounts). If allowed, ask the
+    // student to type their school email once. Managed devices only do this when the policy sets askForEmail.
+    const mayAsk = cfg.managed ? cfg.askForEmail === true : true;
+    if (!mayAsk) return;
+    email = (await chrome.storage.local.get("typedEmail")).typedEmail;
+    if (!email) {
+      if (!askedForEmail) {
+        askedForEmail = true;
+        chrome.tabs.create({ url: chrome.runtime.getURL("identify.html") });
+      }
+      return;
+    }
+  }
   const deviceId = await getDeviceId();
   // The shared key goes in the WebSocket subprotocol header, not the URL, so it never shows up in
   // server logs, proxies, or the address of the request. Keys are limited to token characters.
-  const url = `${cfg.serverUrl}/ws/student?deviceId=${encodeURIComponent(deviceId)}&email=${encodeURIComponent(email)}`;
+  // `group` is an optional label from the Google Admin policy (for example "Grade 7") that lets teachers
+  // add a whole group of students to a class at once.
+  const group = typeof cfg.group === "string" ? cfg.group.slice(0, 100) : "";
+  // `proto` and `ext` tell the server which version of this conversation we speak and which extension build this is,
+  // so servers and extensions on different versions keep working together (see server/src/protocol.ts).
+  const url = `${cfg.serverUrl}/ws/student?deviceId=${encodeURIComponent(deviceId)}&email=${encodeURIComponent(email)}&group=${encodeURIComponent(group)}&proto=${PROTOCOL}&ext=${encodeURIComponent(chrome.runtime.getManifest().version)}`;
   if (!/^[A-Za-z0-9._~+-]+$/.test(cfg.studentKey ?? "")) return; // would be rejected by the browser anyway
   const sock = new WebSocket(url, ["classroom", cfg.studentKey]);
   ws = sock;
@@ -45,9 +73,12 @@ async function connect() {
   };
 }
 
+// Messages from the server. Anything this version doesn't recognise is ignored on purpose: a newer server may
+// send commands an older extension doesn't know, and that must never break it.
 function handleCommand(msg) {
   lastSeen = Date.now();
-  if (msg.type === "monitor") setMode(msg.mode);
+  if (msg.type === "hello") serverProtocol = Number(msg.protocol) || 1;
+  else if (msg.type === "monitor") setMode(msg.mode);
   else if (msg.type === "lock") setLock(msg);
   else if (msg.type === "openUrl") openUrl(msg.url);
   else if (msg.type === "rules") setRules(msg);

@@ -157,10 +157,10 @@ export async function runSync(): Promise<SyncStatus> {
       db.prepare("UPDATE directory_students SET active = 0 WHERE synced_at < ?").run(now);
 
       // Teachers: add as teacher accounts. Existing accounts (incl. admins) keep their role; nobody is removed.
-      const ins = db.prepare("INSERT OR IGNORE INTO users (email, name, role, created_at) VALUES (?, ?, 'teacher', ?)");
+      const ins = db.prepare("INSERT OR IGNORE INTO users (email, google_email, name, role, created_at) VALUES (?, ?, ?, 'teacher', ?)");
       const nm = db.prepare("UPDATE users SET name = ? WHERE email = ? AND (name IS NULL OR name = '')");
       for (const t of teachers.values()) {
-        ins.run(t.email, t.name || null, now);
+        ins.run(t.email, t.email, t.name || null, now);
         if (t.name) nm.run(t.name, t.email);
       }
       db.exec("COMMIT");

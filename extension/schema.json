@@ -2,6 +2,8 @@
   "type": "object",
   "properties": {
     "serverUrl": { "type": "string", "title": "Server WebSocket URL, e.g. wss://classroom.school.org" },
-    "studentKey": { "type": "string", "title": "Shared student key", "sensitiveValue": true }
+    "studentKey": { "type": "string", "title": "Shared student key", "sensitiveValue": true },
+    "group": { "type": "string", "title": "Optional group label for students in this org unit, e.g. Grade 7. Teachers can add a whole group to a class at once." },
+    "askForEmail": { "type": "boolean", "title": "Ask the student to type their email if Chrome has no signed-in account (for schools not using Google accounts)" }
   }
 }

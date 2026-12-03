@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Classroom</title>
+  <style>
+    body { font-family: system-ui, sans-serif; max-width: 26rem; margin: 5rem auto; padding: 0 1rem; text-align: center; }
+    input, button { font-size: 1rem; padding: .5rem; margin: .25rem; }
+    #err { color: #b00020; }
+  </style>
+</head>
+<body>
+  <h1>Which student are you?</h1>
+  <p>Type your school email address so your teacher can find you in their class.</p>
+  <form id="f">
+    <input id="email" type="email" placeholder="you@yourschool.org" required size="28" autofocus>
+    <button>Save</button>
+  </form>
+  <p id="err"></p>
+  <script src="identify.js"></script>
+</body>
+</html>

@@ -46,27 +46,96 @@
 <body>
   <div id="login" class="hidden">
     <h1>Classroom Manager</h1>
-    <div id="gbtn"></div>
+    <form id="localform" style="display:flex;flex-direction:column;gap:.5rem">
+      <input id="luser" type="email" placeholder="Email" autocomplete="username" required>
+      <input id="lpass" type="password" placeholder="Password" autocomplete="current-password" required>
+      <button>Sign in</button>
+    </form>
+    <div id="gwrap" class="hidden">
+      <p class="muted">or</p>
+      <div id="gbtn" style="display:flex;justify-content:center"></div>
+    </div>
     <form id="devform" class="hidden">
-      <p class="muted">Development login (no Google configured)</p>
-      <input id="devemail" type="email" placeholder="email" required>
+      <p class="muted">Development login (DEV_LOGIN=true, never use on a real server)</p>
+      <input id="devemail" placeholder="account id" required>
       <button>Sign in</button>
     </form>
     <p id="loginerr" class="err"></p>
   </div>
 
+  <div id="setup" class="hidden" style="max-width:520px;margin:3rem auto">
+    <h1>Welcome to Classroom Manager</h1>
+    <p class="muted">Let's set up your server. This takes about a minute. Step <span id="setupstep">1</span> of 4.</p>
+
+    <div id="s1">
+      <h2>1. Prove you run this server</h2>
+      <p>Open the server's log (for Docker: <code>docker compose logs classroom</code>) and find the setup code, then type it here.</p>
+      <input id="scode" placeholder="XXXX-XXXX" size="12" autocomplete="off">
+    </div>
+
+    <div id="s2" class="hidden">
+      <h2>2. Create the administrator account</h2>
+      <p class="muted">You sign in with your email address and a password. The email isn't verified and nothing is ever sent to it.</p>
+      <div style="display:flex;flex-direction:column;gap:.5rem">
+        <input id="aemail" type="email" placeholder="Your email" autocomplete="username">
+        <input id="aname" placeholder="Your full name" autocomplete="name">
+        <input id="apass" type="password" placeholder="Password (8+ characters)" autocomplete="new-password">
+        <input id="apass2" type="password" placeholder="Password again" autocomplete="new-password">
+      </div>
+    </div>
+
+    <div id="s3" class="hidden">
+      <h2>3. About this server (optional)</h2>
+      <p class="muted">The https address your Chromebooks will use to reach this server. You can fill this in later under Settings.</p>
+      <div style="display:flex;flex-direction:column;gap:.5rem">
+        <input id="wschool" placeholder="School name">
+        <input id="wurl" placeholder="https://classroom.yourschool.org">
+      </div>
+    </div>
+
+    <div id="s4" class="hidden">
+      <h2>4. Add teachers (optional)</h2>
+      <p class="muted">Create their accounts now, or skip and add them later under Settings. Tick “must change” if they should choose their own password at first sign-in; leave it off if you are typing it in for them.</p>
+      <div id="trows"></div>
+      <button type="button" id="taddrow">+ Add another teacher</button>
+    </div>
+
+    <p id="seterr" class="err"></p>
+    <div class="row">
+      <button type="button" id="sback" class="hidden">Back</button>
+      <button type="button" id="snext">Next</button>
+    </div>
+  </div>
+
+  <div id="pwbox" class="hidden" style="max-width:360px;margin:6rem auto;text-align:center">
+    <h1>Choose a new password</h1>
+    <p id="pwwhy" class="muted"></p>
+    <form id="pwform" style="display:flex;flex-direction:column;gap:.5rem">
+      <input id="pwcur" type="password" placeholder="Current password" autocomplete="current-password" required>
+      <input id="pwnew" type="password" placeholder="New password (8+ characters)" autocomplete="new-password" required>
+      <input id="pwnew2" type="password" placeholder="New password again" autocomplete="new-password" required>
+      <button>Change password</button>
+      <button type="button" id="pwcancel" class="hidden">Cancel</button>
+    </form>
+    <p id="pwerr" class="err"></p>
+  </div>
+
   <div id="app" class="hidden">
     <header>
       <strong>Classroom Manager</strong>
-      <span><span id="who" class="muted"></span> <button id="logout">Sign out</button></span>
+      <span><span id="who" class="muted"></span> <button id="settingsbtn" class="hidden">Settings</button> <button id="chpw">Change password</button> <button id="logout">Sign out</button></span>
     </header>
     <main>
-      <section>
+      <section id="classessec">
+        <div id="extbanner" class="hidden" style="background:#eef6ff;border:1px solid #b9d7f5;border-radius:6px;padding:.5rem .75rem;margin-bottom:.75rem">
+          <b>Next step:</b> no Chromebooks have connected yet. Install the extension on your Chromebooks.
+          <button type="button" id="extbannerbtn">Show me how</button>
+        </div>
         <h2>My classes</h2>
         <form id="newclass" class="row">
           <input id="cname" placeholder="Class name (e.g. Algebra 2)" required>
           <input id="cperiod" placeholder="Period" size="6">
-          <input id="cowner" class="admin-only hidden" type="email" placeholder="Teacher email (blank = me)">
+          <input id="cowner" class="admin-only hidden" placeholder="Teacher username or email (blank = me)">
           <button>Add class</button>
         </form>
         <div id="classes"></div>
@@ -106,12 +175,70 @@
       </section>
 
       <section id="adminpanel" class="hidden">
-        <h2>Teachers (admin)</h2>
-        <form id="newteacher" class="row">
-          <input id="temails" placeholder="teacher emails, comma or space separated" size="48" required>
-          <button>Add teachers</button>
+        <h2>Settings <button id="settingsback">← Back to classes</button></h2>
+
+        <h2>Server</h2>
+        <p class="muted">The address your Chromebooks and teachers use to reach this server, and the shared key that proves a Chromebook is yours. The key goes into the extension's Google Admin policy.</p>
+        <form id="serverform" class="row">
+          <input id="sschool" placeholder="School name (optional)" size="26">
+          <input id="surl" placeholder="https://classroom.yourschool.org" size="36">
+          <button>Save</button>
+          <span id="smsg" class="muted"></span>
         </form>
+        <div class="row">
+          <strong>Student key:</strong>
+          <code id="skey" class="muted">••••••••</code>
+          <button id="skeyshow" type="button">Show</button>
+          <button id="skeyrotate" type="button">Make a new key…</button>
+        </div>
+
+        <h2 id="extsection">Chromebook extension</h2>
+        <p id="extstate" class="muted"></p>
+        <div id="extdetails" class="hidden">
+          <ol class="muted" style="line-height:1.5">
+            <li>Google Admin console → Devices → Chrome → Apps &amp; extensions → <b>Users &amp; browsers</b>. Pick an organizational unit (try one test OU first).</li>
+            <li>Click the yellow <b>+</b> → <b>Add Chrome app or extension by ID</b> → choose <b>From a custom URL</b>. Paste the ID and the update address below.</li>
+            <li>Set the installation policy to <b>Force install</b>.</li>
+            <li>Open the extension's settings → <b>Policy for extensions</b> and paste the policy below. Optionally add <code>"group": {"Value": "Grade 7"}</code> inside the braces, with a label for that OU, so teachers can add a whole group to a class.</li>
+            <li>On a Chromebook signed in as a student in that OU, open <code>chrome://policy</code> → Reload policies. When it connects, the student appears in the class picker.</li>
+          </ol>
+          <div class="row"><strong>Extension ID:</strong> <code id="extid"></code> <button type="button" class="copy" data-from="extid">Copy</button></div>
+          <div class="row"><strong>Update address:</strong> <code id="exturl"></code> <button type="button" class="copy" data-from="exturl">Copy</button></div>
+          <div class="row" style="align-items:flex-start">
+            <strong>Policy:</strong>
+            <textarea id="extpolicy" readonly rows="6" cols="60" style="font-family:monospace"></textarea>
+            <button type="button" class="copy" data-from="extpolicy">Copy</button>
+          </div>
+          <p class="muted">The policy contains your student key. Treat it like a password and don't post it anywhere public.</p>
+        </div>
+        <p id="extconnected" class="muted"></p>
+
+        <h2>Accounts (admin)</h2>
+        <p class="muted">Create an account for a teacher (or another admin). They sign in with their email address and the password you set here (the email is not verified and nothing is ever sent to it). Tick “must change” if they should choose their own password at first sign-in; leave it off if you are typing it in for them.</p>
+        <form id="newlocal" class="row">
+          <input id="nuser" type="email" placeholder="Email (their sign-in name)" size="26" required>
+          <input id="nname" placeholder="Full name" size="18" required>
+          <input id="npass" type="text" placeholder="Password (8+ characters)" size="18" autocomplete="off" required>
+          <select id="nrole"><option value="teacher">Teacher</option><option value="admin">Admin</option></select>
+          <label><input id="nforce" type="checkbox" checked> must change at first sign-in</label>
+          <button>Create account</button>
+        </form>
+        <details><summary class="muted">Add teachers who sign in with Google only</summary>
+          <form id="newteacher" class="row">
+            <input id="temails" placeholder="teacher emails, comma or space separated" size="48" required>
+            <button>Add teachers</button>
+          </form>
+        </details>
         <div id="users"></div>
+
+        <h2>Google sign-in (admin, optional)</h2>
+        <p class="muted">Lets people sign in with their school Google account in addition to a password. Needs an OAuth client ID from Google Cloud and your school's domain. Leave both empty to turn it off.</p>
+        <form id="googleform" class="row">
+          <input id="gclient" placeholder="Client ID (…apps.googleusercontent.com)" size="52">
+          <input id="gdomain" placeholder="School domain, e.g. yourschool.org" size="26">
+          <button>Save</button>
+          <span id="gmsg" class="muted"></span>
+        </form>
 
         <h2>Google directory sync (admin)</h2>
         <p class="muted">Pick the org units to import. Checking a parent OU includes everything under it. Students become available in the class picker; teachers get teacher accounts (nobody is ever removed automatically).</p>
@@ -136,7 +263,6 @@
     <img id="zimg" alt="">
   </div>
 
-  <script src="https://accounts.google.com/gsi/client" async defer></script>
   <script>
     const $ = (id) => document.getElementById(id);
     let me = null, classes = [], online = new Set(), ws = null;
@@ -165,6 +291,9 @@
       const cfg = await api("GET", "/api/config");
       if (cfg.devLogin) $("devform").classList.remove("hidden");
       if (cfg.googleClientId) {
+        $("gwrap").classList.remove("hidden");
+        // Google's script is only loaded when Google sign-in has been connected.
+        if (!document.getElementById("gsi")) document.head.append(el("script", { id: "gsi", src: "https://accounts.google.com/gsi/client", async: true, defer: true }));
         const init = () => {
           if (!window.google) return setTimeout(init, 200);
           google.accounts.id.initialize({
@@ -180,6 +309,34 @@
         init();
       }
     }
+    $("localform").onsubmit = async (e) => {
+      e.preventDefault();
+      try { await api("POST", "/api/auth/login", { username: $("luser").value, password: $("lpass").value }); $("lpass").value = ""; $("loginerr").textContent = ""; start(); }
+      catch (err) { $("loginerr").textContent = err.message; }
+    };
+
+    // ---------- change password (voluntary, or forced after an admin set a temporary one) ----------
+    function showPasswordBox(forced) {
+      $("app").classList.add("hidden");
+      $("login").classList.add("hidden");
+      $("pwbox").classList.remove("hidden");
+      $("pwwhy").textContent = forced ? "An administrator set a temporary password. Choose your own to continue." : "";
+      $("pwcancel").classList.toggle("hidden", forced);
+      $("pwerr").textContent = "";
+    }
+    $("chpw").onclick = () => showPasswordBox(false);
+    $("pwcancel").onclick = () => { $("pwbox").classList.add("hidden"); $("app").classList.remove("hidden"); };
+    $("pwform").onsubmit = async (e) => {
+      e.preventDefault();
+      if ($("pwnew").value !== $("pwnew2").value) { $("pwerr").textContent = "The new passwords don't match."; return; }
+      try {
+        await api("POST", "/api/account/password", { current: $("pwcur").value, next: $("pwnew").value });
+        $("pwcur").value = $("pwnew").value = $("pwnew2").value = "";
+        $("pwbox").classList.add("hidden");
+        start();
+      } catch (err) { $("pwerr").textContent = err.message; }
+    };
+
     $("devform").onsubmit = async (e) => {
       e.preventDefault();
       try { await api("POST", "/api/auth/dev", { email: $("devemail").value }); start(); }
@@ -393,12 +550,55 @@
     async function loadUsers() {
       const users = await api("GET", "/api/users");
       const root = $("users");
-      root.replaceChildren(...users.map((u) => el("div", { className: "row" },
-        el("span", { textContent: `${u.email} (${u.role})` }),
-        u.email === me.email ? "" : el("button", { textContent: "Remove", onclick: async () => {
-          try { await api("DELETE", `/api/users/${encodeURIComponent(u.email)}`); showErr(); loadUsers(); } catch (e) { showErr(e); }
-        }}))));
+      const act = (fn) => async () => { try { await fn(); showErr(); loadUsers(); } catch (e) { showErr(e); } };
+      const enc = (u) => encodeURIComponent(u.email);
+      root.replaceChildren(...users.map((u) => {
+        const how = [u.hasPassword ? "password" : "", u.googleEmail ? `Google: ${u.googleEmail}` : ""].filter(Boolean).join(" · ");
+        const label = el("span", { textContent: `${u.name ? u.name + " — " : ""}${u.username || u.email} (${u.role}) ` },
+          el("span", { className: "muted", textContent: how + (u.mustChange ? " · must change password" : "") }));
+
+        // Inline "set password" form: the admin types the password, and chooses whether they must change it.
+        const pw = el("input", { placeholder: "New password (8+)", size: 16, autocomplete: "off" });
+        const force = el("input", { type: "checkbox", checked: true });
+        const user = null; // an account without a password login uses its email address as the login name
+        const save = el("button", { textContent: "Save password", onclick: act(() =>
+          api("POST", `/api/users/${enc(u)}/password`, { password: pw.value, mustChange: force.checked, username: user?.value })) });
+        const form = el("span", { className: "hidden" }, user ?? "", pw, el("label", {}, force, " must change at next sign-in"), save);
+
+        const mine = u.email === me.email;
+        return el("div", { className: "row" }, label,
+          el("button", { textContent: "Set password", onclick: () => form.classList.toggle("hidden") }), form,
+          el("button", { textContent: u.googleEmail ? "Change Google link" : "Link Google", onclick: act(async () => {
+            const g = prompt("Google email for this account (leave empty to unlink):", u.googleEmail || "");
+            if (g !== null) await api("PATCH", `/api/users/${enc(u)}`, { googleEmail: g });
+          }) }),
+          mine ? "" : el("button", { textContent: u.role === "admin" ? "Make teacher" : "Make admin",
+            onclick: act(() => api("PATCH", `/api/users/${enc(u)}`, { role: u.role === "admin" ? "teacher" : "admin" })) }),
+          mine ? "" : el("button", { textContent: "Remove", onclick: act(() => api("DELETE", `/api/users/${enc(u)}`)) }));
+      }));
     }
+    $("newlocal").onsubmit = async (e) => {
+      e.preventDefault();
+      try {
+        await api("POST", "/api/users/local", {
+          email: $("nuser").value, name: $("nname").value, password: $("npass").value,
+          role: $("nrole").value, mustChange: $("nforce").checked,
+        });
+        $("nuser").value = $("nname").value = $("npass").value = ""; showErr(); loadUsers();
+      } catch (err) { showErr(err); }
+    };
+    async function loadGoogleSettings() {
+      const g = await api("GET", "/api/settings/google");
+      $("gclient").value = g.clientId; $("gdomain").value = g.domain;
+      const locked = g.lockedByEnvironment.clientId || g.lockedByEnvironment.domain;
+      $("gclient").disabled = $("gdomain").disabled = locked;
+      $("gmsg").textContent = locked ? "Set in the server's environment (.env / Docker); change it there." : (g.clientId ? "Google sign-in is on." : "Google sign-in is off.");
+    }
+    $("googleform").onsubmit = async (e) => {
+      e.preventDefault();
+      try { await api("PUT", "/api/settings/google", { clientId: $("gclient").value, domain: $("gdomain").value }); showErr(); loadGoogleSettings(); }
+      catch (err) { showErr(err); }
+    };
     $("newteacher").onsubmit = async (e) => {
       e.preventDefault();
       try { await api("POST", "/api/users", { emails: $("temails").value }); $("temails").value = ""; showErr(); loadUsers(); }
@@ -469,13 +669,14 @@
     function buildPicker(ta) {
       const box = el("div", { className: "picker" });
       const search = el("input", { placeholder: "Search students by name or email", size: 32 });
-      const ouSel = el("select", {}, el("option", { value: "", textContent: "All grades / OUs" }));
-      const results = el("div", { className: "results muted", textContent: "Type to search, or pick a grade." });
+      const ouSel = el("select", {}, el("option", { value: "", textContent: "All groups" }));
+      const results = el("div", { className: "results muted", textContent: "Click the search box to list students, or pick a group." });
       const addSel = el("button", { type: "button", textContent: "Add checked", disabled: true });
       const addAll = el("button", { type: "button", textContent: "Add all shown", disabled: true });
       let shown = [];
-      api("GET", "/api/directory/ous-in-use").then((rows) => {
-        for (const r of rows) ouSel.append(el("option", { value: r.ou, textContent: `${r.ou} (${r.n})` }));
+      // Groups are the labels set in the extension policy plus any Google org units that were imported.
+      api("GET", "/api/students/groups").then((rows) => {
+        for (const r of rows) ouSel.append(el("option", { value: r.group, textContent: `${r.group} (${r.count})` }));
       }).catch(() => {});
       const addEmails = (emails) => {
         const cur = new Set(ta.value.split(/[\s,;]+/).filter(Boolean).map((s) => s.toLowerCase()));
@@ -484,35 +685,166 @@
       };
       let timer = null;
       const run = async () => {
-        if (!search.value.trim() && !ouSel.value) { shown = []; results.className = "results muted"; results.textContent = "Type to search, or pick a grade."; addSel.disabled = addAll.disabled = true; return; }
-        const qs = new URLSearchParams({ q: search.value, ou: ouSel.value });
-        try { shown = await api("GET", "/api/directory/students?" + qs); } catch (e) { return showErr(e); }
+        const qs = new URLSearchParams({ q: search.value, group: ouSel.value });
+        try { shown = await api("GET", "/api/students?" + qs); } catch (e) { return showErr(e); }
         results.className = "results";
         results.replaceChildren(...(shown.length ? shown.map((s) => {
           const cb = el("input", { type: "checkbox", value: s.email });
-          return el("label", {}, cb, ` ${s.name || s.email}  `, el("span", { className: "muted", textContent: s.email }));
-        }) : [el("span", { className: "muted", textContent: "No matches." })]));
+          return el("label", {}, cb, ` ${s.name || s.email}  `,
+            el("span", { className: "muted", textContent: [s.name ? s.email : "", ...s.groups].filter(Boolean).join(" · ") }));
+        }) : [el("span", { className: "muted", textContent: "No students found yet. Students appear here after they sign in to a Chromebook with the extension (or after a Google directory sync)." })]));
         addSel.disabled = addAll.disabled = !shown.length;
       };
       search.oninput = () => { clearTimeout(timer); timer = setTimeout(run, 250); };
       ouSel.onchange = run;
       addSel.onclick = () => addEmails([...results.querySelectorAll("input:checked")].map((c) => c.value));
       addAll.onclick = () => addEmails(shown.map((s) => s.email));
+      search.addEventListener("focus", run, { once: true }); // list everyone (up to 500) on first use; narrow with search or a group
       box.append(el("div", { className: "row" }, search, ouSel, addSel, addAll), results,
         el("div", { className: "muted", textContent: "Added students show in the box below — click Save to keep them." }));
       return box;
     }
 
+    // ---------- first-run setup wizard ----------
+    let setupStep = 1;
+    const teacherRows = [];
+    function addTeacherRow() {
+      const email = el("input", { type: "email", placeholder: "Email", size: 22 });
+      const name = el("input", { placeholder: "Full name", size: 18 });
+      const pass = el("input", { placeholder: "Password (8+)", size: 14, autocomplete: "off" });
+      const force = el("input", { type: "checkbox", checked: true });
+      const row = el("div", { className: "row" }, email, name, pass, el("label", {}, force, " must change"));
+      teacherRows.push({ email, name, pass, force });
+      $("trows").append(row);
+    }
+    function gotoStep(n) {
+      setupStep = n;
+      for (let i = 1; i <= 4; i++) $("s" + i).classList.toggle("hidden", i !== n);
+      $("setupstep").textContent = n;
+      $("sback").classList.toggle("hidden", n === 1);
+      $("snext").textContent = n === 4 ? "Finish setup" : "Next";
+      $("seterr").textContent = "";
+    }
+    function showSetup() {
+      for (const id of ["app", "login", "pwbox"]) $(id).classList.add("hidden");
+      $("setup").classList.remove("hidden");
+      if (!teacherRows.length) addTeacherRow();
+      gotoStep(1);
+    }
+    $("taddrow").onclick = addTeacherRow;
+    $("sback").onclick = () => gotoStep(setupStep - 1);
+    $("snext").onclick = async () => {
+      const err = (m) => { $("seterr").textContent = m; };
+      if (setupStep === 1) {
+        if (!$("scode").value.trim()) return err("Enter the setup code from the server's log.");
+        try { await api("POST", "/api/setup/code", { code: $("scode").value }); gotoStep(2); }
+        catch (e) { err(e.message); }
+        return;
+      }
+      if (setupStep === 2) {
+        if (!$("aemail").value.trim() || !$("aname").value.trim()) return err("Enter your email address and your name.");
+        if ($("apass").value.length < 8) return err("The password must be at least 8 characters.");
+        if ($("apass").value !== $("apass2").value) return err("The two passwords don't match.");
+        return gotoStep(3);
+      }
+      if (setupStep === 3) return gotoStep(4);
+      const teachers = teacherRows.filter((r) => r.email.value || r.name.value || r.pass.value)
+        .map((r) => ({ email: r.email.value, name: r.name.value, password: r.pass.value, mustChange: r.force.checked }));
+      try {
+        await api("POST", "/api/setup", {
+          code: $("scode").value,
+          admin: { email: $("aemail").value, name: $("aname").value, password: $("apass").value },
+          publicUrl: $("wurl").value, schoolName: $("wschool").value, teachers,
+        });
+        $("setup").classList.add("hidden");
+        start();
+      } catch (e) {
+        if (/setup code/i.test(e.message)) { gotoStep(1); err(e.message); }
+        else if (/^Admin:/.test(e.message)) { gotoStep(2); err(e.message); }
+        else if (/address|https/i.test(e.message)) { gotoStep(3); err(e.message); }
+        else err(e.message);
+      }
+    };
+
+    // ---------- settings view (admin) ----------
+    let wasLive = false, curKey = "", keyShown = false;
+    function showSettings(on) {
+      $("classessec").classList.toggle("hidden", on);
+      $("adminpanel").classList.toggle("hidden", !on);
+      $("settingsbtn").classList.toggle("hidden", on || me.role !== "admin");
+      if (on) {
+        wasLive = !$("live").classList.contains("hidden");
+        $("live").classList.add("hidden");
+        loadServerSettings().catch(showErr);
+        loadExtensionSettings().catch(showErr);
+      } else if (wasLive) { $("live").classList.remove("hidden"); wasLive = false; }
+    }
+    $("settingsbtn").onclick = () => showSettings(true);
+    $("settingsback").onclick = () => showSettings(false);
+    const renderKey = () => { $("skey").textContent = keyShown ? curKey : "••••••••"; $("skeyshow").textContent = keyShown ? "Hide" : "Show"; };
+    async function loadServerSettings() {
+      const s = await api("GET", "/api/settings/server");
+      $("sschool").value = s.schoolName; $("surl").value = s.publicUrl; curKey = s.studentKey; renderKey();
+      $("sschool").disabled = s.lockedByEnvironment.schoolName;
+      $("surl").disabled = s.lockedByEnvironment.publicUrl;
+      $("skeyrotate").disabled = s.lockedByEnvironment.studentKey;
+      $("skeyrotate").title = s.lockedByEnvironment.studentKey ? "The key is set in the server's .env / Docker settings; change it there." : "";
+    }
+    // ---- Chromebook extension install help ----
+    async function loadExtensionSettings(forBanner) {
+      const x = await api("GET", "/api/settings/extension");
+      if (forBanner) { $("extbanner").classList.toggle("hidden", x.studentsSeen > 0); return; }
+      $("extdetails").classList.add("hidden");
+      if (!x.configured) {
+        $("extstate").textContent = "This server doesn't know where the extension is published yet. Set EXTENSION_ID and EXTENSION_UPDATE_URL in the server's .env, or see deploy/EXTENSION.md to host your own copy.";
+      } else if (!x.policy) {
+        $("extstate").textContent = "Enter your server's https address above and save it; then the exact policy to paste appears here.";
+      } else {
+        $("extstate").textContent = "Follow these steps in Google Admin.";
+        $("extid").textContent = x.id; $("exturl").textContent = x.updateUrl;
+        $("extpolicy").value = JSON.stringify(x.policy, null, 2);
+        $("extdetails").classList.remove("hidden");
+      }
+      $("extconnected").textContent = x.connected.length
+        ? "Connected Chromebooks right now: " + x.connected.map((c) => `${c.count} on version ${c.version}`).join(", ") + "."
+        : "No Chromebooks are connected right now.";
+    }
+    document.querySelectorAll(".copy").forEach((b) => b.onclick = async () => {
+      const src = $(b.dataset.from);
+      await navigator.clipboard.writeText(src.value ?? src.textContent);
+      b.textContent = "Copied"; setTimeout(() => (b.textContent = "Copy"), 1500);
+    });
+    $("extbannerbtn").onclick = () => { showSettings(true); $("extsection").scrollIntoView(); };
+
+    $("skeyshow").onclick = () => { keyShown = !keyShown; renderKey(); };
+    $("skeyrotate").onclick = async () => {
+      if (!confirm("Make a new student key?\n\nEvery Chromebook will stop connecting until you put the new key into the extension's policy in Google Admin. Only do this if the key may have leaked, or when you are ready to update the policy.")) return;
+      try {
+        const s = await api("POST", "/api/settings/student-key/rotate", {});
+        curKey = s.studentKey; keyShown = true; renderKey(); $("smsg").textContent = "New key created. Update the Google Admin policy with it."; showErr();
+      } catch (e) { showErr(e); }
+    };
+    $("serverform").onsubmit = async (e) => {
+      e.preventDefault();
+      try { await api("PUT", "/api/settings/server", { publicUrl: $("surl").value, schoolName: $("sschool").value }); $("smsg").textContent = "Saved."; showErr(); }
+      catch (err) { $("smsg").textContent = ""; showErr(err); }
+    };
+
     // ---------- boot ----------
     async function start() {
+      try { if ((await api("GET", "/api/setup/status")).needsSetup) return showSetup(); } catch {}
       try { me = await api("GET", "/api/me"); } catch { return showLogin(); }
       $("login").classList.add("hidden");
+      if (me.mustChange) return showPasswordBox(true); // nothing else works until they choose a password
+      $("pwbox").classList.add("hidden");
       $("app").classList.remove("hidden");
-      $("who").textContent = `${me.email} (${me.role})`;
+      $("who").textContent = `${me.name || me.email} (${me.role})`;
       if (me.role === "admin") {
-        $("adminpanel").classList.remove("hidden");
+        showSettings(false); // shows the Settings button; the settings themselves open from there
+        loadExtensionSettings(true).catch(() => {}); // "install the extension" reminder until a student connects
         document.querySelectorAll(".admin-only").forEach((n) => n.classList.remove("hidden"));
         loadUsers();
+        loadGoogleSettings().catch(showErr);
         loadDirSettings().catch(showErr);
       }
       await loadClasses();

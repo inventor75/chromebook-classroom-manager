@@ -1,0 +1,35 @@
+name: Release extension
+
+# Builds and signs the extension. It does NOT publish it: download the artifact and upload update.xml and the .crx to
+# your extension host (see deploy/RELEASING-EXTENSION.md). Only runs when started by hand or by an extension-v* tag.
+on:
+  workflow_dispatch:
+  push:
+    tags: ["extension-v*"]
+
+jobs:
+  pack:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Build and sign
+        env:
+          EXTENSION_SIGNING_KEY: ${{ secrets.EXTENSION_SIGNING_KEY }}
+          EXTENSION_BASE_URL: ${{ vars.EXTENSION_BASE_URL }}
+          EXTENSION_PATH_PREFIX: ${{ vars.EXTENSION_PATH_PREFIX }}
+        run: |
+          [ -n "$EXTENSION_SIGNING_KEY" ] || { echo "Add the repository secret EXTENSION_SIGNING_KEY."; exit 1; }
+          [ -n "$EXTENSION_BASE_URL" ] || { echo "Add the repository variable EXTENSION_BASE_URL (https://your-host)."; exit 1; }
+          KEY="$RUNNER_TEMP/extension-key.pem"
+          umask 077
+          printf '%s\n' "$EXTENSION_SIGNING_KEY" > "$KEY"
+          node tools/pack-extension.mjs --url "$EXTENSION_BASE_URL" --prefix "${EXTENSION_PATH_PREFIX:-}" --key "$KEY" --out "$RUNNER_TEMP/dist"
+          rm -f "$KEY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: extension-release
+          path: ${{ runner.temp }}/dist/
+          if-no-files-found: error

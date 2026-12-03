@@ -1,16 +1,25 @@
 import type { FastifyInstance } from "fastify";
 import {
-  ALLOWED_DOMAIN,
   COOKIE,
-  DEV_LOGIN,
-  GOOGLE_CLIENT_ID,
+  accountForGoogleEmail,
+  allowedDomain,
   createSession,
   destroySession,
+  devLoginEnabled,
+  googleClientId,
   requireAdmin,
   requireUser,
+  requireUserEvenIfMustChange,
   setSessionCookie,
   verifyGoogleCredential,
 } from "./auth.js";
+import { AccountError, adminCount, adminSetPassword, attemptLocalLogin, changeOwnPassword, createLocalAccount } from "./accounts.js";
+import { getConfig, setConfig } from "./config.js";
+import { listGroups, searchStudents } from "./students.js";
+import { cleanPublicUrl, completeSetup, needsSetup, verifySetupCode } from "./setup.js";
+import { rotateStudentKey, studentKey, studentKeyLockedByEnvironment } from "./secrets.js";
+import { extensionInfo, policyFor } from "./extension.js";
+import { SERVER_PROTOCOL } from "./protocol.js";
 import { directoryConfigured, getSettings, getStatus, listOus, runSync, saveSettings } from "./directory.js";
 import {
   classWithStudents,
@@ -28,34 +37,106 @@ function canEdit(user: User, c: ClassRow) {
   return user.role === "admin" || c.owner_email === user.email;
 }
 
-export function registerRoutes(app: FastifyInstance, onRosterChange: () => void) {
+/** Things only the main server file knows (who is connected right now); routes call these. */
+export interface LiveHooks {
+  onStudentKeyChange: () => void;
+  connectedVersions: () => { version: string; count: number }[];
+}
+
+export function registerRoutes(app: FastifyInstance, onRosterChange: () => void, live: LiveHooks) {
   // ---- auth ----
+  // What the login page needs to know: which sign-in methods to offer. Public on purpose (no secrets in it).
   app.get("/api/config", async () => ({
-    googleClientId: GOOGLE_CLIENT_ID,
-    allowedDomain: ALLOWED_DOMAIN,
-    devLogin: DEV_LOGIN,
+    localLogin: true,
+    googleClientId: googleClientId(),
+    allowedDomain: allowedDomain(),
+    devLogin: devLoginEnabled(),
   }));
 
-  const login = (email: string, name: string | undefined, reply: any) => {
-    const user = db.prepare("SELECT email, name, role FROM users WHERE email = ?").get(email) as User | undefined;
+  // Starts a session for an existing account id and returns who they are.
+  const startSession = (id: string, googleName: string | undefined, reply: any) => {
+    const user = db.prepare("SELECT email, name, role, must_change_password AS mc FROM users WHERE email = ?").get(id) as
+      | { email: string; name: string | null; role: User["role"]; mc: number }
+      | undefined;
     if (!user) return reply.code(403).send({ error: "This account is not set up as a teacher. Ask an admin to add you." });
-    if (name && !user.name) db.prepare("UPDATE users SET name = ? WHERE email = ?").run(name, email);
-    setSessionCookie(reply, createSession(email));
-    return { email: user.email, name: user.name ?? name ?? null, role: user.role };
+    if (googleName && !user.name) db.prepare("UPDATE users SET name = ? WHERE email = ?").run(googleName, id);
+    setSessionCookie(reply, createSession(id));
+    return { email: user.email, name: user.name ?? googleName ?? null, role: user.role, mustChange: user.mc === 1 };
   };
 
-  app.post("/api/auth/google", async (req, reply) => {
+  // Turns an AccountError into a clean HTTP reply; anything else is a real bug and is rethrown.
+  const accountFailure = (e: unknown, reply: any) => {
+    if (e instanceof AccountError) return reply.code(e.status).send({ error: e.message });
+    throw e;
+  };
+
+  app.post("/api/auth/login", async (req, reply) => {
+    const b = (req.body ?? {}) as any;
     try {
-      const { email, name } = await verifyGoogleCredential(clean((req.body as any)?.credential, 4096));
-      return login(email, name, reply);
-    } catch {
-      return reply.code(401).send({ error: "Google sign-in failed" });
+      return startSession(await attemptLocalLogin(b.username, b.password), undefined, reply);
+    } catch (e) {
+      return accountFailure(e, reply);
     }
   });
 
+  app.post("/api/auth/google", async (req, reply) => {
+    let verified: { email: string; name?: string };
+    try {
+      verified = await verifyGoogleCredential(clean((req.body as any)?.credential, 4096));
+    } catch {
+      return reply.code(401).send({ error: "Google sign-in failed" });
+    }
+    const id = accountForGoogleEmail(verified.email);
+    if (!id) return reply.code(403).send({ error: "This account is not set up as a teacher. Ask an admin to add you." });
+    return startSession(id, verified.name, reply);
+  });
+
   app.post("/api/auth/dev", async (req, reply) => {
-    if (!DEV_LOGIN) return reply.code(404).send({ error: "not found" });
-    return login(normEmail(clean((req.body as any)?.email, 200)), undefined, reply);
+    if (!devLoginEnabled()) return reply.code(404).send({ error: "not found" });
+    return startSession(normEmail(clean((req.body as any)?.email, 200)), undefined, reply);
+  });
+
+  // ---- first-run setup wizard ----
+  // Public (nobody has an account yet), but needs the one-time code from the server log, and stops working for good
+  // once an admin exists.
+  app.get("/api/setup/status", async () => ({ needsSetup: needsSetup() }));
+
+  // Step 1 of the wizard: check the code on its own so a typo is caught immediately, not at the very end.
+  app.post("/api/setup/code", async (req, reply) => {
+    try {
+      verifySetupCode((req.body as any)?.code);
+      return { ok: true };
+    } catch (e) {
+      return accountFailure(e, reply);
+    }
+  });
+
+  app.post("/api/setup", async (req, reply) => {
+    const b = (req.body ?? {}) as any;
+    const acct = (x: any) => ({ username: x?.email, name: x?.name, password: x?.password, mustChange: x?.mustChange === true });
+    try {
+      const id = await completeSetup({
+        code: b.code,
+        admin: acct(b.admin),
+        publicUrl: b.publicUrl,
+        schoolName: b.schoolName,
+        teachers: Array.isArray(b.teachers) ? b.teachers.map(acct) : [],
+      });
+      return startSession(id, undefined, reply); // sign the new admin straight in
+    } catch (e) {
+      return accountFailure(e, reply);
+    }
+  });
+
+  // The signed-in person changes their own password (also how a forced change is completed).
+  app.post("/api/account/password", { preHandler: requireUserEvenIfMustChange }, async (req, reply) => {
+    const b = (req.body ?? {}) as any;
+    try {
+      await changeOwnPassword(req.user!.email, b.current, b.next, req.cookies[COOKIE]);
+      return { ok: true };
+    } catch (e) {
+      return accountFailure(e, reply);
+    }
   });
 
   app.post("/api/logout", async (req, reply) => {
@@ -65,7 +146,7 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void)
     return { ok: true };
   });
 
-  app.get("/api/me", { preHandler: requireUser }, async (req) => req.user);
+  app.get("/api/me", { preHandler: requireUserEvenIfMustChange }, async (req) => req.user);
 
   // ---- classes ----
   app.get("/api/classes", { preHandler: requireUser }, async (req) => {
@@ -130,6 +211,13 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void)
     return { ok: true };
   });
 
+  // ---- students teachers can pick from (seen on a Chromebook and/or imported from Google) ----
+  app.get("/api/students", { preHandler: requireUser }, async (req) => {
+    const q = (req.query ?? {}) as any;
+    return searchStudents({ q: clean(q.q, 100), group: clean(q.group, 300) });
+  });
+  app.get("/api/students/groups", { preHandler: requireUser }, async () => listGroups());
+
   // ---- directory (students pulled from Google Admin OUs) ----
   // Any signed-in teacher can search the synced students to build a class.
   app.get("/api/directory/students", { preHandler: requireUser }, async (req) => {
@@ -186,22 +274,164 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void)
   });
 
   // ---- admin: manage teachers ----
+  // `email` is the account id: a Google address for Google accounts, the username for local ones.
   app.get("/api/users", { preHandler: requireAdmin }, async () =>
-    db.prepare("SELECT email, name, role FROM users ORDER BY role, email").all(),
+    db
+      .prepare(
+        `SELECT email, name, role, username, google_email AS googleEmail,
+                (password_hash IS NOT NULL) AS hasPassword, must_change_password AS mustChange
+         FROM users ORDER BY role, email`,
+      )
+      .all(),
   );
 
+  // Add teachers who will sign in with Google (by email).
   app.post("/api/users", { preHandler: requireAdmin }, async (req, reply) => {
     const b = (req.body ?? {}) as any;
     const emails = parseEmails(b.emails ?? b.email);
     if (!emails.length) return reply.code(400).send({ error: "no valid emails" });
-    const ins = db.prepare("INSERT OR IGNORE INTO users (email, role, created_at) VALUES (?, 'teacher', ?)");
-    for (const e of emails) ins.run(e, Date.now());
+    const ins = db.prepare("INSERT OR IGNORE INTO users (email, google_email, role, created_at) VALUES (?, ?, 'teacher', ?)");
+    for (const e of emails) ins.run(e, e, Date.now());
     return { added: emails };
+  });
+
+  // Add a teacher or admin who signs in with a username and password.
+  app.post("/api/users/local", { preHandler: requireAdmin }, async (req, reply) => {
+    const b = (req.body ?? {}) as any;
+    try {
+      const id = await createLocalAccount({
+        username: b.email ?? b.username, // the email address is the login name
+        name: b.name,
+        password: b.password,
+        role: b.role,
+        mustChange: b.mustChange === true,
+        googleEmail: b.googleEmail,
+      });
+      return { ok: true, id };
+    } catch (e) {
+      return accountFailure(e, reply);
+    }
+  });
+
+  // Admin sets someone's password (typing it in for them). `mustChange` decides whether they must pick their own next.
+  app.post("/api/users/:email/password", { preHandler: requireAdmin }, async (req, reply) => {
+    const id = normEmail(decodeURIComponent((req.params as any).email));
+    const b = (req.body ?? {}) as any;
+    try {
+      await adminSetPassword(id, b.password, b.mustChange === true, b.username);
+      return { ok: true };
+    } catch (e) {
+      return accountFailure(e, reply);
+    }
+  });
+
+  // Change someone's role, display name, or the Google address linked to their account.
+  app.patch("/api/users/:email", { preHandler: requireAdmin }, async (req, reply) => {
+    const id = normEmail(decodeURIComponent((req.params as any).email));
+    const row = db.prepare("SELECT role, name, google_email AS g FROM users WHERE email = ?").get(id) as
+      | { role: string; name: string | null; g: string | null }
+      | undefined;
+    if (!row) return reply.code(404).send({ error: "No such account." });
+    const b = (req.body ?? {}) as any;
+
+    let role = row.role;
+    if (b.role !== undefined) {
+      role = b.role === "admin" ? "admin" : "teacher";
+      if (role !== "admin" && row.role === "admin" && adminCount() <= 1)
+        return reply.code(400).send({ error: "There must be at least one admin." });
+      if (role !== "admin" && id === req.user!.email)
+        return reply.code(400).send({ error: "You can't remove your own admin access." });
+    }
+    const name = b.name !== undefined ? clean(b.name, 100) || null : row.name;
+    let google = row.g;
+    if (b.googleEmail !== undefined) {
+      google = clean(b.googleEmail, 200) ? normEmail(clean(b.googleEmail, 200)) : null;
+      if (google && !parseEmails(google).length) return reply.code(400).send({ error: "That Google email address is not valid." });
+      if (google && db.prepare("SELECT 1 FROM users WHERE (google_email = ? OR email = ?) AND email != ?").get(google, google, id))
+        return reply.code(409).send({ error: "That Google address already belongs to another account." });
+    }
+    db.prepare("UPDATE users SET role = ?, name = ?, google_email = ? WHERE email = ?").run(role, name, google, id);
+    return { ok: true };
+  });
+
+  // Server address, school name and the student key (the shared secret the Chromebook extension uses).
+  const serverSettings = () => ({
+    publicUrl: getConfig("PUBLIC_URL"),
+    schoolName: getConfig("SCHOOL_NAME"),
+    studentKey: studentKey(),
+    lockedByEnvironment: {
+      publicUrl: !!process.env.PUBLIC_URL,
+      schoolName: !!process.env.SCHOOL_NAME,
+      studentKey: studentKeyLockedByEnvironment(),
+    },
+  });
+  app.get("/api/settings/server", { preHandler: requireAdmin }, async () => serverSettings());
+
+  app.put("/api/settings/server", { preHandler: requireAdmin }, async (req, reply) => {
+    const b = (req.body ?? {}) as any;
+    try {
+      const url = cleanPublicUrl(b.publicUrl);
+      if (process.env.PUBLIC_URL || process.env.SCHOOL_NAME)
+        return reply.code(409).send({ error: "These are set by the server's environment (.env or Docker) and can't be changed here." });
+      setConfig("PUBLIC_URL", url);
+      setConfig("SCHOOL_NAME", clean(b.schoolName, 100));
+      return serverSettings();
+    } catch (e) {
+      return accountFailure(e, reply);
+    }
+  });
+
+  // Everything the admin needs to install the extension on Chromebooks through Google Admin.
+  app.get("/api/settings/extension", { preHandler: requireAdmin }, async () => {
+    const info = extensionInfo();
+    const publicUrl = getConfig("PUBLIC_URL");
+    const seen = db.prepare("SELECT COUNT(*) AS n FROM seen_students").get() as { n: number };
+    return {
+      ...info,
+      publicUrl,
+      policy: publicUrl ? policyFor(publicUrl) : null, // needs the server address to be set first
+      studentsSeen: seen.n,
+      connected: live.connectedVersions(),
+      serverProtocol: SERVER_PROTOCOL,
+    };
+  });
+
+  // Replace the student key. Every Chromebook disconnects until its Google Admin policy has the new key.
+  app.post("/api/settings/student-key/rotate", { preHandler: requireAdmin }, async (_req, reply) => {
+    if (studentKeyLockedByEnvironment())
+      return reply.code(409).send({ error: "The student key is set by the server's environment (.env or Docker). Change it there." });
+    rotateStudentKey();
+    live.onStudentKeyChange();
+    return serverSettings();
+  });
+
+  // Google sign-in is optional. An admin can connect it here at any time; an environment variable, if set, wins.
+  app.get("/api/settings/google", { preHandler: requireAdmin }, async () => ({
+    clientId: googleClientId(),
+    domain: allowedDomain(),
+    lockedByEnvironment: { clientId: !!process.env.GOOGLE_CLIENT_ID, domain: !!process.env.ALLOWED_DOMAIN },
+  }));
+
+  app.put("/api/settings/google", { preHandler: requireAdmin }, async (req, reply) => {
+    const b = (req.body ?? {}) as any;
+    const clientId = clean(b.clientId, 200);
+    const domain = clean(b.domain, 100).toLowerCase();
+    if (clientId && !/^[\w-]+\.apps\.googleusercontent\.com$/.test(clientId))
+      return reply.code(400).send({ error: "That doesn't look like a Google client ID (it should end in .apps.googleusercontent.com)." });
+    if (domain && !/^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain))
+      return reply.code(400).send({ error: "The domain should look like yourschool.org." });
+    if (process.env.GOOGLE_CLIENT_ID || process.env.ALLOWED_DOMAIN)
+      return reply.code(409).send({ error: "These are set by the server's environment (.env or Docker) and can't be changed here." });
+    setConfig("GOOGLE_CLIENT_ID", clientId);
+    setConfig("ALLOWED_DOMAIN", domain);
+    return { clientId: googleClientId(), domain: allowedDomain() };
   });
 
   app.delete("/api/users/:email", { preHandler: requireAdmin }, async (req, reply) => {
     const email = normEmail(decodeURIComponent((req.params as any).email));
     if (email === req.user!.email) return reply.code(400).send({ error: "you can't remove yourself" });
+    const target = db.prepare("SELECT role FROM users WHERE email = ?").get(email) as { role: string } | undefined;
+    if (target?.role === "admin" && adminCount() <= 1) return reply.code(400).send({ error: "There must be at least one admin." });
     const owns = db.prepare("SELECT COUNT(*) AS n FROM classes WHERE owner_email = ?").get(email) as { n: number };
     if (owns.n > 0)
       return reply.code(409).send({ error: `They still own ${owns.n} class(es). Reassign or delete those first.` });

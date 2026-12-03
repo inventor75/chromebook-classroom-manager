@@ -23,6 +23,8 @@ export interface User {
   email: string;
   name: string | null;
   role: "teacher" | "admin";
+  /** True while the account must choose a new password before it can do anything else. */
+  mustChange?: boolean;
 }
 
 export interface ClassRow {

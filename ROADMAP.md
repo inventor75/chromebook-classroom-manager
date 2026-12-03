@@ -1,4 +1,4 @@
-# Roadmap
+﻿# Roadmap
 
 The order we build things in, and the decisions behind it. Tick items off as they land.
 `PLAN.md` is the original Alpha 1 plan; this file replaces its "what's next" role.
@@ -41,27 +41,38 @@ The order we build things in, and the decisions behind it. Tick items off as the
 - [x] Settings stored in the database, with environment variables as optional overrides.
 
 ### Phase 1: Accounts and sign-in
-- [ ] Local accounts: username + password, hashed with scrypt; admin and teacher roles.
-- [ ] "Must change password at next login" flag and the checkbox for it on create and reset.
-- [ ] Login rate limiting and temporary lockout; admin can reset any teacher's password.
-- [ ] Google sign-in becomes an optional provider; link a local account to a Google email.
-- [ ] Existing installs migrate cleanly (current Google-only users keep working).
+- [x] Local accounts: username + password, hashed with scrypt; admin and teacher roles.
+- [x] "Must change password at next login" flag and the checkbox for it on create and reset.
+- [x] Login rate limiting and temporary lockout; admin can reset any teacher's password.
+- [x] Google sign-in becomes an optional provider; link a local account to a Google email.
+- [x] Existing installs migrate cleanly (current Google-only users keep working).
 
 ### Phase 2: Students and classes
-- [ ] Students table filled automatically when the extension connects (email, first/last seen, optional group label).
-- [ ] Teacher UI: search seen students, add to a class, add a whole group at once.
-- [ ] Extension reports the optional `group` label from the managed policy.
-- [ ] Optional Google directory sync and OU browser fit into the same model (admin enables it in Settings).
-- [ ] Fallback prompt in the extension when Chrome has no signed-in email.
+- [x] Students table filled automatically when the extension connects (email, first/last seen, optional group label).
+- [x] Teacher UI: search seen students, add to a class, add a whole group at once.
+- [x] Extension reports the optional `group` label from the managed policy.
+- [x] Optional Google directory sync and OU browser fit into the same model (admin enables it in Settings).
+- [x] Fallback prompt in the extension when Chrome has no signed-in email.
 
 ### Phase 3: First-run wizard and Settings
-- [ ] Wizard: create admin, optionally add teachers, enter the public HTTPS address, finish. Locks itself afterwards.
-- [ ] Settings page: connect Google sign-in later, connect directory sync later, manage accounts.
+- [x] Wizard: create admin, optionally add teachers, enter the public HTTPS address, finish. Locked by a one-time setup code from the server log, and disabled forever once an admin exists.
+- [x] Settings page: server address, school name, student key (view / make a new one), accounts, and connecting Google sign-in later.
+- [ ] Connect Google directory sync from the Settings page (upload the service-account key in the browser; today it is still a file path in the environment).
+- [ ] Network settings area (admin): view and change the listening port and similar options, with checks that they are sensible and safe. Needs care in Docker, where the container port and the published port are different things, and a restart is required after a change.
 
-### Phase 4: Extension distribution inside the app
-- [ ] The app creates and keeps the extension signing key in its data folder, and packs the CRX itself.
-- [ ] Wizard/Settings shows the extension ID, update URL and the exact Google Admin policy to paste.
-- [ ] Guidance for hiding `chrome://policy` from students so the shared key isn't visible.
+### Phase 4: Extension distribution (centrally hosted)
+Decision: the project maintainer hosts the signed extension once (and later can also publish it in the Chrome Web Store).
+Schools do NOT run their own copy: in Google Admin they force-install it by ID from the maintainer's update address, then
+set their own server address and student key in the policy. The school's server never serves or builds the extension, so
+the Docker image stays a single small container. Self-hosting stays possible for schools that want to audit and package it themselves.
+- [x] Wizard/Settings shows the extension ID, the update address, and the exact policy JSON to paste (server address + student key + optional group).
+- [x] Defaults for the extension ID and update address are configurable (EXTENSION_ID, EXTENSION_UPDATE_URL) so a fork or a self-hosting school can point elsewhere.
+- [x] Release process: build and sign the extension in CI (key kept as a secret), publish update.xml + .crx to the hosting location; the key never lives in the repo.
+- [x] Protocol version handshake: extensions update on their own, so the server must keep accepting the previous extension version and the extension must ignore commands it doesn't know. Add and test this before the first public release.
+- [x] Docs: how schools can pin an extension version in Google Admin if they don't want automatic updates.
+- [x] Keep tools/pack-extension.mjs and deploy/EXTENSION.md for self-hosting schools.
+- [x] Guidance for hiding chrome://policy from students so the shared key isn't visible.
+- [ ] Later: Chrome Web Store listing under the same central model (different extension ID).
 
 ### Phase 5: Docker
 - [ ] Multi-stage `Dockerfile`: non-root user, single `/data` volume, healthcheck, small image.

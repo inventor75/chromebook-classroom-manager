@@ -55,4 +55,41 @@ CREATE TABLE IF NOT EXISTS directory_students (
 CREATE INDEX IF NOT EXISTS idx_dirstu_ou ON directory_students (ou_path);
 `),
   },
+  {
+    version: 2,
+    name: "local accounts (username + password) and optional Google link",
+    // The `email` column stays the account's unique id everywhere (classes, sessions, ...). For an account made
+    // from a Google address it is that address; for a local account it is the username (which can never contain "@").
+    up: (db) =>
+      db.exec(`
+ALTER TABLE users ADD COLUMN username TEXT;
+ALTER TABLE users ADD COLUMN password_hash TEXT;
+ALTER TABLE users ADD COLUMN must_change_password INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN failed_logins INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN locked_until INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE users ADD COLUMN google_email TEXT;
+
+-- Every existing account came from Google sign-in, so its id is its Google address.
+UPDATE users SET google_email = email WHERE instr(email, '@') > 0;
+
+CREATE UNIQUE INDEX idx_users_username ON users (username) WHERE username IS NOT NULL;
+CREATE UNIQUE INDEX idx_users_google ON users (google_email) WHERE google_email IS NOT NULL;
+`),
+  },
+  {
+    version: 3,
+    name: "students discovered when the extension connects",
+    // One row per student account the extension has reported, whether or not a roster or Google sync exists.
+    // grp is the optional label the extension reports from its managed policy (for example "Grade 7").
+    up: (db) =>
+      db.exec(`
+CREATE TABLE seen_students (
+  email      TEXT PRIMARY KEY,
+  grp        TEXT NOT NULL DEFAULT '',
+  first_seen INTEGER NOT NULL,
+  last_seen  INTEGER NOT NULL
+);
+CREATE INDEX idx_seen_grp ON seen_students (grp);
+`),
+  },
 ];
