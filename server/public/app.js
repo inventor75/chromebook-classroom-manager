@@ -273,9 +273,10 @@ $("modeform").onsubmit = async (e) => {
     else await api("POST", "/api/rule-sets", { ...body, shared: me.role === "admin" && $("modeshare").checked });
     clearModeForm();
     await loadModes();
+    $("modemsg").className = "muted";
     $("modemsg").textContent = "Saved.";
     setTimeout(() => ($("modemsg").textContent = ""), 2500);
-  } catch (err) { $("modemsg").textContent = err.message; }
+  } catch (err) { $("modemsg").className = "err"; $("modemsg").textContent = err.message; }
 };
 $("modekind").onchange = () => { $("modesites").disabled = $("modekind").value === "open"; };
 $("modesback").onclick = () => showView("classes");
