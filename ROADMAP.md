@@ -36,9 +36,9 @@ The order we build things in, and the decisions behind it. Tick items off as the
 ## Phases
 
 ### Phase 0: Foundations
-- [ ] Automated tests (`node:test`) and a CI workflow (typecheck + tests on every push).
-- [ ] Database migrations with a schema version, so later phases can change tables safely.
-- [ ] Settings stored in the database, with environment variables as optional overrides.
+- [x] Automated tests (`node:test`) and a CI workflow (typecheck + tests on every push).
+- [x] Database migrations with a schema version, so later phases can change tables safely.
+- [x] Settings stored in the database, with environment variables as optional overrides.
 
 ### Phase 1: Accounts and sign-in
 - [ ] Local accounts: username + password, hashed with scrypt; admin and teacher roles.

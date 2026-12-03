@@ -18,10 +18,11 @@ import {
 } from "./db.js";
 import { registerRoutes } from "./routes.js";
 import { startDirectoryScheduler } from "./directory.js";
+import { getConfig } from "./config.js";
 
-const PORT = Number(process.env.PORT ?? 3000);
+const PORT = Number(getConfig("PORT", "3000"));
 // Shared secret baked into the extension policy (Google Admin). Replaced by per-device auth later.
-const STUDENT_KEY = process.env.STUDENT_KEY ?? "dev-student";
+const STUDENT_KEY = getConfig("STUDENT_KEY", "dev-student");
 const sameKey = (a: unknown, b: string) => {
   const x = createHash("sha256").update(String(a ?? "")).digest();
   return timingSafeEqual(x, createHash("sha256").update(b).digest());

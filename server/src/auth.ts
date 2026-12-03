@@ -2,11 +2,12 @@ import { randomBytes } from "node:crypto";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { OAuth2Client } from "google-auth-library";
 import { db, normEmail, type User } from "./db.js";
+import { getConfig } from "./config.js";
 
-export const GOOGLE_CLIENT_ID = process.env.GOOGLE_CLIENT_ID ?? "";
-export const ALLOWED_DOMAIN = (process.env.ALLOWED_DOMAIN ?? "").toLowerCase();
+export const GOOGLE_CLIENT_ID = getConfig("GOOGLE_CLIENT_ID");
+export const ALLOWED_DOMAIN = getConfig("ALLOWED_DOMAIN").toLowerCase();
 export const DEV_LOGIN = !GOOGLE_CLIENT_ID; // password-less login, local development only
-const ADMIN_EMAILS = (process.env.ADMIN_EMAILS ?? "").split(",").map(normEmail).filter(Boolean);
+const ADMIN_EMAILS = getConfig("ADMIN_EMAILS").split(",").map(normEmail).filter(Boolean);
 const SESSION_MS = 7 * 24 * 60 * 60 * 1000;
 export const COOKIE = "sid";
 
@@ -65,7 +66,7 @@ export function setSessionCookie(reply: FastifyReply, token: string) {
     sameSite: "lax",
     path: "/",
     maxAge: SESSION_MS / 1000,
-    secure: process.env.COOKIE_SECURE === "true",
+    secure: getConfig("COOKIE_SECURE") === "true",
   });
 }
 

@@ -1,13 +1,12 @@
 import { readFileSync } from "node:fs";
 import { JWT } from "google-auth-library";
 import { db, normEmail } from "./db.js";
+import { getConfig } from "./config.js";
 
 // Read-only sync of students/teachers from Google Workspace org units (Admin SDK Directory API).
 // Needs a service account with domain-wide delegation for these two scopes (see deploy/DIRECTORY.md).
-const KEY_FILE = process.env.GOOGLE_SERVICE_ACCOUNT_FILE ?? "";
-const IMPERSONATE = normEmail(
-  process.env.DIRECTORY_ADMIN_EMAIL ?? (process.env.ADMIN_EMAILS ?? "").split(",")[0] ?? "",
-);
+const KEY_FILE = getConfig("GOOGLE_SERVICE_ACCOUNT_FILE");
+const IMPERSONATE = normEmail(getConfig("DIRECTORY_ADMIN_EMAIL") || getConfig("ADMIN_EMAILS").split(",")[0] || "");
 const SCOPES = [
   "https://www.googleapis.com/auth/admin.directory.user.readonly",
   "https://www.googleapis.com/auth/admin.directory.orgunit.readonly",

@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  server:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+  scrub-check:
+    # Fails if a school-specific address sneaks into the repository. Add your own patterns as repository variable
+    # SCRUB_PATTERN (a regular expression) if you want to guard private names in a fork.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Look for leaked identifiers
+        env:
+          SCRUB_PATTERN: ${{ vars.SCRUB_PATTERN }}
+        run: |
+          if [ -n "$SCRUB_PATTERN" ] && git grep -niE "$SCRUB_PATTERN" -- . ':!.github'; then
+            echo "Found text matching SCRUB_PATTERN."; exit 1
+          fi
+          echo "clean"

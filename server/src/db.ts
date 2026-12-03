@@ -1,53 +1,23 @@
 import { DatabaseSync } from "node:sqlite";
+import { migrate } from "./migrate.js";
+import { migrations } from "./migrations.js";
 
-export const db = new DatabaseSync(process.env.DB_PATH ?? "classroom.db");
+const DB_FILE = process.env.DB_PATH ?? "classroom.db";
 
-db.exec(`
-PRAGMA journal_mode = WAL;
-PRAGMA foreign_keys = ON;
+/** The one shared database connection for the whole server. */
+export const db = new DatabaseSync(DB_FILE);
 
-CREATE TABLE IF NOT EXISTS users (
-  email      TEXT PRIMARY KEY,
-  name       TEXT,
-  role       TEXT NOT NULL CHECK (role IN ('teacher','admin')),
-  created_at INTEGER NOT NULL
-);
+// These must be set outside a transaction, so they are not part of the migrations.
+db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
 
-CREATE TABLE IF NOT EXISTS sessions (
-  token      TEXT PRIMARY KEY,
-  email      TEXT NOT NULL REFERENCES users(email) ON DELETE CASCADE,
-  expires_at INTEGER NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS classes (
-  id          INTEGER PRIMARY KEY AUTOINCREMENT,
-  name        TEXT NOT NULL,
-  period      TEXT,
-  owner_email TEXT NOT NULL REFERENCES users(email),
-  created_at  INTEGER NOT NULL
-);
-
-CREATE TABLE IF NOT EXISTS class_students (
-  class_id      INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
-  student_email TEXT NOT NULL,
-  PRIMARY KEY (class_id, student_email)
-);
-
-CREATE TABLE IF NOT EXISTS settings (
-  key   TEXT PRIMARY KEY,
-  value TEXT NOT NULL
-);
-
--- Students pulled from Google Admin org units. Rows are never deleted, only deactivated.
-CREATE TABLE IF NOT EXISTS directory_students (
-  email     TEXT PRIMARY KEY,
-  name      TEXT,
-  ou_path   TEXT NOT NULL,
-  active    INTEGER NOT NULL DEFAULT 1,
-  synced_at INTEGER NOT NULL
-);
-CREATE INDEX IF NOT EXISTS idx_dirstu_ou ON directory_students (ou_path);
-`);
+// Create or upgrade the tables. Before changing an existing database, save a copy next to it
+// (skipped for in-memory test databases) so a bad upgrade can always be undone by hand.
+migrate(db, migrations, (from, to) => {
+  if (DB_FILE === ":memory:") return;
+  const copy = `${DB_FILE}.before-v${to}-${Date.now()}.bak`;
+  db.exec(`VACUUM INTO '${copy.replace(/'/g, "''")}'`);
+  console.log(`Database upgrade v${from} -> v${to}: saved a copy at ${copy}`);
+});
 
 export interface User {
   email: string;
