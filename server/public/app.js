@@ -185,11 +185,6 @@ function updateRulesUi(fill) {
   $("rulestatus").textContent = r
     ? "ACTIVE: " + (r.mode === "allow" ? `only ${r.sites.length} allowed site(s)` : r.mode === "block" ? `${r.sites.length} blocked site(s)` : "no site limits") + (opts ? ` (${opts})` : "")
     : "";
-  if (fill && !(document.activeElement && document.activeElement.id === "rulesites")) {
-    $("rulemode").value = r ? r.mode : "off";
-    $("ruleonetab").checked = !!(r && r.oneTab); $("rulemute").checked = !!(r && r.mute);
-    if (r) $("rulesites").value = r.sites.join("\n");
-  }
 }
 function showSent(m) {
   const verb = { openUrl: "Opened on", announce: "Message shown on", closeTabs: "Closed tabs on", mute: "Muted", unmute: "Unmuted" }[m.what] || "Sent to";
@@ -198,74 +193,94 @@ function showSent(m) {
   $("livestatus").textContent = text;
 }
 
-// ---- saved rule sets ("Testing", "Research", ...) ----
+// ---- modes (saved rule sets): picking one for a class ----
 let ruleSets = [];
+const plural1 = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
+function modeSummary(r) {
+  const base = r.mode === "allow" ? `Only allows ${plural1(r.sites.length, "site")}` : r.mode === "block" ? `Blocks ${plural1(r.sites.length, "site")}` : "No website limits";
+  return [base, r.options.oneTab && "one tab only", r.options.mute && "audio muted"].filter(Boolean).join(" · ");
+}
 async function loadRuleSets(keepId) {
   try { ruleSets = await api("GET", "/api/rule-sets"); } catch (e) { ruleSets = []; }
   const sel = $("rulesetsel");
+  const prev = keepId || sel.value;
   sel.textContent = "";
-  if (!ruleSets.length) sel.append(el("option", { value: "" }, "(none saved yet)"));
-  for (const r of ruleSets) {
-    const tag = r.mode === "allow" ? `only allow ${r.sites.length} sites` : r.mode === "block" ? `block ${r.sites.length} sites` : "no site limits";
-    const extra = [r.options.oneTab && "one tab", r.options.mute && "muted", r.shared && "shared"].filter(Boolean);
-    sel.append(el("option", { value: String(r.id) }, `${r.name}  [${tag}${extra.length ? ", " + extra.join(", ") : ""}]`));
-  }
-  if (keepId) sel.value = String(keepId);
-  syncRuleSetButtons();
+  if (!ruleSets.length) sel.append(el("option", { value: "" }, "(no modes yet: make one)"));
+  for (const r of ruleSets) sel.append(el("option", { value: String(r.id) }, `${r.name}${r.shared ? " (shared)" : ""} — ${modeSummary(r)}`));
+  if (prev) sel.value = String(prev);
+  $("rsapply").disabled = !ruleSets.length;
 }
 const currentRuleSet = () => ruleSets.find((r) => String(r.id) === $("rulesetsel").value) || null;
-function syncRuleSetButtons() {
-  const r = currentRuleSet();
-  $("rsapply").disabled = !r;
-  const mine = !!r && (me.role === "admin" || !r.shared);
-  $("rsupdate").disabled = !mine; $("rsdelete").disabled = !mine;
-}
-function fillEditor(r) {
-  $("rulemode").value = r.mode; $("rulesites").value = r.sites.join("\n");
-  $("ruleonetab").checked = !!r.options.oneTab; $("rulemute").checked = !!r.options.mute;
-}
-$("rulesetsel").onchange = () => {
-  syncRuleSetButtons();
-  const r = currentRuleSet();
-  if (r) fillEditor(r); // preview it in the editor
-};
 $("rsapply").onclick = () => {
   const r = currentRuleSet();
   if (!r) return;
   showErr();
-  fillEditor(r);
   wsSend({ type: "rules", classId: watching.id, mode: r.mode, sites: r.sites, oneTab: !!r.options.oneTab, mute: !!r.options.mute });
 };
-const typedRules = () => ({ mode: $("rulemode").value, sites: $("rulesites").value,
-  options: { oneTab: $("ruleonetab").checked, mute: $("rulemute").checked } });
-$("rsnew").onclick = async () => {
-  const t = typedRules();
-  if (t.mode === "off") return showErr(new Error("Choose a mode first (and list the sites, unless you pick 'No site limits')."));
-  const name = prompt("Name for this rule set (for example: Unit 3 test)");
-  if (!name || !name.trim()) return;
-  const shared = me.role === "admin" && confirm("Share it with all teachers?\nOK = shared, Cancel = only for you.");
-  try { const r = await api("POST", "/api/rule-sets", { name, ...t, shared }); await loadRuleSets(r.id); } catch (e) { showErr(e); }
-};
-$("rsupdate").onclick = async () => {
-  const r = currentRuleSet(), t = typedRules();
-  if (!r) return;
-  if (t.mode === "off") return showErr(new Error("Choose a mode first."));
-  if (!confirm(`Replace "${r.name}" with what is typed below?`)) return;
-  try { await api("PUT", `/api/rule-sets/${r.id}`, { name: r.name, ...t }); await loadRuleSets(r.id); } catch (e) { showErr(e); }
-};
-$("rsdelete").onclick = async () => {
-  const r = currentRuleSet();
-  if (!r || !confirm(`Delete the rule set "${r.name}"?`)) return;
-  try { await api("DELETE", `/api/rule-sets/${r.id}`); await loadRuleSets(); } catch (e) { showErr(e); }
-};
-
+$("rsstop").onclick = () => { showErr(); wsSend({ type: "rules", classId: watching.id, mode: "off" }); };
+$("editmodes").onclick = () => showView("modes");
 $("mutebtn").onclick = () => cmd("mute", { muted: true });
 $("unmutebtn").onclick = () => cmd("mute", { muted: false });
-$("rulebtn").onclick = () => {
-  showErr();
-  wsSend({ type: "rules", classId: watching.id, mode: $("rulemode").value, sites: $("rulesites").value,
-    oneTab: $("ruleonetab").checked, mute: $("rulemute").checked });
+
+// ---- the Modes page: make, edit, copy and delete ----
+let editingMode = null; // id of the mode being edited, or null for a new one
+function clearModeForm() {
+  editingMode = null;
+  $("modeformtitle").textContent = "New mode";
+  $("modename").value = ""; $("modekind").value = "allow"; $("modesites").value = "";
+  $("modeonetab").checked = false; $("modemute").checked = false; $("modeshare").checked = false; $("modeshare").disabled = false;
+  $("modemsg").textContent = ""; $("modekind").onchange();
+}
+function fillModeForm(r, copy) {
+  editingMode = copy ? null : r.id;
+  $("modeformtitle").textContent = copy ? "New mode (copy)" : `Editing: ${r.name}`;
+  $("modename").value = copy ? `Copy of ${r.name}`.slice(0, 60) : r.name;
+  $("modekind").value = r.mode; $("modesites").value = r.sites.join("\n");
+  $("modeonetab").checked = !!r.options.oneTab; $("modemute").checked = !!r.options.mute;
+  $("modeshare").checked = !copy && r.shared;
+  $("modeshare").disabled = editingMode !== null; // whether a mode is shared is chosen when it is made
+  $("modemsg").textContent = ""; $("modekind").onchange();
+  $("modename").focus();
+}
+function renderModes() {
+  const list = $("modelist");
+  if (!ruleSets.length) return void (list.textContent = "No modes yet. Make your first one below.");
+  list.replaceChildren(...ruleSets.map((r) => {
+    const mine = me.role === "admin" || !r.shared;
+    const card = el("div", { className: "modecard" },
+      el("strong", {}, r.name), el("span", { className: "tag" }, r.shared ? "shared with all teachers" : "yours"),
+      el("div", { className: "muted" }, modeSummary(r)));
+    if (r.sites.length) card.append(el("div", { className: "muted", style: "font-size:.8rem" }, r.sites.slice(0, 12).join(", ") + (r.sites.length > 12 ? ` … +${r.sites.length - 12} more` : "")));
+    const row = el("div", { className: "row" });
+    if (mine) row.append(el("button", { type: "button", onclick: () => fillModeForm(r, false) }, "Edit"));
+    row.append(el("button", { type: "button", onclick: () => fillModeForm(r, true), title: "Start a new mode of your own from this one" }, "Make my own copy"));
+    if (mine) row.append(el("button", { type: "button", onclick: async () => {
+      if (!confirm(`Delete the mode "${r.name}"?`)) return;
+      try { await api("DELETE", `/api/rule-sets/${r.id}`); if (editingMode === r.id) clearModeForm(); await loadModes(); } catch (e) { showErr(e); }
+    } }, "Delete"));
+    card.append(row);
+    return card;
+  }));
+}
+async function loadModes() { await loadRuleSets(); renderModes(); }
+$("modecancel").onclick = clearModeForm;
+$("modeform").onsubmit = async (e) => {
+  e.preventDefault();
+  const body = { name: $("modename").value, mode: $("modekind").value, sites: $("modesites").value,
+    options: { oneTab: $("modeonetab").checked, mute: $("modemute").checked } };
+  try {
+    if (editingMode) await api("PUT", `/api/rule-sets/${editingMode}`, body);
+    else await api("POST", "/api/rule-sets", { ...body, shared: me.role === "admin" && $("modeshare").checked });
+    clearModeForm();
+    await loadModes();
+    $("modemsg").textContent = "Saved.";
+    setTimeout(() => ($("modemsg").textContent = ""), 2500);
+  } catch (err) { $("modemsg").textContent = err.message; }
 };
+$("modekind").onchange = () => { $("modesites").disabled = $("modekind").value === "open"; };
+$("modesback").onclick = () => showView("classes");
+$("modesbtn").onclick = () => showView("modes");
+
 $("lockbtn").onclick = () => cmd("lock", { locked: true, message: $("lockmsg").value });
 $("unlockbtn").onclick = () => {
   if (lockedIds.has(watching.id) || !selected.size) wsSend({ type: "lock", classId: watching.id, locked: false });
@@ -332,7 +347,6 @@ function watchClass(c) {
   $("livestatus").textContent = ""; $("lockmsg").value = ""; $("annmsg").value = "";
   wsSend({ type: "watch", classId: c.id });
   loadRuleSets();
-  $("rulemode").value = "off"; $("rulesites").value = ""; $("ruleonetab").checked = false; $("rulemute").checked = false;
   updateRulesUi(true);
   buildGrid();
   loadRecentAlerts(c.id);
@@ -944,6 +958,8 @@ function showView(v) {
   view = v;
   const admin = !!me && me.role === "admin";
   $("classessec").classList.toggle("hidden", v !== "classes");
+  $("modespanel").classList.toggle("hidden", v !== "modes");
+  $("modesbtn").classList.toggle("hidden", v === "modes");
   $("userspanel").classList.toggle("hidden", v !== "users");
   $("adminpanel").classList.toggle("hidden", v !== "settings");
   $("live").classList.toggle("hidden", v !== "classes" || !watching);
@@ -954,6 +970,8 @@ function showView(v) {
     if (v !== "classes") closeZoom(false);
     wsSend({ type: "watch", classId: v === "classes" ? watching.id : null });
   }
+  if (v === "modes") { clearModeForm(); loadModes().catch(showErr); }
+  if (v === "classes" && watching) loadRuleSets().catch(showErr);
   if (v === "users") loadUsers().catch(showErr);
   if (v === "settings") {
     loadServerSettings().catch(showErr);

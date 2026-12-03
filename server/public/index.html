@@ -32,6 +32,9 @@
     #grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: .75rem; }
     .tile { border: 1px solid #ddd; border-radius: 8px; overflow: hidden; cursor: pointer; background: #fafafa; }
     .tile.offline { opacity: .45; cursor: default; }
+    .linkbtn { border: 0; background: none; color: #1a5fb4; text-decoration: underline; cursor: pointer; }
+    .modecard { border: 1px solid #ddd; border-radius: 6px; padding: .5rem .75rem; margin: .4rem 0; }
+    .modecard .tag { font-size: .75rem; background: #eef6ff; border: 1px solid #b9d7f5; border-radius: 99px; padding: 0 .5rem; margin-left: .4rem; }
     .tile.away { outline: 2px dashed #e8a200; }
     .tile.away::after { content: attr(data-away); position: absolute; top: 4px; right: 4px; background: #e8a200; color: #fff; font-size: .7rem; padding: 0 .4rem; border-radius: 99px; }
     .tile { position: relative; }
@@ -169,7 +172,7 @@
   <div id="app" class="hidden">
     <header>
       <strong>Classroom Manager</strong>
-      <span><span id="who" class="muted"></span> <button id="usersbtn" class="hidden">Users</button> <button id="settingsbtn" class="hidden">Settings</button> <button id="chpw">Change password</button> <button id="logout">Sign out</button></span>
+      <span><span id="who" class="muted"></span> <button id="modesbtn">Modes</button> <button id="usersbtn" class="hidden">Users</button> <button id="settingsbtn" class="hidden">Settings</button> <button id="chpw">Change password</button> <button id="logout">Sign out</button></span>
     </header>
     <main>
       <section id="classessec">
@@ -218,28 +221,12 @@
           <span class="muted">To close single tabs, click a student's screen.</span>
         </div>
         <div class="row">
-          <label for="rulesetsel"><strong>Rule sets:</strong></label>
+          <label for="rulesetsel"><strong>Mode:</strong></label>
           <select id="rulesetsel"></select>
-          <button id="rsapply" title="Apply this set to the whole class now">Apply to class</button>
-          <button id="rsnew" type="button" title="Save the mode and sites typed below as a new set">Save below as new…</button>
-          <button id="rsupdate" type="button" title="Replace the selected set with the mode and sites typed below">Update selected</button>
-          <button id="rsdelete" type="button">Delete</button>
-        </div>
-        <div class="row">
-          <label for="rulemode"><strong>Websites (whole class):</strong></label>
-          <select id="rulemode">
-            <option value="off">No restrictions</option>
-            <option value="allow">Only allow these sites</option>
-            <option value="block">Block these sites</option>
-            <option value="open">No site limits (use only the options)</option>
-          </select>
-          <label title="Closes every other tab and window, and blocks opening new ones. Good for tests."><input type="checkbox" id="ruleonetab"> One tab only</label>
-          <label title="Keeps audio muted on every tab."><input type="checkbox" id="rulemute"> Mute audio</label>
-          <button id="rulebtn">Apply</button>
+          <button id="rsapply" title="Start this mode for the whole class">▶ Start mode</button>
+          <button id="rsstop" title="Remove the website rules and options this class is under">■ Stop mode</button>
           <strong id="rulestatus"></strong>
-        </div>
-        <div class="row">
-          <textarea id="rulesites" style="min-height:4rem" placeholder="One site per line, e.g.&#10;khanacademy.org&#10;docs.google.com"></textarea>
+          <button id="editmodes" type="button" class="linkbtn">Make or edit modes…</button>
         </div>
         <p id="livestatus" class="muted"></p>
         <div id="alerts" class="hidden">
@@ -251,6 +238,29 @@
           <span class="muted">Students see a notice on their screen while screens are shown. Never recorded. Click a screen to zoom in and see all of that student's tabs.</span>
         </div>
         <div id="grid"></div>
+      </section>
+
+      <section id="modespanel" class="hidden">
+        <h2>Modes <button id="modesback">← Back to classes</button></h2>
+        <p class="muted">A mode is a saved set of rules: which websites are allowed or blocked, plus options like <b>one tab only</b> or <b>mute audio</b>.
+          Make your own here (for a test, research day, essay writing and so on). Later, open a class and pick the mode from the <b>Mode</b> list to start it with one click.</p>
+        <div id="modelist"></div>
+        <h3 id="modeformtitle" class="sub">New mode</h3>
+        <form id="modeform">
+          <div class="row"><input id="modename" placeholder="Name, e.g. Unit 3 test" size="30" maxlength="60" required>
+            <select id="modekind">
+              <option value="allow">Only allow these websites</option>
+              <option value="block">Block these websites</option>
+              <option value="open">No website limits (only the options below)</option>
+            </select></div>
+          <div class="row"><textarea id="modesites" style="min-height:6rem;width:28rem" placeholder="One website per line, e.g.&#10;docs.google.com&#10;khanacademy.org"></textarea></div>
+          <div class="row">
+            <label title="Closes every other tab and window and blocks opening new ones. Good for tests."><input type="checkbox" id="modeonetab"> One tab only</label>
+            <label title="Keeps audio muted on every tab."><input type="checkbox" id="modemute"> Mute audio</label>
+            <label class="admin-only hidden"><input type="checkbox" id="modeshare"> Share with all teachers</label>
+          </div>
+          <div class="row"><button id="modesave">Save mode</button> <button type="button" id="modecancel">Clear form</button> <span id="modemsg" class="err"></span></div>
+        </form>
       </section>
 
       <section id="userspanel" class="hidden">
@@ -433,6 +443,6 @@
     <p><button id="cvstop">Stop this code</button></p>
   </div>
 
-  <script src="/app.js?v=3"></script>
+  <script src="/app.js?v=4"></script>
 </body>
 </html>
