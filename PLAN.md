@@ -8,7 +8,7 @@ Open-source, self-hosted classroom management for Google-managed Chromebooks.
 - `extension/` Chrome MV3 extension, force-installed on student Chromebooks via Google Admin.
 
 ## Assumptions (change if wrong)
-- ~250 Chromebooks, ~200 students, <=75 concurrent.
+- Sized for a few hundred Chromebooks, with up to ~75 watched at once.
 - Ubuntu server on the school network; Chromebooks used on campus only.
 - Stack: TypeScript.
 

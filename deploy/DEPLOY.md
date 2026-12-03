@@ -26,7 +26,7 @@ sudo /opt/classroom/deploy/update.sh
 sudo /opt/classroom/deploy/update.sh --rollback  # undo the last update
 ```
 The updater needs `git`, `curl` and Node 22.13+. It prints a note when the student extension changed:
-students get extension updates through the Chrome Web Store / Google Admin, not from this server.
+Chromebooks get extension updates separately, see [EXTENSION.md](EXTENSION.md) (self-hosted install from this server).
 
 ## 1. Package on your PC (PowerShell)
 ```powershell

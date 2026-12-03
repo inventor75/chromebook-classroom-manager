@@ -3,6 +3,7 @@ import cookie from "@fastify/cookie";
 import websocket from "@fastify/websocket";
 import fastifyStatic from "@fastify/static";
 import { createHash, timingSafeEqual } from "node:crypto";
+import fs from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import type { WebSocket } from "ws";
@@ -327,6 +328,24 @@ await app.register(websocket, { options: { maxPayload: 1_000_000 } });
 await app.register(fastifyStatic, {
   root: path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "public"),
 });
+
+// Self-hosted extension (Google Admin "custom URL" install): update.xml + the signed .crx. Public on purpose
+// (Chrome fetches them with no login) and contains no secrets. Built by tools/pack-extension.mjs and copied
+// into <install>/extension-dist/. Skipped if that folder doesn't exist.
+const extDist = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "extension-dist");
+if (fs.existsSync(extDist)) {
+  await app.register(fastifyStatic, {
+    root: extDist,
+    prefix: "/ext/",
+    decorateReply: false,
+    cacheControl: false,
+    setHeaders: (res, p) => {
+      res.setHeader("Cache-Control", "no-cache");
+      if (p.endsWith(".crx")) res.setHeader("Content-Type", "application/x-chrome-extension");
+      else if (p.endsWith(".xml")) res.setHeader("Content-Type", "text/xml; charset=utf-8");
+    },
+  });
+}
 
 registerRoutes(app, onRosterChange);
 

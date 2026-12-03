@@ -112,8 +112,9 @@ notes_after() {  # $1 = commit we came from
     done
   fi
   if ! git_app diff --quiet "$1" HEAD -- extension; then
-    echo "NOTE: the student extension changed. Students do NOT get it from this server:"
-    echo "      publish a new version through the Chrome Web Store / Google Admin."
+    echo "NOTE: the student extension changed. Chromebooks do NOT get it from this update."
+    echo "      Bump the version in extension/manifest.json, re-pack and copy it to extension-dist/"
+    echo "      (see deploy/EXTENSION.md), or publish it through the Chrome Web Store."
   fi
 }
 

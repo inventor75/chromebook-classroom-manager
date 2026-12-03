@@ -21,3 +21,5 @@ node_modules/
 # OS / editor
 .DS_Store
 *.log
+extension-dist/
+*.pem
