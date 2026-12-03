@@ -33,5 +33,9 @@ test("an options-only set (no site limits) can be saved", () => {
 });
 
 test("sites are tidied", () => {
-  assert.deepEqual(r.normSites("https://www.YouTube.com/x, khanacademy.org nonsense"), ["youtube.com", "khanacademy.org"]);
+  assert.deepEqual(r.normSites("https://www.YouTube.com/, khanacademy.org nonsense"), ["youtube.com", "khanacademy.org"]);
+});
+
+test("a page inside a site can be listed on its own", () => {
+  assert.deepEqual(r.normSites("https://www.Docs.Google.com/forms/*?x=1#top\nkhanacademy.org/math/"), ["docs.google.com/forms", "khanacademy.org/math"]);
 });

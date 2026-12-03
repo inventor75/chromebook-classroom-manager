@@ -205,4 +205,37 @@ CREATE INDEX idx_rulesets_owner ON rule_sets (owner_email);
           JSON.stringify({ oneTab: false, mute: false }), Date.now());
     },
   },
+  {
+    version: 8,
+    name: "Device keys and the concerning-content log",
+    // device_tokens: one private key per registered Chromebook (only a hash is stored). Used instead of the shared
+    // student key once an admin turns device keys on.
+    // concerning_log: what the extension flagged as concerning content. Only admins can read it; old rows are pruned.
+    up: (db) =>
+      db.exec(`
+CREATE TABLE device_tokens (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  token_hash TEXT NOT NULL UNIQUE,
+  device_id  TEXT NOT NULL,
+  hw         TEXT NOT NULL DEFAULT '',
+  email      TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  last_seen  INTEGER NOT NULL,
+  revoked_at INTEGER
+);
+CREATE INDEX idx_devtok_device ON device_tokens (device_id);
+CREATE TABLE concerning_log (
+  id       INTEGER PRIMARY KEY AUTOINCREMENT,
+  at       INTEGER NOT NULL,
+  email    TEXT NOT NULL,
+  class_id INTEGER,
+  category TEXT NOT NULL,
+  term     TEXT NOT NULL,
+  source   TEXT NOT NULL,
+  url      TEXT NOT NULL DEFAULT '',
+  title    TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX idx_concern_at ON concerning_log (at);
+`),
+  },
 ];

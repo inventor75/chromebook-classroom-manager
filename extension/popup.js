@@ -5,7 +5,7 @@ const $ = (id) => document.getElementById(id);
 chrome.runtime.sendMessage({ type: "status" }).then((s) => {
   if (!s) return;
   $("status").classList.toggle("on", s.connected);
-  $("statustext").textContent = s.connected ? `Connected as ${s.email}` : "Not connected to the classroom server";
+  $("statustext").textContent = s.connected ? `Connected as ${s.email}` : s.problem || "Not connected to the classroom server";
   $("viewed").hidden = s.mode === "off";
   $("ver").textContent = `Version ${s.version}`;
 }).catch(() => {});

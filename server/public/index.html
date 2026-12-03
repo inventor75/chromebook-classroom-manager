@@ -35,6 +35,10 @@
     .linkbtn { border: 0; background: none; color: #1a5fb4; text-decoration: underline; cursor: pointer; }
     .modecard { border: 1px solid #ddd; border-radius: 6px; padding: .5rem .75rem; margin: .4rem 0; }
     .modecard .tag { font-size: .75rem; background: #eef6ff; border: 1px solid #b9d7f5; border-radius: 99px; padding: 0 .5rem; margin-left: .4rem; }
+    .tile.flagged { outline: 3px solid #d93025; background: #fde7e9; }
+    .tile.flagged::before { content: "Concerning content"; position: absolute; top: 4px; left: 4px; background: #d93025; color: #fff; font-size: .7rem; padding: 0 .4rem; border-radius: 99px; z-index: 1; }
+    .tile.low .cap b::after { content: " 🔋 low"; color: #b3261e; font-weight: normal; }
+    .hist h4 { margin: .6rem 0 .2rem; } .hist ul { margin: 0; padding-left: 1.2rem; font-size: .85rem; } .hist li span { color: #666; }
     .tile.away { outline: 2px dashed #e8a200; }
     .tile.away::after { content: attr(data-away); position: absolute; top: 4px; right: 4px; background: #e8a200; color: #fff; font-size: .7rem; padding: 0 .4rem; border-radius: 99px; }
     .tile { position: relative; }
@@ -114,7 +118,7 @@
 
   <div id="setup" class="hidden" style="max-width:520px;margin:3rem auto">
     <h1>Welcome to Classroom Manager</h1>
-    <p class="muted">Let's set up your server. This takes about a minute. Step <span id="setupstep">1</span> of 4.</p>
+    <p class="muted">Let's set up your server. This takes about a minute. Step <span id="setupstep">1</span> of 5.</p>
 
     <div id="s1">
       <h2>1. Prove you run this server</h2>
@@ -143,7 +147,19 @@
     </div>
 
     <div id="s4" class="hidden">
-      <h2>4. Add teachers (optional)</h2>
+      <h2>4. Student security (optional)</h2>
+      <p class="muted">Everything here is optional. Skip it and the system still works; you can turn any of it on later under Settings.</p>
+      <div style="display:flex;flex-direction:column;gap:.6rem">
+        <label><b>Verified Google sign-in</b> (proves each student really is that account)<br>
+          <select id="wverify"><option value="off">Skip for now</option><option value="warn">Set up: check and mark (recommended first)</option><option value="required">Set up: turn away unverified students</option></select></label>
+        <input id="wclient" class="hidden" placeholder="Google client ID (…apps.googleusercontent.com)" size="46">
+        <label><input type="checkbox" id="wdevkeys"> Give each Chromebook its own key (you can close registration later in Settings)</label>
+        <label><input type="checkbox" id="wconcern"> Check searches for concerning content (admins see the log; you can edit the word lists in Settings)</label>
+      </div>
+    </div>
+
+    <div id="s5" class="hidden">
+      <h2>5. Add teachers (optional)</h2>
       <p class="muted">Create their accounts now, or skip and add them later under Settings. Tick “must change” if they should choose their own password at first sign-in; leave it off if you are typing it in for them.</p>
       <div id="trows"></div>
       <button type="button" id="taddrow">+ Add another teacher</button>
@@ -218,6 +234,7 @@
           <button id="closetabsbtn">✖ Close all web tabs</button>
           <button id="mutebtn">🔇 Mute all</button>
           <button id="unmutebtn">🔊 Unmute</button>
+          <button id="historybtn" title="Pages students opened since class started. Deleted when you end class.">🕘 Page history</button>
           <span class="muted">To close single tabs, click a student's screen.</span>
         </div>
         <div class="row">
@@ -229,8 +246,13 @@
           <button id="editmodes" type="button" class="linkbtn">Make or edit modes…</button>
         </div>
         <p id="livestatus" class="muted"></p>
+        <div id="historybox" class="hidden">
+          <strong>🕘 Pages opened this class</strong> <button id="historyclose" type="button">Hide</button>
+          <p class="muted">Kept only in memory and deleted when you end class. Click a student's tile first to see just them.</p>
+          <div id="historylist"></div>
+        </div>
         <div id="alerts" class="hidden">
-          <strong>🚫 Tried a blocked site</strong> <button id="alertsclear" type="button">Clear</button>
+          <strong>🚫 Alerts</strong> <button id="alertsclear" type="button">Clear</button>
           <ul id="alertlist"></ul>
         </div>
         <div class="row">
@@ -253,7 +275,7 @@
               <option value="block">Block these websites</option>
               <option value="open">No website limits (only the options below)</option>
             </select></div>
-          <div class="row"><textarea id="modesites" style="min-height:6rem;width:28rem" placeholder="One website per line, e.g.&#10;docs.google.com&#10;khanacademy.org"></textarea></div>
+          <div class="row"><textarea id="modesites" style="min-height:6rem;width:28rem" placeholder="One website or page per line, e.g.&#10;khanacademy.org&#10;docs.google.com/forms"></textarea></div>
           <div class="row">
             <label title="Closes every other tab and window and blocks opening new ones. Good for tests."><input type="checkbox" id="modeonetab"> One tab only</label>
             <label title="Keeps audio muted on every tab."><input type="checkbox" id="modemute"> Mute audio</label>
@@ -305,6 +327,7 @@
         <h2>Settings <button id="settingsback">← Back to classes</button></h2>
         <p class="toc muted">Jump to: <a href="#sec-server">Server</a> <a href="#extsection">Chromebook extension</a>
           <a href="#sec-backups">Backups</a> <a href="#sec-google">Google sign-in</a> <a href="#sec-directory">Google directory sync</a>
+          <a href="#sec-security">Chromebook security</a> <a href="#sec-concerning">Concerning content</a>
           <a href="#sec-activity">Activity log</a></p>
 
         <h2 id="sec-server" class="sub">Server</h2>
@@ -394,6 +417,51 @@
         </div>
         <p id="dirmsg" class="muted"></p>
 
+        <h2 id="sec-security" class="sub">Chromebook security (optional)</h2>
+        <p class="muted">Two optional ways to make sure a Chromebook and student are who they say. Both are off by default and the
+          system works without them. Steps for the Google part are in <code>deploy/VERIFIED-SIGNIN.md</code>.</p>
+        <h3 class="sub">Verified Google sign-in</h3>
+        <p class="muted">The extension sends a Google sign-in token and the server confirms the student really is that account.
+          <b>Warn</b> checks and marks students but lets everyone in. <b>Required</b> turns away students who can't be verified. Switch to Warn first and check the health table below.</p>
+        <ol class="muted" style="line-height:1.5">
+          <li>Google Cloud → Credentials → <b>Create OAuth client ID</b> → type <b>Chrome extension</b> → Item ID <code id="secextid"></code>. Copy the client ID.</li>
+          <li>Google Admin → Security → API controls → <b>Manage third-party app access</b> → add that client ID as <b>Trusted</b> for your student OUs.</li>
+          <li>Ask for the extension to be packed with that client ID (it is built in), then publish it. Chromebooks update themselves.</li>
+          <li>Paste the client ID below and choose Warn.</li>
+        </ol>
+        <form id="secform" class="row">
+          <select id="secmode"><option value="off">Off</option><option value="warn">Warn (check and mark, let everyone in)</option><option value="required">Required (turn away unverified students)</option></select>
+          <input id="secclient" placeholder="123-abc.apps.googleusercontent.com" size="46">
+          <button>Save</button> <span id="secmsg" class="muted"></span>
+        </form>
+        <h3 class="sub">Device keys</h3>
+        <p class="muted">Each Chromebook gets its own private key the first time it connects. After all your Chromebooks have registered, close registration:
+          then the shared student key alone can no longer add a new Chromebook, and you can block a single Chromebook without touching the others.
+          (A Chromebook whose extension is reinstalled must register again, so open registration briefly when that happens.)</p>
+        <div class="row">
+          <label><input type="checkbox" id="devkeys"> Give each Chromebook its own key</label>
+          <label><input type="checkbox" id="devenroll"> Registration is open</label>
+          <button id="devsave" type="button">Save</button> <span id="devmsg" class="muted"></span>
+        </div>
+        <div class="scrollbox"><table class="list"><thead><tr><th>Student (first registered as)</th><th>Chromebook ID</th><th>Registered</th><th>Last seen</th><th></th></tr></thead>
+          <tbody id="devlist"></tbody></table></div>
+
+        <h2 id="sec-concerning" class="sub">Concerning content (optional)</h2>
+        <p class="muted">The extension checks what a student <b>searches for</b> (and, if you allow it, page titles) against the word lists below. Nothing is blocked.
+          The teacher only sees a red mark on that student's tile, with no words or addresses. The details are kept here, only for admins, for the number of days you set.
+          It never reads page text or what students type. Please have a counselor review the starting lists: they will catch some harmless searches (a health or English class) and miss others.</p>
+        <div class="row">
+          <label><input type="checkbox" id="conon"> Check for concerning content</label>
+          <label><input type="checkbox" id="contitles"> Also check page titles (more alerts, more false alarms)</label>
+          <label>Keep the log <input id="condays" type="number" min="7" max="730" style="width:4.5rem"> days</label>
+        </div>
+        <div class="row"><textarea id="conterms" style="min-height:11rem;width:34rem;font-family:monospace" spellcheck="false"></textarea></div>
+        <p class="muted">One list per heading in [brackets], one word or phrase per line.</p>
+        <div class="row"><button id="consave" type="button">Save</button> <span id="conmsg" class="muted"></span></div>
+        <div class="row"><button id="conlog" type="button">Show the log</button></div>
+        <div class="scrollbox"><table class="list"><thead><tr><th>When</th><th>Student</th><th>Class</th><th>List</th><th>Matched</th><th>Page</th></tr></thead>
+          <tbody id="conlist"></tbody></table></div>
+
         <h2 id="sec-activity" class="sub">Activity log</h2>
         <p class="muted">Who locked screens, set website rules, opened pages, sent messages, closed tabs or ended a class, which
           students tried a blocked site, and changes to accounts and settings. Kept for <span id="actdays">180</span> days.</p>
@@ -443,6 +511,6 @@
     <p><button id="cvstop">Stop this code</button></p>
   </div>
 
-  <script src="/app.js?v=5"></script>
+  <script src="/app.js?v=6"></script>
 </body>
 </html>

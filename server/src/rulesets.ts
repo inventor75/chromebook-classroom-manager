@@ -8,7 +8,11 @@ export interface RuleOptions { oneTab: boolean; mute: boolean }
 export interface RuleSet { id: number; name: string; mode: RuleMode; sites: string[]; options: RuleOptions; shared: boolean; owner: string | null }
 export const cleanOptions = (o: any): RuleOptions => ({ oneTab: o?.oneTab === true, mute: o?.mute === true });
 
-/** "https://www.YouTube.com/x, khanacademy.org" -> ["youtube.com", "khanacademy.org"] */
+/**
+ * Tidies a list of sites. Each entry is a whole site ("youtube.com", which also covers its subdomains) or one part of a
+ * site ("docs.google.com/forms", which covers that address and everything under it).
+ * "https://www.YouTube.com/watch?v=1, khanacademy.org/" -> ["youtube.com/watch", "khanacademy.org"]
+ */
 export function normSites(raw: unknown): string[] {
   const parts = Array.isArray(raw) ? raw : String(raw ?? "").split(/[\s,;]+/);
   const out = new Set<string>();
@@ -17,8 +21,13 @@ export function normSites(raw: unknown): string[] {
     if (!s) continue;
     if (!/^[a-z][a-z0-9+.-]*:\/\//.test(s)) s = "https://" + s;
     try {
-      const host = new URL(s).hostname.replace(/^www\./, "");
-      if (/^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(host)) out.add(host);
+      const u = new URL(s);
+      const host = u.hostname.replace(/^www\./, "");
+      if (!/^([a-z0-9]([a-z0-9-]*[a-z0-9])?\.)+[a-z0-9]([a-z0-9-]*[a-z0-9])?$/.test(host)) continue;
+      const path = u.pathname.replace(/\*+$/, "").replace(/\/+$/, "");
+      if (!path) out.add(host);
+      else if (/^(\/[A-Za-z0-9._~%@:+-]+)+$/.test(path) && path.length <= 100) out.add(host + path);
+      else out.add(host); // an odd path: fall back to the whole site rather than dropping the entry
     } catch {
       /* ignore junk */
     }

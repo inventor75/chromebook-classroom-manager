@@ -28,6 +28,9 @@ import { SERVER_PROTOCOL, isSupportedProtocol, parseExtVersion, parseProtocol } 
 import { extensionDistDir } from "./paths.js";
 import { startBackupScheduler } from "./backup.js";
 import { normSites } from "./rulesets.js";
+import { checkDeviceKey, deviceKeysOn, enrollDevice, enrollmentOpen, looksLikeDeviceKey, verifyGoogleToken, verifyMode } from "./security.js";
+import { endSession, pruneSessions, readHistory, recordNav, runningSessions, sessionRunning, touchSession } from "./history.js";
+import { concerningSettings, logConcerning, pruneConcerning, rulesForExtension } from "./concerning.js";
 import { describeStudents, logActivity, startActivityPruning } from "./activity.js";
 import {
   classDeviceIds,
@@ -66,6 +69,10 @@ interface Student {
   idle: "active" | "idle" | "locked"; // from the extension (0.9.0+); "active" until it says otherwise
   health: Health | null; // last health report from the extension (0.9.0+)
   healthAt: number;
+  verified: boolean; // Google confirmed the signed-in account (only when verified sign-in is on)
+  historyKey: string; // whether this student's extension was last told to record history ("?" = not told yet)
+  concernSeen: Map<string, number>; // term -> last time it was reported (stops repeats)
+  lowBattery: boolean;
 }
 
 /** What an extension reports about itself every 30 seconds or so (cleaned in cleanHealth). */
@@ -78,6 +85,11 @@ interface Health {
   rules: string;
   oneTab: boolean;
   muted: boolean;
+  battery: { level: number; charging: boolean } | null; // 0..1
+  model: string;
+  cpu: { cores: number; name: string } | null;
+  mem: { total: number; free: number } | null; // bytes
+  storage: { total: number; free: number } | null; // bytes, built-in storage
 }
 
 /** True if the student's extension is at least `min` (e.g. "0.7.0"). Unknown versions count as old. */
@@ -93,6 +105,8 @@ function extAtLeast(s: Student, min: string) {
 const EXT_CLASSROOM_TOOLS = "0.7.0";
 /** Extension version that understands mute, one-tab mode, idle status and health reports. */
 const EXT_MODES = "0.9.0";
+/** Extension version with page history, concerning-content checks, device keys and verified sign-in. */
+const EXT_V10 = "0.10.0";
 
 interface TeacherConn {
   user: User;
@@ -149,7 +163,7 @@ function presenceFor(user: User) {
   const canSee = visibilityFor(user);
   return [...students.values()]
     .filter(canSee)
-    .map(({ deviceId, hw, email, connectedAt, idle }) => ({ deviceId, hw, email, connectedAt, idle }));
+    .map(({ deviceId, hw, email, connectedAt, idle, lowBattery }) => ({ deviceId, hw, email, connectedAt, idle, low: lowBattery }));
 }
 
 /**
@@ -276,6 +290,26 @@ function sendRulesState(only?: [WebSocket, TeacherConn]) {
   }
 }
 
+/** Tell each student's extension whether to record the pages they open (only while a class they're in is in session). */
+function recomputeHistory() {
+  for (const s of students.values()) {
+    const on = classIdsFor(s).some(sessionRunning);
+    const key = on ? "1" : "0";
+    if (key === s.historyKey) continue;
+    s.historyKey = key;
+    send(s.socket, { type: "history", on });
+  }
+}
+/** A class is now in session (a teacher opened or acted on it). */
+function openSession(classId: number) {
+  if (touchSession(classId)) recomputeHistory();
+}
+/** Push the concerning-content word lists (or "off") to every connected extension. */
+function sendConcerningRules(only?: Student) {
+  const msg = { type: "concerning", ...rulesForExtension() };
+  for (const s of only ? [only] : students.values()) if (extAtLeast(s, EXT_V10)) send(s.socket, msg);
+}
+
 function pruneLocks() {
   let locksChanged = false;
   for (const [id, l] of locks) {
@@ -307,6 +341,11 @@ function pruneLocks() {
   }
 }
 setInterval(pruneLocks, 15_000);
+setInterval(() => {
+  const watched = [...teachers.values()].flatMap((t) => (t.watchClassId === null ? [] : [t.watchClassId]));
+  if (pruneSessions(watched).length) recomputeHistory();
+}, 60_000).unref();
+setInterval(() => { try { pruneConcerning(); } catch { /* not important */ } }, 6 * 3600_000).unref();
 
 const onRosterChange = () => {
   for (const t of teachers.values()) refreshWatch(t);
@@ -349,6 +388,7 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
       t.watchClassId = Number(m.classId);
       t.watching = new Set(list);
       t.focus = null;
+      openSession(t.watchClassId);
     }
     recomputeMonitoring();
   } else if (m.type === "focus") {
@@ -379,6 +419,7 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
   } else if (m.type === "rules") {
     const id = Number(m.classId);
     if (watchableStudents(t.user, id) === null) return send(socket, { type: "error", error: "no access to that class" });
+    openSession(id);
     if (m.mode === "off") {
       if (!rules.delete(id)) return sendRulesState([socket, t]);
       logActivity({ actor: t.user.email, action: "rules-off", classId: id });
@@ -436,6 +477,15 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
     const r = sendToStudents(tg.members, { type: "mute", muted }, EXT_MODES);
     send(socket, { type: "sent", what: muted ? "mute" : "unmute", ...r });
     logActivity({ actor: t.user.email, action: muted ? "mute" : "unmute", classId: tg.classId, target: describeStudents(tg.only) });
+  } else if (m.type === "history") {
+    // This class's pages recorded so far (only exists while the class is in session).
+    const id = Number(m.classId);
+    const list = classMembers(t.user, id);
+    if (list === null) return send(socket, { type: "error", error: "no access to that class" });
+    const only = Array.isArray(m.students) ? new Set<string>(m.students.map((x: unknown) => normEmail(String(x)))) : undefined;
+    const h = readHistory(id, only ? new Set([...only].filter((e) => list.includes(e))) : new Set(list));
+    send(socket, { type: "historyData", classId: id, startedAt: h?.startedAt ?? null, students: h?.students ?? {} });
+    logActivity({ actor: t.user.email, action: "history-view", classId: id, target: only && only.size === 1 ? [...only][0] : "class" });
   } else if (m.type === "endClass") {
     // One click at the end of the lesson: release every lock and website rule this class set.
     const id = Number(m.classId);
@@ -444,6 +494,8 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
     for (const [e, l] of studentLocks) if (l.classId === id) studentLocks.delete(e);
     rules.delete(id);
     sendToStudents(new Set(classMembers(t.user, id) ?? []), { type: "mute", muted: false }, EXT_MODES);
+    endSession(id); // forget this class's browsing history
+    recomputeHistory();
     recomputeLocks();
     recomputeRules();
     sendLocks();
@@ -464,6 +516,7 @@ function targets(socket: WebSocket, t: TeacherConn, m: any) {
     send(socket, { type: "error", error: "no access to that class" });
     return null;
   }
+  openSession(classId);
   let only: string[] | null = null;
   if (Array.isArray(m.students)) {
     const inClass = new Set(list);
@@ -492,6 +545,25 @@ function sendToStudents(emails: Set<string>, msg: unknown, needs?: string) {
   return { count, old };
 }
 
+/** The extension matched something concerning in a search (or title). Logged for admins; teachers only see a red mark. */
+function onConcerning(s: Student, m: any) {
+  const cfg = concerningSettings();
+  if (!cfg.enabled) return;
+  const term = String(m.term ?? "").toLowerCase().slice(0, 60);
+  const category = String(m.cat ?? "").slice(0, 40);
+  if (!term || !category) return;
+  const now = Date.now();
+  if (now - (s.concernSeen.get(term) ?? 0) < 5 * 60_000) return; // the same word again within 5 minutes
+  s.concernSeen.set(term, now);
+  if (s.concernSeen.size > 100) s.concernSeen.clear();
+  const ids = classIdsFor(s);
+  const classId = ids.find(sessionRunning) ?? ids[0] ?? null;
+  logConcerning({ email: s.email, classId, category, term, source: m.source === "title" ? "title" : "search",
+    url: String(m.url ?? ""), title: String(m.title ?? "") }, now);
+  // Teachers get only a red mark on the student's tile: no words, no address.
+  for (const [ts, t] of teachers) if (t.watching.has(s.email)) send(ts, { type: "flag", email: s.email, at: now });
+}
+
 const num = (x: unknown, max: number) => Math.max(0, Math.min(max, Math.round(Number(x) || 0)));
 function cleanHealth(m: any): Health {
   const errors = Array.isArray(m.errors)
@@ -500,6 +572,12 @@ function cleanHealth(m: any): Health {
   return {
     uptimeSec: num(m.uptimeSec, 1e9), connectedSec: num(m.connectedSec, 1e9), reconnects: num(m.reconnects, 1e6), errors,
     locked: m.locked === true, rules: String(m.rules ?? "").slice(0, 10), oneTab: m.oneTab === true, muted: m.muted === true,
+    battery: m.battery && typeof m.battery.level === "number"
+      ? { level: Math.max(0, Math.min(1, Number(m.battery.level))), charging: m.battery.charging === true } : null,
+    model: String(m.model ?? "").slice(0, 80),
+    cpu: m.cpu ? { cores: num(m.cpu.cores, 512), name: String(m.cpu.name ?? "").slice(0, 80) } : null,
+    mem: m.mem ? { total: num(m.mem.total, 1e13), free: num(m.mem.free, 1e13) } : null,
+    storage: m.storage ? { total: num(m.storage.total, 1e15), free: num(m.storage.free, 1e15) } : null,
   };
 }
 
@@ -645,9 +723,13 @@ registerRoutes(app, onRosterChange, {
     [...students.values()]
       .map((s) => ({
         email: s.email, version: s.version, connectedAt: s.connectedAt, idle: s.idle, hw: s.hw,
-        healthAt: s.healthAt, health: s.health,
+        healthAt: s.healthAt, health: s.health, verified: s.verified,
       }))
       .sort((a, b) => a.email.localeCompare(b.email)),
+  // Close one Chromebook's connection (a device key was revoked or removed).
+  dropDevice: (deviceId: string, code: number, reason: string) => students.get(deviceId)?.socket.close(code, reason),
+  // The concerning-content settings changed: give every extension the new word lists.
+  concerningChanged: () => sendConcerningRules(),
   // How many connected Chromebooks run each extension version (shown on the Settings page).
   connectedVersions: () => {
     const counts = new Map<string, number>();
@@ -661,14 +743,33 @@ app.get("/health", { logLevel: "silent" }, async () => ({ ok: true, students: st
 
 app.get("/ws/student", { websocket: true }, (socket, req) => {
   const q = req.query as Record<string, string>;
-  // The key travels in the WebSocket subprotocol header ("classroom, <key>"), so it is not in the URL.
+  // The key (or this Chromebook's own device key) and, when sign-in checking is on, the Google token travel in the
+  // WebSocket subprotocol header ("classroom, <key>, <token>"), so they are not in the URL or the logs.
   // The old ?key= form is still accepted so extensions that haven't updated yet keep working.
   const offered = String(req.headers["sec-websocket-protocol"] ?? "").split(",").map((s) => s.trim());
-  const key = offered[0] === "classroom" && offered[1] ? offered[1] : q.key;
-  if (!sameKey(key, studentKey()) || !q.deviceId || !q.email) {
+  const secret = offered[0] === "classroom" && offered[1] ? offered[1] : q.key;
+  const googleToken = offered[0] === "classroom" ? offered[2] ?? "" : "";
+  if (!q.deviceId || !q.email) {
     socket.close(4401, "unauthorized");
     return;
   }
+  // Which kind of key was shown.
+  let deviceKeyOk = false;
+  if (looksLikeDeviceKey(secret)) {
+    const c = deviceKeysOn() ? checkDeviceKey(secret, q.deviceId) : ({ ok: false, code: 4412 } as const);
+    if (!c.ok) {
+      socket.close(c.code, c.code === 4411 ? "this Chromebook was blocked" : "unknown device key");
+      return;
+    }
+    deviceKeyOk = true;
+  } else if (!sameKey(secret, studentKey())) {
+    socket.close(4401, "unauthorized");
+    return;
+  } else if (deviceKeysOn() && !enrollmentOpen()) {
+    socket.close(4413, "registration is closed"); // the shared key alone no longer lets a new Chromebook in
+    return;
+  }
+  const proceed = (verified: boolean, enrolledKey: string | null) => {
   const deviceId = q.deviceId;
   // Google Admin's ID for this Chromebook (extension 0.8.0+ on a managed Chromebook), plus what Admin knows about it.
   const hw = cleanDeviceId(q.hw);
@@ -702,9 +803,16 @@ app.get("/ws/student", { websocket: true }, (socket, req) => {
     idle: "active",
     health: null,
     healthAt: 0,
+    verified,
+    historyKey: "?",
+    concernSeen: new Map(),
+    lowBattery: false,
   };
   students.set(deviceId, student);
   send(socket, { type: "hello", protocol: SERVER_PROTOCOL }); // lets a newer extension adapt to an older server
+  if (enrolledKey) send(socket, { type: "enrolled", key: enrolledKey }); // this Chromebook's own key from now on
+  sendConcerningRules(student);
+  recomputeHistory();
   if (hw) for (const t of teachers.values()) refreshWatch(t); // on a classroom's Chromebook: now part of that class
   broadcastPresence();
   recomputeMonitoring(); // a class may already be being watched
@@ -728,8 +836,16 @@ app.get("/ws/student", { websocket: true }, (socket, req) => {
     if (m.type === "health") {
       student.health = cleanHealth(m);
       student.healthAt = Date.now();
+      const b = student.health.battery;
+      const low = !!b && !b.charging && b.level <= 0.2;
+      if (low !== student.lowBattery) { student.lowBattery = low; broadcastPresence(); }
       return;
     }
+    if (m.type === "nav") {
+      if (student.historyKey === "1") recordNav(classIdsFor(student), student.email, m.url, m.title);
+      return;
+    }
+    if (m.type === "concerning") return onConcerning(student, m);
     if (m.type !== "frame" || student.monitor === "off") return; // ignore frames nobody asked for
     const image =
       typeof m.image === "string" && m.image.length < MAX_FRAME_CHARS && m.image.startsWith("data:image/jpeg;base64,")
@@ -754,6 +870,25 @@ app.get("/ws/student", { websocket: true }, (socket, req) => {
     broadcastPresence();
     if (hw) recomputeMonitoring();
   });
+  }; // end of proceed
+
+  const vmode = verifyMode();
+  const begin = (verified: boolean) => {
+    if (socket.readyState !== 1) return; // went away while we were checking
+    let enrolledKey: string | null = null;
+    if (!deviceKeyOk && deviceKeysOn()) enrolledKey = enrollDevice(q.deviceId, cleanDeviceId(q.hw), q.email);
+    proceed(verified, enrolledKey);
+  };
+  if (vmode === "off") begin(false);
+  else if (!googleToken) {
+    if (vmode === "required") socket.close(4403, "sign-in could not be verified");
+    else begin(false);
+  } else {
+    verifyGoogleToken(googleToken, q.email).then((r) => {
+      if (!r.ok && vmode === "required") return void socket.close(4403, "sign-in could not be verified");
+      begin(r.ok);
+    });
+  }
 });
 
 const originHost = (o: string) => {

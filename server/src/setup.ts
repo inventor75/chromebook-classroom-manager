@@ -1,6 +1,8 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { AccountError, adminCount, createLocalAccount, validateNewAccount, type NewLocalAccount } from "./accounts.js";
 import { getSetting, setConfig, setSetting } from "./config.js";
+import { checkSecuritySettings, saveSecuritySettings } from "./security.js";
+import { saveConcerningSettings } from "./concerning.js";
 
 // First-run setup. A brand-new server has no accounts, so the first visitor could claim it. To stop a stranger
 // who finds the address first from doing that, the wizard needs a one-time code that is only printed in the
@@ -62,6 +64,8 @@ export interface SetupInput {
   publicUrl?: unknown;
   schoolName?: unknown;
   teachers?: NewLocalAccount[];
+  /** Optional choices from the wizard's security step: verified sign-in, device keys, concerning-content checks. */
+  security?: { verifyMode?: unknown; verifyClientId?: unknown; deviceKeys?: unknown; concerning?: unknown };
 }
 
 /**
@@ -91,10 +95,18 @@ export async function completeSetup(input: SetupInput): Promise<string> {
     }
   }
 
+  // Optional security choices are checked now too, so a typo can't leave a half-set-up server.
+  const sec = input.security ?? {};
+  const secProblem = checkSecuritySettings({ verifyMode: sec.verifyMode ?? "off", verifyClientId: sec.verifyClientId ?? "" });
+  if (secProblem) throw new AccountError(`Security: ${secProblem}`, 400);
+
   const id = await createLocalAccount(admin);
   for (const t of teachers) await createLocalAccount(t);
   if (url) setConfig("PUBLIC_URL", url);
   if (school) setConfig("SCHOOL_NAME", school);
+  if (sec.verifyMode === "warn" || sec.verifyMode === "required") saveSecuritySettings({ verifyMode: sec.verifyMode, verifyClientId: sec.verifyClientId });
+  if (sec.deviceKeys === true) saveSecuritySettings({ deviceKeys: true });
+  if (sec.concerning === true) saveConcerningSettings({ enabled: true });
   setSetting("setup.complete", "1");
   code = null;
   return id;

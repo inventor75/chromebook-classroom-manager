@@ -25,6 +25,8 @@ import { rotateStudentKey, studentKey, studentKeyLockedByEnvironment } from "./s
 import { extensionInfo, policyFor } from "./extension.js";
 import { SERVER_PROTOCOL } from "./protocol.js";
 import { canChangeRuleSet, cleanOptions, deleteRuleSet, getRuleSet, listRuleSets, normSites, saveRuleSet } from "./rulesets.js";
+import { checkSecuritySettings, deviceIdOfKey, forgetDeviceKey, listDeviceKeys, revokeDeviceKey, saveSecuritySettings, securitySettings } from "./security.js";
+import { concerningSettings, listConcerning, saveConcerningSettings } from "./concerning.js";
 import { activityKeepDays, listActivity, logActivity } from "./activity.js";
 import {
   directoryAdminEmail,
@@ -77,6 +79,8 @@ export interface LiveHooks {
   onStudentKeyChange: () => void;
   connectedVersions: () => { version: string; count: number }[];
   studentHealth: () => unknown[];
+  dropDevice: (deviceId: string, code: number, reason: string) => void;
+  concerningChanged: () => void;
 }
 
 export function registerRoutes(app: FastifyInstance, onRosterChange: () => void, live: LiveHooks) {
@@ -157,6 +161,7 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
         publicUrl: b.publicUrl,
         schoolName: b.schoolName,
         teachers: Array.isArray(b.teachers) ? b.teachers.map(acct) : [],
+        security: b.security && typeof b.security === "object" ? b.security : undefined,
       });
       return startSession(id, undefined, reply); // sign the new admin straight in
     } catch (e) {
@@ -585,6 +590,49 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
   });
 
   app.get("/api/settings/chromebooks", { preHandler: requireAdmin }, async () => live.studentHealth());
+
+  // ---- how Chromebooks prove who they are (verified Google sign-in, device keys) ----
+  app.get("/api/settings/security", { preHandler: requireAdmin }, async () => ({
+    ...securitySettings(), extensionId: extensionInfo().id, allowedDomain: allowedDomain(),
+  }));
+  app.put("/api/settings/security", { preHandler: requireAdmin }, async (req, reply) => {
+    const b = (req.body ?? {}) as any;
+    const problem = saveSecuritySettings(b);
+    if (problem) return reply.code(400).send({ error: problem });
+    logActivity({ actor: req.user!.email, action: "settings", target: "Chromebook security",
+      detail: `sign-in check ${securitySettings().verifyMode}, device keys ${securitySettings().deviceKeys ? "on" : "off"}, registration ${securitySettings().enrollmentOpen ? "open" : "closed"}` });
+    return securitySettings();
+  });
+  app.get("/api/settings/device-keys", { preHandler: requireAdmin }, async () => listDeviceKeys());
+  app.post("/api/settings/device-keys/:id/revoke", { preHandler: requireAdmin }, async (req, reply) => {
+    const id = Number((req.params as any).id);
+    const dev = deviceIdOfKey(id);
+    if (!dev || !revokeDeviceKey(id)) return reply.code(404).send({ error: "not found" });
+    live.dropDevice(dev, 4411, "this Chromebook was blocked");
+    logActivity({ actor: req.user!.email, action: "settings", target: "Device key revoked", detail: dev.slice(0, 8) });
+    return { ok: true };
+  });
+  app.delete("/api/settings/device-keys/:id", { preHandler: requireAdmin }, async (req, reply) => {
+    const id = Number((req.params as any).id);
+    const dev = deviceIdOfKey(id);
+    if (!dev || !forgetDeviceKey(id)) return reply.code(404).send({ error: "not found" });
+    live.dropDevice(dev, 4412, "unknown device key");
+    logActivity({ actor: req.user!.email, action: "settings", target: "Device key removed", detail: dev.slice(0, 8) });
+    return { ok: true };
+  });
+
+  // ---- concerning content: settings and the log. Admins only; teachers never get these. ----
+  app.get("/api/settings/concerning", { preHandler: requireAdmin }, async () => concerningSettings());
+  app.put("/api/settings/concerning", { preHandler: requireAdmin }, async (req) => {
+    saveConcerningSettings((req.body ?? {}) as any);
+    live.concerningChanged();
+    logActivity({ actor: req.user!.email, action: "settings", target: "Concerning-content checks", detail: concerningSettings().enabled ? "on" : "off" });
+    return concerningSettings();
+  });
+  app.get("/api/concerning", { preHandler: requireAdmin }, async (req) => {
+    const q = (req.query ?? {}) as any;
+    return listConcerning({ limit: Number(q.limit) || 100, before: Number(q.before) || undefined, email: q.email ? normEmail(String(q.email)) : undefined });
+  });
 
   // Database backups (made daily by the server itself; see backup.ts).
   const backupState = () => ({ enabled: backupsEnabled(), folder: backupDir(), backups: listBackups() });

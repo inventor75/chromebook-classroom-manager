@@ -91,6 +91,7 @@ function connectWs() {
     if (m.type === "presence") {
       online = new Set(m.students.map((s) => s.email));
       idleBy = new Map(m.students.filter((s) => s.idle && s.idle !== "active").map((s) => [s.email, s.idle]));
+      lowBattery = new Set(m.students.filter((s) => s.low).map((s) => s.email));
       hwOnline = new Map(m.students.filter((s) => s.hw).map((s) => [s.hw, s.email]));
       renderClasses();
       // On a class with Chromebooks, who sits at which one changes the tiles; otherwise just the online dots.
@@ -101,6 +102,8 @@ function connectWs() {
     else if (m.type === "locks") { lockedIds = new Set(m.classIds); lockedStudents = m.students || {}; updateLockUi(); }
     else if (m.type === "rulesState") { rulesById = m.rules; updateRulesUi(true); }
     else if (m.type === "sent") showSent(m);
+    else if (m.type === "historyData") showHistory(m);
+    else if (m.type === "flag") { flagged.set(m.email, m.at); addFlag(m); updateTiles(); }
     else if (m.type === "blocked") addAlert(m, true);
     else if (m.type === "ended") { if (watching && watching.id === m.classId) stopWatching(); }
     else if (m.type === "error") { $("livestatus").textContent = ""; showErr(new Error(m.error)); }
@@ -325,10 +328,18 @@ function addAlert(a, fresh) {
   const t = fresh && tileFor(a.email);
   if (t) { t.classList.add("alert"); setTimeout(() => t.classList.remove("alert"), 30_000); }
 }
+function addFlag(m) {
+  if (!watching) return;
+  alerts.unshift({ email: m.email, host: "", url: "", at: m.at, classId: watching.id, kind: "flag" });
+  alerts = alerts.slice(0, 50);
+  renderAlerts();
+}
 function renderAlerts() {
   $("alerts").classList.toggle("hidden", !alerts.length);
   $("alertlist").replaceChildren(...alerts.map((a) =>
-    el("li", { textContent: `${clock(a.at)} — ${shortName(a.email)} tried ${a.host}`, title: `${a.email}\n${a.url}` })));
+    a.kind === "flag"
+      ? el("li", { textContent: `${clock(a.at)} — ${shortName(a.email)}: concerning content`, title: a.email, style: "color:#b3261e;font-weight:600" })
+      : el("li", { textContent: `${clock(a.at)} — ${shortName(a.email)} tried ${a.host}`, title: `${a.email}\n${a.url}` })));
 }
 $("alertsclear").onclick = () => { alertsClearedAt = Date.now(); alerts = []; renderAlerts(); };
 // Alerts from the last 3 hours, so they survive a page reload.
@@ -420,6 +431,8 @@ function updateTiles() {
   for (const t of document.querySelectorAll("#grid .tile")) {
     const isOn = online.has(t.dataset.email);
     t.classList.toggle("offline", !isOn);
+    t.classList.toggle("flagged", isOn && Date.now() - (flagged.get(t.dataset.email) || 0) < 30 * 60_000);
+    t.classList.toggle("low", isOn && lowBattery.has(t.dataset.email));
     const away = isOn ? idleBy.get(t.dataset.email) : null;
     t.classList.toggle("away", !!away);
     if (away) t.dataset.away = away === "locked" ? "screen locked" : "away";
@@ -906,10 +919,10 @@ function addTeacherRow() {
 }
 function gotoStep(n) {
   setupStep = n;
-  for (let i = 1; i <= 4; i++) $("s" + i).classList.toggle("hidden", i !== n);
+  for (let i = 1; i <= 5; i++) $("s" + i).classList.toggle("hidden", i !== n);
   $("setupstep").textContent = n;
   $("sback").classList.toggle("hidden", n === 1);
-  $("snext").textContent = n === 4 ? "Finish setup" : "Next";
+  $("snext").textContent = n === 5 ? "Finish setup" : "Next";
   $("seterr").textContent = "";
 }
 function showSetup() {
@@ -919,6 +932,7 @@ function showSetup() {
   gotoStep(1);
 }
 $("taddrow").onclick = addTeacherRow;
+$("wverify").onchange = () => $("wclient").classList.toggle("hidden", $("wverify").value === "off");
 $("sback").onclick = () => gotoStep(setupStep - 1);
 $("snext").onclick = async () => {
   const err = (m) => { $("seterr").textContent = m; };
@@ -935,6 +949,11 @@ $("snext").onclick = async () => {
     return gotoStep(3);
   }
   if (setupStep === 3) return gotoStep(4);
+  if (setupStep === 4) {
+    if ($("wverify").value !== "off" && !/^[\w-]+\.apps\.googleusercontent\.com$/.test($("wclient").value.trim()))
+      return err("Enter the Google client ID (it ends in .apps.googleusercontent.com), or choose Skip for now.");
+    return gotoStep(5);
+  }
   const teachers = teacherRows.filter((r) => r.email.value || r.name.value || r.pass.value)
     .map((r) => ({ email: r.email.value, name: r.name.value, password: r.pass.value, mustChange: r.force.checked }));
   try {
@@ -942,12 +961,14 @@ $("snext").onclick = async () => {
       code: $("scode").value,
       admin: { email: $("aemail").value, name: $("aname").value, password: $("apass").value },
       publicUrl: $("wurl").value, schoolName: $("wschool").value, teachers,
+      security: { verifyMode: $("wverify").value, verifyClientId: $("wclient").value.trim(), deviceKeys: $("wdevkeys").checked, concerning: $("wconcern").checked },
     });
     $("setup").classList.add("hidden");
     start();
   } catch (e) {
     if (/setup code/i.test(e.message)) { gotoStep(1); err(e.message); }
     else if (/^Admin:/.test(e.message)) { gotoStep(2); err(e.message); }
+    else if (/^Security:/.test(e.message)) { gotoStep(4); err(e.message); }
     else if (/address|https/i.test(e.message)) { gotoStep(3); err(e.message); }
     else err(e.message);
   }
@@ -980,6 +1001,8 @@ function showView(v) {
     loadBackups().catch(showErr);
     loadGoogleSettings().catch(showErr);
     loadDirSettings().catch(showErr);
+    loadSecurity().catch(showErr);
+    loadConcerningSettings().catch(showErr);
     loadActivity(false).catch(showErr);
   }
   window.scrollTo(0, 0);
@@ -1123,6 +1146,7 @@ start();
   
 
 // ---- Chromebook health (Settings, admins) ----
+const gb = (n) => (n >= 1e9 ? Math.round(n / 1e8) / 10 + " GB" : Math.round(n / 1e6) + " MB");
 $("hlthbtn").onclick = async () => {
   const box = $("hlthbox");
   box.textContent = "Loading…";
@@ -1131,14 +1155,102 @@ $("hlthbtn").onclick = async () => {
     if (!rows.length) return void (box.textContent = "No Chromebooks are connected right now.");
     const mins = (s) => (s >= 3600 ? Math.round(s / 360) / 10 + " h" : Math.max(1, Math.round(s / 60)) + " min");
     const t = el("table", { className: "hlth" },
-      el("tr", {}, ...["Student", "Extension", "Connected", "Reconnects", "Status", "Recent errors"].map((h) => el("th", {}, h))));
+      el("tr", {}, ...["Student", "Extension", "Sign-in", "Connected", "Status", "Battery", "Hardware", "Recent errors"].map((h) => el("th", {}, h))));
     for (const r of rows) {
       const h = r.health;
       const bits = !h ? ["(no report yet)"] : [r.idle === "active" ? "active" : r.idle, h.locked && "locked", h.rules && "rules: " + h.rules, h.oneTab && "one tab", h.muted && "muted"].filter(Boolean);
       const errs = h && h.errors.length ? h.errors.map((e) => `${clock(e.at)} ${e.what}`).join(" • ") : "";
-      t.append(el("tr", {}, el("td", {}, r.email), el("td", {}, r.version), el("td", {}, mins((Date.now() - r.connectedAt) / 1000)),
-        el("td", {}, h ? String(h.reconnects) : ""), el("td", {}, bits.join(", ")), el("td", { className: errs ? "bad" : "" }, errs || "none")));
+      const b = h && h.battery ? `${Math.round(h.battery.level * 100)}%${h.battery.charging ? " ⚡" : ""}` : "";
+      const hardware = h ? [h.model, h.cpu && `${h.cpu.cores} cores`, h.mem && `${gb(h.mem.free)} / ${gb(h.mem.total)} memory free`, h.storage && `${gb(h.storage.free)} / ${gb(h.storage.total)} storage free`].filter(Boolean).join(", ") : "";
+      t.append(el("tr", {}, el("td", {}, r.email), el("td", {}, r.version), el("td", {}, r.verified ? "verified" : "—"), el("td", {}, mins((Date.now() - r.connectedAt) / 1000)),
+        el("td", {}, bits.join(", ")), el("td", { className: h && h.battery && !h.battery.charging && h.battery.level <= 0.2 ? "bad" : "" }, b), el("td", {}, hardware),
+        el("td", { className: errs ? "bad" : "" }, errs || "none")));
     }
     box.replaceChildren(t);
   } catch (e) { box.textContent = e.message; }
 };
+
+// ---- Chromebook security (Settings) ----
+async function loadSecurity() {
+  const s = await api("GET", "/api/settings/security");
+  $("secextid").textContent = s.extensionId || "(set the server address first)";
+  $("secmode").value = s.verifyMode; $("secclient").value = s.verifyClientId;
+  $("devkeys").checked = s.deviceKeys; $("devenroll").checked = s.enrollmentOpen;
+  await loadDeviceKeys();
+}
+$("secform").onsubmit = async (e) => {
+  e.preventDefault();
+  $("secmsg").className = "muted"; $("secmsg").textContent = "";
+  try { await api("PUT", "/api/settings/security", { verifyMode: $("secmode").value, verifyClientId: $("secclient").value });
+    $("secmsg").textContent = "Saved."; }
+  catch (err) { $("secmsg").className = "err"; $("secmsg").textContent = err.message; }
+};
+$("devsave").onclick = async () => {
+  $("devmsg").className = "muted"; $("devmsg").textContent = "";
+  try { await api("PUT", "/api/settings/security", { deviceKeys: $("devkeys").checked, enrollmentOpen: $("devenroll").checked }); $("devmsg").textContent = "Saved."; await loadDeviceKeys(); }
+  catch (err) { $("devmsg").className = "err"; $("devmsg").textContent = err.message; }
+};
+async function loadDeviceKeys() {
+  const rows = await api("GET", "/api/settings/device-keys");
+  const when = (t) => new Date(t).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  $("devlist").replaceChildren(...rows.map((r) => el("tr", {},
+    el("td", {}, r.email + (r.revoked ? "  (blocked)" : "")), el("td", {}, (r.hw || r.deviceId).slice(0, 16)), el("td", {}, when(r.createdAt)), el("td", {}, when(r.lastSeen)),
+    el("td", {},
+      ...(r.revoked ? [] : [el("button", { type: "button", onclick: async () => { try { await api("POST", `/api/settings/device-keys/${r.id}/revoke`); await loadDeviceKeys(); } catch (e) { showErr(e); } } }, "Block")]),
+      el("button", { type: "button", title: "Forget this registration; that Chromebook registers again next time (if registration is open)",
+        onclick: async () => { try { await api("DELETE", `/api/settings/device-keys/${r.id}`); await loadDeviceKeys(); } catch (e) { showErr(e); } } }, "Remove")))));
+}
+
+// ---- Concerning content (Settings) ----
+const termsToText = (t) => Object.entries(t).map(([cat, words]) => `[${cat}]\n${words.join("\n")}`).join("\n\n");
+function textToTerms(text) {
+  const out = {}; let cat = null;
+  for (const line of text.split("\n")) {
+    const m = line.match(/^\s*\[(.+)\]\s*$/);
+    if (m) { cat = m[1].trim(); out[cat] = out[cat] || []; }
+    else if (cat && line.trim()) out[cat].push(line.trim());
+  }
+  return out;
+}
+async function loadConcerningSettings() {
+  const c = await api("GET", "/api/settings/concerning");
+  $("conon").checked = c.enabled; $("contitles").checked = c.includeTitles; $("condays").value = c.retentionDays;
+  $("conterms").value = termsToText(c.terms);
+}
+$("consave").onclick = async () => {
+  $("conmsg").className = "muted"; $("conmsg").textContent = "";
+  try {
+    await api("PUT", "/api/settings/concerning", { enabled: $("conon").checked, includeTitles: $("contitles").checked,
+      retentionDays: Number($("condays").value) || 90, terms: textToTerms($("conterms").value) });
+    $("conmsg").textContent = "Saved. Chromebooks pick up the new lists within moments.";
+  } catch (err) { $("conmsg").className = "err"; $("conmsg").textContent = err.message; }
+};
+$("conlog").onclick = async () => {
+  try {
+    const rows = await api("GET", "/api/concerning?limit=200");
+    $("conlist").replaceChildren(...(rows.length ? rows.map((r) => el("tr", {},
+      el("td", {}, new Date(r.at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })),
+      el("td", {}, r.email), el("td", {}, r.className || ""), el("td", {}, r.category), el("td", {}, `${r.term} (${r.source})`),
+      el("td", { title: r.url }, (r.title || r.url).slice(0, 70)))) : [el("tr", {}, el("td", { colSpan: 6 }, "Nothing has been flagged."))]));
+  } catch (e) { showErr(e); }
+};
+
+// ---- page history, red flags and low battery in the class view ----
+let flagged = new Map(); // email -> time of the last concerning-content mark (shown 30 minutes)
+let lowBattery = new Set();
+$("historybtn").onclick = () => {
+  showErr();
+  wsSend({ type: "history", classId: watching.id, ...(selected.size ? { students: [...selected] } : {}) });
+};
+$("historyclose").onclick = () => $("historybox").classList.add("hidden");
+function showHistory(m) {
+  if (!watching || watching.id !== m.classId) return;
+  const box = $("historylist");
+  const emails = Object.keys(m.students).sort();
+  if (m.startedAt === null) box.textContent = "No pages recorded: the class isn't in session.";
+  else if (!emails.length) box.textContent = "Nothing recorded yet.";
+  else box.replaceChildren(...emails.map((e) => el("div", { className: "hist" }, el("h4", {}, shortName(e) + ` — ${m.students[e].length} page(s)`),
+    el("ul", {}, ...m.students[e].slice(0, 100).map((x) => el("li", {}, el("span", {}, clock(x.at) + " "), x.title || x.url,
+      el("span", {}, "  " + x.url.replace(/^https?:\/\//, "").slice(0, 70))))))));
+  $("historybox").classList.remove("hidden");
+}

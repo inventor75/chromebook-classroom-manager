@@ -1,18 +1,61 @@
 {
   "manifest_version": 3,
   "name": "Classroom Manager (Student)",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "School-managed classroom monitoring and control.",
-  "permissions": ["identity", "identity.email", "storage", "alarms", "tabs", "declarativeNetRequest", "enterprise.deviceAttributes", "idle"],
+  "permissions": [
+    "identity",
+    "identity.email",
+    "storage",
+    "alarms",
+    "tabs",
+    "declarativeNetRequest",
+    "enterprise.deviceAttributes",
+    "idle",
+    "webNavigation",
+    "system.cpu",
+    "system.memory",
+    "system.storage",
+    "enterprise.hardwarePlatform",
+    "offscreen"
+  ],
   "web_accessible_resources": [
-    { "resources": ["blocked.html", "blocked.js"], "matches": ["<all_urls>"] }
+    {
+      "resources": [
+        "blocked.html",
+        "blocked.js"
+      ],
+      "matches": [
+        "<all_urls>"
+      ]
+    }
   ],
-  "host_permissions": ["<all_urls>"],
-  "action": { "default_title": "Classroom Manager", "default_popup": "popup.html" },
-  "background": { "service_worker": "background.js" },
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "action": {
+    "default_title": "Classroom Manager",
+    "default_popup": "popup.html"
+  },
+  "background": {
+    "service_worker": "background.js"
+  },
   "content_scripts": [
-    { "matches": ["<all_urls>"], "js": ["indicator.js"], "run_at": "document_idle" }
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "indicator.js"
+      ],
+      "run_at": "document_idle"
+    }
   ],
-  "options_ui": { "page": "options.html", "open_in_tab": true },
-  "storage": { "managed_schema": "schema.json" }
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
+  "storage": {
+    "managed_schema": "schema.json"
+  }
 }

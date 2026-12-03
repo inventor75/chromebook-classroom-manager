@@ -37,6 +37,19 @@ async function getConfig() {
   return { ...DEV_DEFAULTS, ...Object.fromEntries(Object.entries(local).filter(([, v]) => v)) };
 }
 
+// A Google access token for the signed-in account, only when this build of the extension has an OAuth client
+// (tools/pack-extension.mjs --oauth-client-id). "" otherwise, or if Chrome can't give one silently.
+async function getGoogleToken() {
+  if (!chrome.runtime.getManifest().oauth2?.client_id) return "";
+  try {
+    const r = await chrome.identity.getAuthToken({ interactive: false });
+    return (typeof r === "string" ? r : r?.token) || "";
+  } catch (e) {
+    noteError("sign-in token: " + (e?.message ?? e));
+    return "";
+  }
+}
+
 async function getDeviceId() {
   const { deviceId } = await chrome.storage.local.get("deviceId");
   if (deviceId) return deviceId;
@@ -99,19 +112,33 @@ async function connect() {
   const q = new URLSearchParams({ deviceId, email, group, proto: PROTOCOL, ext: chrome.runtime.getManifest().version });
   if (hw.id) for (const [k, v] of Object.entries({ hw: hw.id, serial: hw.serial, asset: hw.asset, loc: hw.loc })) if (v) q.set(k, v.slice(0, 200));
   const url = `${cfg.serverUrl}/ws/student?${q}`;
-  if (!/^[A-Za-z0-9._~+-]+$/.test(cfg.studentKey ?? "")) return; // would be rejected by the browser anyway
-  const sock = new WebSocket(url, ["classroom", cfg.studentKey]);
+  // Which secret to show: this Chromebook's own device key once the server has given it one, otherwise the shared key.
+  // With verified sign-in switched on (the extension was packed with a Google client ID), also a Google token for the
+  // signed-in account, so the server can confirm who this really is.
+  const { deviceKey } = await chrome.storage.local.get("deviceKey");
+  const secret = deviceKey || cfg.studentKey;
+  if (!/^[A-Za-z0-9._~+_-]+$/.test(secret ?? "")) return; // would be rejected by the browser anyway
+  const protocols = ["classroom", secret];
+  const gtoken = await getGoogleToken();
+  if (gtoken && /^[A-Za-z0-9._~+_-]+$/.test(gtoken)) protocols.push(gtoken);
+  const sock = new WebSocket(url, protocols);
   ws = sock;
   sock.onopen = () => {
     lastSeen = Date.now();
     connectedEmail = email;
     connectedSince = Date.now();
     reconnects++;
-    sendHealth();
-    sendIdle(true);
+    connectProblem = "";
+    // health and idle go out once the server has said hello (see handleCommand): it is not listening before that
   };
   sock.onmessage = (e) => handleCommand(JSON.parse(e.data));
-  sock.onclose = () => {
+  sock.onclose = async (ev) => {
+    // Codes the server uses to say why: 4412 = it doesn't know this device key (forget it and register again),
+    // 4411 = an admin blocked this Chromebook, 4413 = registration of new Chromebooks is closed,
+    // 4403 = the Google sign-in could not be verified.
+    if (ev.code === 4412) await chrome.storage.local.remove("deviceKey");
+    connectProblem = { 4411: "This Chromebook was blocked by your school.", 4413: "New Chromebooks can't register right now. Ask your school.",
+      4403: "Your school sign-in could not be verified." }[ev.code] || "";
     if (ws === sock) ws = null;
     connectedEmail = "";
     connectedSince = 0;
@@ -124,7 +151,14 @@ async function connect() {
 // send commands an older extension doesn't know, and that must never break it.
 function handleCommand(msg) {
   lastSeen = Date.now();
-  if (msg.type === "hello") serverProtocol = Number(msg.protocol) || 1;
+  if (msg.type === "hello") {
+    serverProtocol = Number(msg.protocol) || 1;
+    sendHealth();
+    sendIdle(true);
+  }
+  else if (msg.type === "enrolled") chrome.storage.local.set({ deviceKey: String(msg.key).slice(0, 80) }); // this Chromebook's own key
+  else if (msg.type === "history") setHistory(msg.on === true);
+  else if (msg.type === "concerning") setConcerning(msg);
   else if (msg.type === "monitor") setMode(msg.mode);
   else if (msg.type === "lock") setLock(msg);
   else if (msg.type === "openUrl") openUrl(msg.url);
@@ -139,6 +173,7 @@ function handleCommand(msg) {
 // The server decides what the code does: a student code adds this student to the class, a Chromebook code adds this
 // Chromebook (whoever uses it later shows up in that class).
 let connectedEmail = "";
+let connectProblem = ""; // why the server turned this Chromebook away, shown in the toolbar popup
 let joinSeq = 0;
 const pendingJoins = new Map(); // request id -> function that answers the popup
 function joinClass(code) {
@@ -168,7 +203,27 @@ const BLOCKED_PAGE = chrome.runtime.getURL("blocked.html");
 
 const hostMatches = (host, domain) => host === domain || host.endsWith("." + domain);
 
-async function allowedDomains() {
+// A rule entry is a whole site ("youtube.com", covering its subdomains) or part of one ("docs.google.com/forms",
+// covering that page and everything under it). Entries come from the server, but are checked again here because
+// they end up inside Chrome's filter patterns.
+const ENTRY_OK = /^[a-z0-9]([a-z0-9.-]*[a-z0-9])?(\/[A-Za-z0-9._~%@:+-]+)*$/;
+const cleanEntries = (list) => (Array.isArray(list) ? list : []).map(String).filter((e) => ENTRY_OK.test(e)).slice(0, 200);
+const wholeSites = (list) => list.filter((e) => !e.includes("/"));
+const pageEntries = (list) => list.filter((e) => e.includes("/"));
+
+function matchesEntries(urlString, entries) {
+  let u;
+  try { u = new URL(urlString); } catch { return false; }
+  return entries.some((e) => {
+    const [h, ...rest] = e.split("/");
+    if (!hostMatches(u.hostname, h)) return false;
+    if (!rest.length) return true;
+    const path = "/" + rest.join("/");
+    return u.pathname === path || u.pathname.startsWith(path + "/");
+  });
+}
+
+async function allowedEntries() {
   const cfg = await getConfig();
   let serverHost = "";
   try {
@@ -179,24 +234,41 @@ async function allowedDomains() {
 
 // The blocked page is opened with the address it replaced after a "#", so it can say which site was blocked and
 // report it to the teacher. (The "#" part never leaves the Chromebook.)
+// "docs.google.com/forms" -> a pattern for that page and anything under it (capturing the whole address).
+const pageRegex = (entry) => {
+  const [h, ...rest] = entry.split("/");
+  const esc = (x) => x.replace(/[.+]/g, "\\$&");
+  return `^(https?://(?:[^/@?#]*\\.)?${esc(h)}(?::[0-9]+)?/${rest.map(esc).join("/")}(?:[/?#].*)?)$`;
+};
 async function buildRules() {
   const redirect = { regexSubstitution: BLOCKED_PAGE + "#\\0" }; // \0 = the whole address that matched
   const page = "^https?://.*";
+  const sites = cleanEntries(rulesState.sites);
   if (rulesState.mode === "block") {
-    return [
+    const rules = [];
+    const whole = wholeSites(sites);
+    if (whole.length) rules.push(
       { id: 1, priority: 1, action: { type: "redirect", redirect },
-        condition: { regexFilter: page, requestDomains: rulesState.sites, resourceTypes: ["main_frame"] } },
-      { id: 2, priority: 1, action: { type: "block" },
-        condition: { requestDomains: rulesState.sites, resourceTypes: ["sub_frame"] } },
-    ];
+        condition: { regexFilter: page, requestDomains: whole, resourceTypes: ["main_frame"] } },
+      { id: 2, priority: 1, action: { type: "block" }, condition: { requestDomains: whole, resourceTypes: ["sub_frame"] } });
+    pageEntries(sites).forEach((e, i) => rules.push(
+      { id: 200 + i * 2, priority: 1, action: { type: "redirect", redirect: { regexSubstitution: BLOCKED_PAGE + "#\\1" } },
+        condition: { regexFilter: pageRegex(e), resourceTypes: ["main_frame"] } },
+      { id: 201 + i * 2, priority: 1, action: { type: "block" }, condition: { urlFilter: `||${e}^`, resourceTypes: ["sub_frame"] } }));
+    return rules;
   }
-  const allowed = await allowedDomains();
-  return [
+  // allow: everything except the listed sites is sent to the blocked page; a listed page of a site is let through by a
+  // stronger rule, while the rest of that site stays blocked.
+  const allowed = await allowedEntries();
+  const rules = [
     { id: 1, priority: 1, action: { type: "redirect", redirect },
-      condition: { regexFilter: page, excludedRequestDomains: allowed, resourceTypes: ["main_frame"] } },
+      condition: { regexFilter: page, excludedRequestDomains: wholeSites(cleanEntries(allowed)), resourceTypes: ["main_frame"] } },
     { id: 2, priority: 1, action: { type: "block" },
-      condition: { urlFilter: "|http", excludedRequestDomains: allowed, resourceTypes: ["sub_frame"] } },
+      condition: { urlFilter: "|http", excludedRequestDomains: wholeSites(cleanEntries(allowed)), resourceTypes: ["sub_frame"] } },
   ];
+  pageEntries(sites).forEach((e, i) => rules.push(
+    { id: 200 + i, priority: 2, action: { type: "allow" }, condition: { urlFilter: `||${e}^`, resourceTypes: ["main_frame", "sub_frame"] } }));
+  return rules;
 }
 
 async function installRules() {
@@ -207,25 +279,27 @@ async function installRules() {
   });
 }
 
-// Rules only affect new navigations, so also move tabs that are already on a disallowed site.
+// Does this address break the rules in force?
+async function violates(url) {
+  if (!rulesState || rulesState.mode === "open") return false;
+  if (!/^https?:/.test(url || "")) return false;
+  const sites = cleanEntries(rulesState.sites);
+  if (rulesState.mode === "allow") return !matchesEntries(url, cleanEntries(await allowedEntries()));
+  return matchesEntries(url, sites);
+}
+
+// Rules only affect new navigations, so also move tabs that are already on a disallowed page.
 async function sweepOpenTabs() {
   if (!rulesState || rulesState.mode === "open") return;
-  const allowed = rulesState.mode === "allow" ? await allowedDomains() : null;
   for (const tab of await chrome.tabs.query({})) {
-    let host;
-    try {
-      const u = new URL(tab.url || "");
-      if (u.protocol !== "http:" && u.protocol !== "https:") continue;
-      host = u.hostname;
-    } catch {
-      continue;
-    }
-    const violates = allowed
-      ? !allowed.some((d) => hostMatches(host, d))
-      : rulesState.sites.some((d) => hostMatches(host, d));
-    if (violates) chrome.tabs.update(tab.id, { url: BLOCKED_PAGE + "#" + tab.url }).catch(() => {});
+    if (await violates(tab.url)) chrome.tabs.update(tab.id, { url: BLOCKED_PAGE + "#" + tab.url }).catch(() => {});
   }
 }
+// Pages like YouTube and Google Docs change address without loading a new page, which Chrome's filter doesn't see.
+chrome.webNavigation.onHistoryStateUpdated.addListener(async (d) => {
+  if (d.frameId !== 0 || !rulesState || rulesState.mode === "open") return;
+  if (await violates(d.url)) chrome.tabs.update(d.tabId, { url: BLOCKED_PAGE + "#" + d.url }).catch(() => {});
+});
 
 // mode "open" = no website limits, only the options (one tab, mute) below.
 async function setRules(msg) {
@@ -343,10 +417,120 @@ function sendIdle(force) {
   ws.send(JSON.stringify({ type: "idle", state: idleState }));
 }
 
+// ---------- class browsing history (only while a class is in session) ----------
+// The server says "history on" only while a class this student is in is in session, and "off" when the teacher ends
+// class. While on, each page the student opens (address and title) is sent to the server, which keeps it in memory for
+// the teacher and throws it away when class ends. Nothing is stored on the Chromebook.
+let historyOn = false;
+chrome.storage.session.get("historyOn").then(({ historyOn: v }) => { historyOn = !!v; });
+function setHistory(on) {
+  historyOn = on;
+  chrome.storage.session.set({ historyOn: on });
+  broadcastRecording();
+}
+const isWebUrl = (u) => /^https?:/.test(u || "");
+function reportPage(tab) {
+  if (!historyOn || !tab || tab.incognito || !isWebUrl(tab.url)) return;
+  if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "nav", url: tab.url.slice(0, 400), title: (tab.title || "").slice(0, 150) }));
+}
+
+// ---------- concerning content ----------
+// The server sends word lists (admins edit them). We look at what the student SEARCHES for (the search words in the
+// address) and, if the admin allows, page titles, and report only a match. Nothing is blocked, and page text and
+// typing are never looked at.
+let concern = { enabled: false, titles: false, lists: [] };
+chrome.storage.session.get("concern").then(({ concern: v }) => { if (v) concern = v; });
+const normText = (t) => " " + String(t || "").toLowerCase().replace(/[^\p{L}\p{N}']+/gu, " ").trim() + " ";
+function setConcerning(msg) {
+  concern = {
+    enabled: msg.enabled === true, titles: msg.titles === true,
+    lists: (Array.isArray(msg.lists) ? msg.lists : []).slice(0, 12).map((l) => ({
+      cat: String(l.cat).slice(0, 40),
+      words: (Array.isArray(l.words) ? l.words : []).slice(0, 300).map((w) => ({ w: String(w), n: normText(w) })),
+    })),
+  };
+  chrome.storage.session.set({ concern });
+}
+const SEARCH_KEYS = ["q", "query", "search_query", "p", "text", "search", "k", "wd", "s"];
+const reportedConcerns = new Map(); // "term|address" -> time, so reloads don't repeat
+function checkConcerning(tab) {
+  if (!concern.enabled || !tab || tab.incognito || !isWebUrl(tab.url)) return;
+  let searches = [];
+  try {
+    const u = new URL(tab.url);
+    searches = SEARCH_KEYS.map((k) => u.searchParams.get(k)).filter(Boolean).map(normText);
+  } catch { return; }
+  const title = concern.titles ? normText(tab.title) : "";
+  for (const list of concern.lists) {
+    for (const { w, n } of list.words) {
+      const where = searches.some((t) => t.includes(n)) ? "search" : title && title.includes(n) ? "title" : "";
+      if (!where) continue;
+      const key = n + "|" + tab.url;
+      if (Date.now() - (reportedConcerns.get(key) ?? 0) < 60_000) return;
+      reportedConcerns.set(key, Date.now());
+      if (reportedConcerns.size > 200) reportedConcerns.clear();
+      if (ws && ws.readyState === WebSocket.OPEN)
+        ws.send(JSON.stringify({ type: "concerning", cat: list.cat, term: w, source: where, url: tab.url.slice(0, 400), title: (tab.title || "").slice(0, 150) }));
+      return; // one report per page is enough
+    }
+  }
+}
+
+// One place sees every page change, for both of the above.
+chrome.tabs.onUpdated.addListener((id, change, tab) => {
+  if (!change.url && !change.title) return;
+  reportPage(tab);
+  checkConcerning(tab);
+});
+
+// ---------- hardware status (battery, model, memory, storage) ----------
+// Battery isn't available inside the background worker, so a small hidden page reads it (offscreen.js).
+async function readBattery() {
+  try {
+    if (!(await chrome.offscreen.hasDocument())) {
+      await chrome.offscreen.createDocument({ url: "offscreen.html", reasons: ["BATTERY_STATUS"], justification: "Read the Chromebook's battery level so a teacher can see when it is low." });
+    }
+    const b = await chrome.runtime.sendMessage({ type: "battery" });
+    return b && typeof b.level === "number" ? b : null;
+  } catch (e) {
+    noteError("battery: " + (e?.message ?? e));
+    return null;
+  }
+}
+let hwStatic = null; // things that never change while running
+async function readHardware() {
+  const out = { battery: await readBattery(), model: "", cpu: null, mem: null, storage: null };
+  try {
+    const m = await chrome.enterprise?.hardwarePlatform?.getHardwarePlatformInfo?.();
+    out.model = [m?.manufacturer, m?.model].filter(Boolean).join(" ");
+  } catch { /* only on managed devices */ }
+  try {
+    if (!hwStatic) { const c = await chrome.system.cpu.getInfo(); hwStatic = { cores: c.numOfProcessors, name: c.modelName || "" }; }
+    out.cpu = hwStatic;
+  } catch { /* ignore */ }
+  try {
+    const m = await chrome.system.memory.getInfo();
+    out.mem = { total: m.capacity, free: m.availableCapacity };
+  } catch { /* ignore */ }
+  try {
+    const disks = (await chrome.system.storage.getInfo()).filter((d) => d.type === "fixed");
+    const total = disks.reduce((a, d) => a + d.capacity, 0);
+    if (total) {
+      let free = 0;
+      for (const d of disks) free += (await chrome.system.storage.getAvailableCapacity(d.id)).availableCapacity;
+      out.storage = { total, free };
+    }
+  } catch { /* ignore */ }
+  return out;
+}
+
 // ---------- health ----------
-function sendHealth() {
+async function sendHealth() {
+  if (!ws || ws.readyState !== WebSocket.OPEN) return;
+  const hwInfo = await readHardware();
   if (!ws || ws.readyState !== WebSocket.OPEN) return;
   ws.send(JSON.stringify({
+    ...hwInfo,
     type: "health",
     version: chrome.runtime.getManifest().version,
     uptimeSec: Math.round((Date.now() - startedAt) / 1000),
@@ -547,17 +731,22 @@ async function broadcastMode() {
   const tabs = await chrome.tabs.query({});
   for (const t of tabs) chrome.tabs.sendMessage(t.id, { type: "mode", mode }).catch(() => {});
 }
+async function broadcastRecording() {
+  const tabs = await chrome.tabs.query({});
+  for (const t of tabs) chrome.tabs.sendMessage(t.id, { type: "recording", on: historyOn }).catch(() => {});
+}
 
 const POPUP_URL = chrome.runtime.getURL("popup.html");
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-  if (msg.type === "getMode") sendResponse({ mode });
+  if (msg.type === "getMode") sendResponse({ mode, recording: historyOn });
   else if (sender.id === chrome.runtime.id && (sender.url || "").startsWith(POPUP_URL)) {
     // The toolbar popup: what to show, and joining a class.
     if (msg.type === "status") {
       getConfig().then(async (cfg) => {
         const hw = await getHardware(cfg);
         sendResponse({ connected: !!ws && ws.readyState === WebSocket.OPEN, email: connectedEmail, mode,
-          identified: !!hw.id, managed: !!cfg.managed, version: chrome.runtime.getManifest().version });
+          identified: !!hw.id, managed: !!cfg.managed, version: chrome.runtime.getManifest().version, problem: connectProblem,
+          recording: historyOn });
       });
       return true; // answer comes later
     }
