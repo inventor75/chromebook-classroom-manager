@@ -2,6 +2,7 @@ name: CI
 
 on:
   push:
+    branches: ["**"]   # every branch, but not tags (a release tag points at a commit CI already checked)
   pull_request:
 
 jobs:
@@ -40,7 +41,8 @@ jobs:
         run: |
           set -e
           fail() { echo "FAIL: $*"; docker logs cm; exit 1; }
-          user=$(docker exec cm sh -c 'for p in /proc/[0-9]*; do if grep -q "dist/index.js" $p/cmdline 2>/dev/null; then stat -c %U $p; fi; done' | head -1)
+          # The Node process itself (not docker-init or the entrypoint wrapper, whose command lines also mention it).
+          user=$(docker exec cm sh -c 'for p in /proc/[0-9]*; do grep -qa "^node" $p/cmdline 2>/dev/null && stat -c %U $p; done' | head -1)
           [ "$user" = "node" ] || fail "server runs as '$user', expected node"
           sudo test -f data/classroom.db || fail "database not in the mounted folder"
           curl -fs localhost:3000/ | grep -q "Classroom" || fail "dashboard not served"
