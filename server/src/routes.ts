@@ -592,6 +592,12 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
   app.get("/api/settings/chromebooks", { preHandler: requireAdmin }, async () => live.studentHealth());
 
   // ---- how Chromebooks prove who they are (verified Google sign-in, device keys) ----
+  // Public on purpose (the extension asks before it has any credentials): which Google client to ask for a sign-in token
+  // with, and whether the server checks at all. A client ID is not a secret.
+  app.get("/api/extension-config", async () => {
+    const m = securitySettings();
+    return m.verifyMode === "off" ? { verifyMode: "off" } : { verifyMode: m.verifyMode, clientId: m.verifyClientId };
+  });
   app.get("/api/settings/security", { preHandler: requireAdmin }, async () => ({
     ...securitySettings(), extensionId: extensionInfo().id, allowedDomain: allowedDomain(),
   }));

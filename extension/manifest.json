@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Classroom Manager (Student)",
-  "version": "0.10.0",
+  "version": "0.10.1",
   "description": "School-managed classroom monitoring and control.",
   "permissions": [
     "identity",
@@ -40,17 +40,6 @@
   "background": {
     "service_worker": "background.js"
   },
-  "content_scripts": [
-    {
-      "matches": [
-        "<all_urls>"
-      ],
-      "js": [
-        "indicator.js"
-      ],
-      "run_at": "document_idle"
-    }
-  ],
   "options_ui": {
     "page": "options.html",
     "open_in_tab": true

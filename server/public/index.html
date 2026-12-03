@@ -424,10 +424,11 @@
         <p class="muted">The extension sends a Google sign-in token and the server confirms the student really is that account.
           <b>Warn</b> checks and marks students but lets everyone in. <b>Required</b> turns away students who can't be verified. Switch to Warn first and check the health table below.</p>
         <ol class="muted" style="line-height:1.5">
-          <li>Google Cloud → Credentials → <b>Create OAuth client ID</b> → type <b>Chrome extension</b> → Item ID <code id="secextid"></code>. Copy the client ID.</li>
-          <li>Google Admin → Security → API controls → <b>Manage third-party app access</b> → add that client ID as <b>Trusted</b> for your student OUs.</li>
-          <li>Ask for the extension to be packed with that client ID (it is built in), then publish it. Chromebooks update themselves.</li>
-          <li>Paste the client ID below and choose Warn.</li>
+          <li>Google Cloud (the same project as the teacher sign-in) → Credentials → <b>Create credentials → OAuth client ID</b> → type <b>Web application</b>. Under <b>Authorized redirect URIs</b> add:
+            <code id="secredirect"></code> <button type="button" class="copy" data-from="secredirect">Copy</button></li>
+          <li>Copy the client ID it shows you (it ends in <code>.apps.googleusercontent.com</code>).</li>
+          <li>Google Admin → Security → API controls → <b>Manage third-party app access</b> → add that client ID as <b>Trusted</b> for your student organizational units, so students are never asked for permission.</li>
+          <li>Paste the client ID below, choose <b>Warn</b>, and Save. There is nothing to rebuild: Chromebooks get the client ID from this server.</li>
         </ol>
         <form id="secform" class="row">
           <select id="secmode"><option value="off">Off</option><option value="warn">Warn (check and mark, let everyone in)</option><option value="required">Required (turn away unverified students)</option></select>
@@ -511,6 +512,6 @@
     <p><button id="cvstop">Stop this code</button></p>
   </div>
 
-  <script src="/app.js?v=6"></script>
+  <script src="/app.js?v=7"></script>
 </body>
 </html>

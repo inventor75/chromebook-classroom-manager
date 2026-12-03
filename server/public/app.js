@@ -1173,7 +1173,7 @@ $("hlthbtn").onclick = async () => {
 // ---- Chromebook security (Settings) ----
 async function loadSecurity() {
   const s = await api("GET", "/api/settings/security");
-  $("secextid").textContent = s.extensionId || "(set the server address first)";
+  $("secredirect").textContent = s.extensionId ? `https://${s.extensionId}.chromiumapp.org/` : "(set the server address first, then reload this page)";
   $("secmode").value = s.verifyMode; $("secclient").value = s.verifyClientId;
   $("devkeys").checked = s.deviceKeys; $("devenroll").checked = s.enrollmentOpen;
   await loadDeviceKeys();

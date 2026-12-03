@@ -10,9 +10,6 @@
 //         Chromebook sees a brand-new, different extension.
 // --prefix path on that address where the files are served. Default /ext, which is what the Classroom server uses
 //         when it hosts the files itself. Use --prefix "" when you publish them at the root of your own static host.
-// --oauth-client-id  optional. A Google OAuth client ID (type "Chrome extension") so the extension can send a Google sign-in
-//         token and the server can verify who each student really is. Created once in Google Cloud; see
-//         deploy/VERIFIED-SIGNIN.md. Leave it out and the extension simply doesn't send a token.
 // --out   output folder (default ./extension-dist). Copy its contents to <install>/extension-dist/ on the server.
 //
 // The packaged copy gets an update_url pointing at --url; the manifest in the repo is left untouched.
@@ -64,10 +61,6 @@ const mf = files.find((f) => f.name === "manifest.json");
 if (!mf) die("extension/manifest.json not found");
 const manifest = JSON.parse(mf.data.toString("utf8"));
 manifest.update_url = `${base}${prefix}/update.xml`;
-if (args["oauth-client-id"]) {
-  if (!/^[\w-]+\.apps\.googleusercontent\.com$/.test(args["oauth-client-id"])) die("--oauth-client-id should end in .apps.googleusercontent.com");
-  manifest.oauth2 = { client_id: args["oauth-client-id"], scopes: ["email"] };
-}
 mf.data = Buffer.from(JSON.stringify(manifest, null, 2) + "\n");
 const version = manifest.version;
 

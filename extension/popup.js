@@ -7,6 +7,7 @@ chrome.runtime.sendMessage({ type: "status" }).then((s) => {
   $("status").classList.toggle("on", s.connected);
   $("statustext").textContent = s.connected ? `Connected as ${s.email}` : s.problem || "Not connected to the classroom server";
   $("viewed").hidden = s.mode === "off";
+  $("recording").hidden = !s.recording;
   $("ver").textContent = `Version ${s.version}`;
 }).catch(() => {});
 

@@ -2,7 +2,7 @@
 //
 // Three layers, each optional and each switched on in Settings (or the setup wizard); with all of them off the
 // server behaves exactly as before (one shared student key, email reported by the extension):
-//   1. Verified Google sign-in: the extension sends a Google access token for the signed-in account and the server
+//   1. Verified Google sign-in: the extension sends a Google ID token for the signed-in account and the server
 //      asks Google whether it is real, belongs to this school's sign-in client, and matches the email claimed.
 //      Mode "off" ignores tokens, "warn" checks and marks unverified students, "required" refuses unverified ones.
 //   2. Device keys: after a Chromebook first connects with the shared key, the server gives it a private key of its
@@ -18,7 +18,7 @@ export const verifyMode = (): VerifyMode => {
   const v = getSetting("security.verifyMode");
   return v === "warn" || v === "required" ? v : "off";
 };
-/** The Google OAuth client the extension was packed with (type "Chrome extension"). */
+/** The school's Google OAuth client (type "Web application"). The extension learns it from /api/extension-config. */
 export const verifyClientId = () => getSetting("security.verifyClientId") ?? "";
 export const deviceKeysOn = () => getSetting("security.deviceKeys") === "1";
 /** While open, a Chromebook that shows the shared key gets its own device key. */
@@ -63,7 +63,7 @@ const sha = (s: string) => createHash("sha256").update(s).digest("hex");
 export type VerifyResult = { ok: true; email: string } | { ok: false; reason: string };
 
 /**
- * Asks Google about an access token. It must be live, issued to our client ID, for a verified email on the school's
+ * Asks Google about an ID token. It must be live, issued to our client ID, for a verified email on the school's
  * domain (when one is configured), and that email must be the one the extension claims.
  */
 export async function verifyGoogleToken(token: string, claimed: string, fetchImpl: typeof fetch = fetch): Promise<VerifyResult> {
@@ -75,7 +75,7 @@ export async function verifyGoogleToken(token: string, claimed: string, fetchImp
   if (hit && hit.until > Date.now()) return hit.email === normEmail(claimed) ? { ok: true, email: hit.email } : { ok: false, reason: "email mismatch" };
   let info: any;
   try {
-    const r = await fetchImpl("https://oauth2.googleapis.com/tokeninfo?access_token=" + encodeURIComponent(token), { signal: AbortSignal.timeout(5000) });
+    const r = await fetchImpl("https://oauth2.googleapis.com/tokeninfo?id_token=" + encodeURIComponent(token), { signal: AbortSignal.timeout(5000) });
     if (!r.ok) return { ok: false, reason: "Google rejected the token" };
     info = await r.json();
   } catch {

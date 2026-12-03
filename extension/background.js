@@ -37,14 +37,33 @@ async function getConfig() {
   return { ...DEV_DEFAULTS, ...Object.fromEntries(Object.entries(local).filter(([, v]) => v)) };
 }
 
-// A Google access token for the signed-in account, only when this build of the extension has an OAuth client
-// (tools/pack-extension.mjs --oauth-client-id). "" otherwise, or if Chrome can't give one silently.
-async function getGoogleToken() {
-  if (!chrome.runtime.getManifest().oauth2?.client_id) return "";
+// Verified sign-in. The school's Google client ID is NOT built into this extension: the server publishes it (and says
+// whether sign-in checking is on) at /api/extension-config, so an admin sets it up in the server's Settings and every
+// school can use its own. We ask Google for an ID token for the signed-in account, silently (no window, no prompt), and
+// show it to the server, which asks Google whether it is real. Anything that goes wrong just means "no token": the
+// server decides (in Warn mode it lets the student in and marks them unverified).
+let tokenCache = { token: "", until: 0 };
+let tokenFailedAt = 0;
+async function getGoogleToken(cfg, email) {
+  if (tokenCache.token && tokenCache.until > Date.now() + 120_000) return tokenCache.token;
+  if (Date.now() - tokenFailedAt < 5 * 60_000) return ""; // don't retry every 30 seconds
   try {
-    const r = await chrome.identity.getAuthToken({ interactive: false });
-    return (typeof r === "string" ? r : r?.token) || "";
+    const http = cfg.serverUrl.replace(/^ws/, "http").replace(/\/+$/, "");
+    const conf = await (await fetch(http + "/api/extension-config", { cache: "no-store" })).json();
+    if (!conf?.clientId || conf.verifyMode === "off") return "";
+    const url = "https://accounts.google.com/o/oauth2/v2/auth?" + new URLSearchParams({
+      client_id: conf.clientId, response_type: "id_token", scope: "openid email", nonce: crypto.randomUUID(),
+      redirect_uri: chrome.identity.getRedirectURL(), login_hint: email, prompt: "none",
+    });
+    const back = await chrome.identity.launchWebAuthFlow({ url, interactive: false });
+    const token = new URLSearchParams(new URL(back).hash.slice(1)).get("id_token") || "";
+    if (!token) throw new Error("Google gave no token");
+    let exp = Date.now() + 50 * 60_000;
+    try { exp = JSON.parse(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/"))).exp * 1000; } catch { /* keep the default */ }
+    tokenCache = { token, until: exp };
+    return token;
   } catch (e) {
+    tokenFailedAt = Date.now();
     noteError("sign-in token: " + (e?.message ?? e));
     return "";
   }
@@ -119,7 +138,7 @@ async function connect() {
   const secret = deviceKey || cfg.studentKey;
   if (!/^[A-Za-z0-9._~+_-]+$/.test(secret ?? "")) return; // would be rejected by the browser anyway
   const protocols = ["classroom", secret];
-  const gtoken = await getGoogleToken();
+  const gtoken = await getGoogleToken(cfg, email);
   if (gtoken && /^[A-Za-z0-9._~+_-]+$/.test(gtoken)) protocols.push(gtoken);
   const sock = new WebSocket(url, protocols);
   ws = sock;
@@ -426,7 +445,6 @@ chrome.storage.session.get("historyOn").then(({ historyOn: v }) => { historyOn =
 function setHistory(on) {
   historyOn = on;
   chrome.storage.session.set({ historyOn: on });
-  broadcastRecording();
 }
 const isWebUrl = (u) => /^https?:/.test(u || "");
 function reportPage(tab) {
@@ -675,7 +693,6 @@ function setMode(next) {
   } catch (e) {
     console.warn("badge failed", e); // cosmetic only: never block capture
   }
-  broadcastMode();
   if (mode !== "off") tick();
 }
 
@@ -726,20 +743,11 @@ async function downscale(dataUrl, maxW, quality) {
   return "data:image/jpeg;base64," + btoa(bin);
 }
 
-// ---------- "your screen is being viewed" indicator ----------
-async function broadcastMode() {
-  const tabs = await chrome.tabs.query({});
-  for (const t of tabs) chrome.tabs.sendMessage(t.id, { type: "mode", mode }).catch(() => {});
-}
-async function broadcastRecording() {
-  const tabs = await chrome.tabs.query({});
-  for (const t of tabs) chrome.tabs.sendMessage(t.id, { type: "recording", on: historyOn }).catch(() => {});
-}
-
+// (No notice is drawn on students' pages. The toolbar popup and the red dot on the toolbar icon show when a teacher is
+// viewing the screen; see popup.js.)
 const POPUP_URL = chrome.runtime.getURL("popup.html");
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
-  if (msg.type === "getMode") sendResponse({ mode, recording: historyOn });
-  else if (sender.id === chrome.runtime.id && (sender.url || "").startsWith(POPUP_URL)) {
+  if (sender.id === chrome.runtime.id && (sender.url || "").startsWith(POPUP_URL)) {
     // The toolbar popup: what to show, and joining a class.
     if (msg.type === "status") {
       getConfig().then(async (cfg) => {
