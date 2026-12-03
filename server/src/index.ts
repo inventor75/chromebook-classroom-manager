@@ -27,6 +27,7 @@ import { needsSetup, setupCode } from "./setup.js";
 import { SERVER_PROTOCOL, isSupportedProtocol, parseExtVersion, parseProtocol } from "./protocol.js";
 import { extensionDistDir } from "./paths.js";
 import { startBackupScheduler } from "./backup.js";
+import { describeStudents, logActivity, startActivityPruning } from "./activity.js";
 
 const PORT = Number(getConfig("PORT", "3000"));
 const sameKey = (a: unknown, b: string) => {
@@ -47,7 +48,22 @@ interface Student {
   monitor: MonitorMode;
   lockKey: string; // what lock state this student's extension was last told ("" = unlocked, "?" = not told yet)
   rulesKey: string; // same idea for website rules
+  rulesClassId: number | null; // the class whose website rules this student is under right now
+  blockedSeen: Map<string, number>; // site -> last time a blocked visit was reported (stops a flood of alerts)
+  blockedTimes: number[]; // recent blocked reports, to cap them per minute
 }
+
+/** True if the student's extension is at least `min` (e.g. "0.7.0"). Unknown versions count as old. */
+function extAtLeast(s: Student, min: string) {
+  if (s.version === "unknown") return false;
+  const a = s.version.split(".").map(Number), b = min.split(".").map(Number);
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0);
+  }
+  return true;
+}
+/** Extension version that understands messages, closing tabs, the tab list and blocked-site reports. */
+const EXT_CLASSROOM_TOOLS = "0.7.0";
 
 interface TeacherConn {
   user: User;
@@ -67,6 +83,9 @@ interface LockInfo {
   until: number;
 }
 const locks = new Map<number, LockInfo>();
+// Locks on single students (by email), set from a class's live view. classId is the class it was set from, so
+// only that class's teacher (or an admin) sees and releases it, and "Unlock"/"End class" there clears it.
+const studentLocks = new Map<string, LockInfo & { classId: number }>();
 const LOCK_MAX_MS = 60 * 60 * 1000; // locks always expire so a forgotten lock can't strand a class
 const DEFAULT_LOCK_MSG = "Eyes up — your teacher has locked your screen.";
 
@@ -134,9 +153,9 @@ function refreshWatch(t: TeacherConn) {
 /** Tell each student's extension whether it should be locked (only sends on change). */
 function recomputeLocks() {
   for (const s of students.values()) {
-    if (!locks.size && !s.lockKey) continue;
-    let info: LockInfo | null = null;
-    for (const cid of classIdsForStudent(s.email)) {
+    if (!locks.size && !studentLocks.size && !s.lockKey) continue;
+    let info: LockInfo | null = studentLocks.get(s.email) ?? null;
+    for (const cid of locks.size ? classIdsForStudent(s.email) : []) {
       const l = locks.get(cid);
       if (l && (!info || l.until > info.until)) info = l;
     }
@@ -154,7 +173,13 @@ function recomputeLocks() {
 function sendLocks(only?: [WebSocket, TeacherConn]) {
   for (const [socket, t] of only ? [only] : teachers) {
     const ids = [...locks.keys()].filter((id) => watchableStudents(t.user, id) !== null);
-    send(socket, { type: "locks", classIds: ids });
+    // Single students locked from one of this teacher's classes: { classId: [emails] }
+    const single: Record<number, string[]> = {};
+    for (const [email, l] of studentLocks) {
+      if (watchableStudents(t.user, l.classId) === null) continue;
+      (single[l.classId] ??= []).push(email);
+    }
+    send(socket, { type: "locks", classIds: ids, students: single });
   }
 }
 
@@ -163,9 +188,10 @@ function recomputeRules() {
   for (const s of students.values()) {
     if (!rules.size && !s.rulesKey) continue;
     let info: RulesInfo | null = null;
+    s.rulesClassId = null;
     for (const cid of classIdsForStudent(s.email)) {
       const r = rules.get(cid);
-      if (r && (!info || r.until > info.until)) info = r;
+      if (r && (!info || r.until > info.until)) (info = r), (s.rulesClassId = cid);
     }
     const key = info ? `${info.mode}|${info.until}|${info.sites.join(",")}` : "";
     if (key === s.rulesKey) continue;
@@ -210,6 +236,12 @@ function pruneLocks() {
   for (const [id, l] of locks) {
     if (l.until <= Date.now() || !classExists(id)) {
       locks.delete(id);
+      locksChanged = true;
+    }
+  }
+  for (const [email, l] of studentLocks) {
+    if (l.until <= Date.now() || !classExists(l.classId)) {
+      studentLocks.delete(email);
       locksChanged = true;
     }
   }
@@ -278,46 +310,164 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
     t.focus = typeof m.email === "string" && t.watching.has(normEmail(m.email)) ? normEmail(m.email) : null;
     recomputeMonitoring();
   } else if (m.type === "lock") {
-    const id = Number(m.classId);
-    if (watchableStudents(t.user, id) === null) return send(socket, { type: "error", error: "no access to that class" });
-    if (m.locked) {
-      locks.set(id, {
-        message: String(m.message ?? "").trim().slice(0, 200) || DEFAULT_LOCK_MSG,
-        by: t.user.name ?? t.user.email,
-        until: Date.now() + LOCK_MAX_MS,
-      });
+    const tg = targets(socket, t, m);
+    if (!tg) return;
+    const by = t.user.name ?? t.user.email;
+    const message = String(m.message ?? "").trim().slice(0, 200) || DEFAULT_LOCK_MSG;
+    if (tg.only) {
+      // Lock or unlock just the chosen students.
+      for (const e of tg.only) {
+        if (m.locked) studentLocks.set(e, { message, by, until: Date.now() + LOCK_MAX_MS, classId: tg.classId });
+        else studentLocks.delete(e);
+      }
+    } else if (m.locked) {
+      locks.set(tg.classId, { message, by, until: Date.now() + LOCK_MAX_MS });
     } else {
-      locks.delete(id);
+      // Unlocking the class also releases students locked one by one from it.
+      locks.delete(tg.classId);
+      for (const [e, l] of studentLocks) if (l.classId === tg.classId) studentLocks.delete(e);
     }
     recomputeLocks();
     sendLocks();
+    logActivity({ actor: t.user.email, action: m.locked ? "lock" : "unlock", classId: tg.classId,
+      target: describeStudents(tg.only), detail: m.locked ? message : "" });
   } else if (m.type === "rules") {
     const id = Number(m.classId);
     if (watchableStudents(t.user, id) === null) return send(socket, { type: "error", error: "no access to that class" });
     if (m.mode === "off") {
-      rules.delete(id);
+      if (!rules.delete(id)) return sendRulesState([socket, t]);
+      logActivity({ actor: t.user.email, action: "rules-off", classId: id });
     } else if (m.mode === "allow" || m.mode === "block") {
       const sites = normSites(m.sites);
       if (!sites.length) return send(socket, { type: "error", error: "add at least one website" });
       rules.set(id, { mode: m.mode, sites, by: t.user.name ?? t.user.email, until: Date.now() + RULES_MAX_MS });
+      logActivity({ actor: t.user.email, action: "rules", classId: id,
+        target: m.mode === "allow" ? "only allow" : "block", detail: sites.join(", ") });
     } else {
       return send(socket, { type: "error", error: "unknown mode" });
     }
     recomputeRules();
     sendRulesState();
   } else if (m.type === "openUrl") {
-    const list = watchableStudents(t.user, Number(m.classId));
-    if (list === null) return send(socket, { type: "error", error: "no access to that class" });
+    const tg = targets(socket, t, m);
+    if (!tg) return;
     const url = safeUrl(m.url);
     if (!url) return send(socket, { type: "error", error: "enter a valid http(s) address" });
+    const r = sendToStudents(tg.members, { type: "openUrl", url, by: t.user.name ?? t.user.email });
+    send(socket, { type: "sent", what: "openUrl", ...r, url });
+    logActivity({ actor: t.user.email, action: "open-url", classId: tg.classId, target: describeStudents(tg.only), detail: url });
+  } else if (m.type === "announce") {
+    // A message that pops up on the students' screens.
+    const tg = targets(socket, t, m);
+    if (!tg) return;
+    const text = String(m.message ?? "").trim().slice(0, 500);
+    if (!text) return send(socket, { type: "error", error: "type a message first" });
+    const r = sendToStudents(tg.members, { type: "announce", message: text, by: t.user.name ?? t.user.email }, EXT_CLASSROOM_TOOLS);
+    send(socket, { type: "sent", what: "announce", ...r });
+    logActivity({ actor: t.user.email, action: "announce", classId: tg.classId, target: describeStudents(tg.only), detail: text });
+  } else if (m.type === "closeTabs") {
+    // Either close given tabs on one student ({email, tabIds}) or every web tab on the chosen students.
+    const tg = targets(socket, t, m);
+    if (!tg) return;
+    const tabIds = Array.isArray(m.tabIds)
+      ? m.tabIds.filter((x: unknown) => Number.isInteger(x) && (x as number) >= 0).slice(0, 100)
+      : null;
+    if (tabIds && (!tg.only || tg.only.length !== 1 || !tabIds.length))
+      return send(socket, { type: "error", error: "pick tabs on one student" });
+    const r = sendToStudents(tg.members, tabIds ? { type: "closeTabs", tabIds } : { type: "closeTabs" }, EXT_CLASSROOM_TOOLS);
+    send(socket, { type: "sent", what: "closeTabs", ...r });
+    const titles = Array.isArray(m.titles) ? m.titles.map((x: unknown) => String(x).slice(0, 80)).slice(0, 5).join(", ") : "";
+    logActivity({ actor: t.user.email, action: "close-tabs", classId: tg.classId, target: describeStudents(tg.only),
+      detail: tabIds ? `${tabIds.length} tab(s)${titles ? ": " + titles : ""}` : "all web tabs" });
+  } else if (m.type === "endClass") {
+    // One click at the end of the lesson: release every lock and website rule this class set.
+    const id = Number(m.classId);
+    if (watchableStudents(t.user, id) === null) return send(socket, { type: "error", error: "no access to that class" });
+    locks.delete(id);
+    for (const [e, l] of studentLocks) if (l.classId === id) studentLocks.delete(e);
+    rules.delete(id);
+    recomputeLocks();
+    recomputeRules();
+    sendLocks();
+    sendRulesState();
+    logActivity({ actor: t.user.email, action: "end-class", classId: id });
+    send(socket, { type: "ended", classId: id });
+  }
+}
+
+/**
+ * Who a classroom command is for: the whole class, or (with `students: [emails]`) some of its students.
+ * Sends an error to the teacher and returns null if they can't act on that class or named someone outside it.
+ */
+function targets(socket: WebSocket, t: TeacherConn, m: any) {
+  const classId = Number(m.classId);
+  const list = watchableStudents(t.user, classId);
+  if (list === null) {
+    send(socket, { type: "error", error: "no access to that class" });
+    return null;
+  }
+  let only: string[] | null = null;
+  if (Array.isArray(m.students)) {
     const inClass = new Set(list);
-    let count = 0;
-    for (const s of students.values()) {
-      if (!inClass.has(s.email)) continue;
-      send(s.socket, { type: "openUrl", url, by: t.user.name ?? t.user.email });
-      count++;
+    const asked = new Set<string>((m.students as unknown[]).map((x) => normEmail(String(x))));
+    only = [...asked].filter((e) => inClass.has(e)).slice(0, 500);
+    if (!only.length) {
+      send(socket, { type: "error", error: "none of the chosen students are in this class" });
+      return null;
     }
-    send(socket, { type: "sent", what: "openUrl", count, url });
+  }
+  return { classId, only, members: new Set(only ?? list) };
+}
+
+/** Sends a message to every connected Chromebook of these students. `needs` = minimum extension version. */
+function sendToStudents(emails: Set<string>, msg: unknown, needs?: string) {
+  let count = 0, old = 0;
+  for (const s of students.values()) {
+    if (!emails.has(s.email)) continue;
+    if (needs && !extAtLeast(s, needs)) {
+      old++;
+      continue;
+    }
+    send(s.socket, msg);
+    count++;
+  }
+  return { count, old };
+}
+
+/** Cleans the tab list an extension reports with its screen frames. */
+function cleanTabs(raw: unknown) {
+  if (!Array.isArray(raw)) return undefined;
+  return raw.slice(0, 60).flatMap((x: any) =>
+    x && Number.isInteger(x.id)
+      ? [{ id: x.id as number, url: String(x.url ?? "").slice(0, 500), title: String(x.title ?? "").slice(0, 200), active: x.active === true }]
+      : [],
+  );
+}
+
+/** A student's Chromebook reached a site the class's website rules don't allow: log it and tell their teachers. */
+function onBlocked(s: Student, rawUrl: unknown) {
+  if (!s.rulesKey || s.rulesKey === "?") return; // only while the server has rules in force for this student
+  let host = "", url = "";
+  try {
+    const u = new URL(String(rawUrl ?? ""));
+    if (u.protocol !== "http:" && u.protocol !== "https:") return;
+    host = u.hostname.replace(/^www\./, "");
+    url = u.toString().slice(0, 300);
+  } catch {
+    return;
+  }
+  const now = Date.now();
+  if (now - (s.blockedSeen.get(host) ?? 0) < 60_000) return; // same site again within a minute
+  s.blockedTimes = s.blockedTimes.filter((x) => now - x < 60_000);
+  if (s.blockedTimes.length >= 10) return; // at most 10 alerts a minute from one Chromebook
+  s.blockedTimes.push(now);
+  s.blockedSeen.set(host, now);
+  if (s.blockedSeen.size > 200) s.blockedSeen.clear();
+  logActivity({ actor: s.email, action: "blocked-site", classId: s.rulesClassId, target: host, detail: url });
+  const out = { type: "blocked", email: s.email, host, url, at: now, classId: s.rulesClassId };
+  for (const [ts, t] of teachers) {
+    const visible = visibleStudentEmails(t.user);
+    if (visible === "all" || visible.has(s.email)) send(ts, out);
   }
 }
 
@@ -346,6 +496,7 @@ const app = Fastify({
 });
 startDirectoryScheduler((m) => app.log.info(m));
 startBackupScheduler((m) => app.log.info(m), (m) => app.log.error(m));
+startActivityPruning();
 await app.register(cookie);
 // Standard browser protections on every response. The content security policy only lets the dashboard run its own
 // script (public/app.js) and Google's sign-in, so a script injected into the page would be refused; and no other
@@ -444,6 +595,9 @@ app.get("/ws/student", { websocket: true }, (socket, req) => {
     // releases a lock/rules the extension kept across a server restart that forgot them.
     lockKey: "?",
     rulesKey: "?",
+    rulesClassId: null,
+    blockedSeen: new Map(),
+    blockedTimes: [],
   };
   students.set(deviceId, student);
   send(socket, { type: "hello", protocol: SERVER_PROTOCOL }); // lets a newer extension adapt to an older server
@@ -453,14 +607,14 @@ app.get("/ws/student", { websocket: true }, (socket, req) => {
   recomputeRules(); // ...and gets its website rules back
 
   socket.on("message", (data) => {
-    if (student.monitor === "off") return; // ignore frames nobody asked for
     let m: any;
     try {
       m = JSON.parse(data.toString());
     } catch {
       return;
     }
-    if (m.type !== "frame") return;
+    if (m.type === "blocked") return onBlocked(student, m.url);
+    if (m.type !== "frame" || student.monitor === "off") return; // ignore frames nobody asked for
     const image =
       typeof m.image === "string" && m.image.length < MAX_FRAME_CHARS && m.image.startsWith("data:image/jpeg;base64,")
         ? m.image
@@ -471,6 +625,7 @@ app.get("/ws/student", { websocket: true }, (socket, req) => {
       image,
       url: typeof m.url === "string" ? m.url.slice(0, 500) : "",
       title: typeof m.title === "string" ? m.title.slice(0, 200) : "",
+      tabs: cleanTabs(m.tabs), // every open tab (extension 0.7.0+); undefined from older extensions
       ts: Date.now(),
     };
     // Relay only; frames are never stored.

@@ -24,6 +24,7 @@ import { cleanPublicUrl, completeSetup, needsSetup, verifySetupCode } from "./se
 import { rotateStudentKey, studentKey, studentKeyLockedByEnvironment } from "./secrets.js";
 import { extensionInfo, policyFor } from "./extension.js";
 import { SERVER_PROTOCOL } from "./protocol.js";
+import { activityKeepDays, listActivity, logActivity } from "./activity.js";
 import {
   directoryAdminEmail,
   directoryConfigured,
@@ -192,6 +193,7 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
     const id = Number(r.lastInsertRowid);
     if (b.students !== undefined) setClassStudents(id, parseEmails(b.students));
     onRosterChange();
+    logActivity({ actor: u.email, action: "class-create", classId: id, target: owner !== u.email ? `owner ${owner}` : "" });
     const row = db.prepare("SELECT id, name, period, owner_email FROM classes WHERE id = ?").get(id) as unknown as ClassRow;
     return classWithStudents(row);
   });
@@ -211,9 +213,20 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
       if (!db.prepare("SELECT 1 FROM users WHERE email = ?").get(owner))
         return reply.code(400).send({ error: "owner is not a teacher account" });
     }
+    const before = new Set(classWithStudents(c).students);
     db.prepare("UPDATE classes SET name = ?, period = ?, owner_email = ? WHERE id = ?").run(name, period, owner, id);
-    if (b.students !== undefined) setClassStudents(id, parseEmails(b.students));
+    const changes: string[] = [];
+    if (name !== c.name) changes.push(`renamed from "${c.name}"`);
+    if (owner !== c.owner_email) changes.push(`owner ${c.owner_email} → ${owner}`);
+    if (b.students !== undefined) {
+      const after = parseEmails(b.students);
+      setClassStudents(id, after);
+      const added = after.filter((e) => !before.has(e)).length;
+      const removed = [...before].filter((e) => !after.includes(e)).length;
+      if (added || removed) changes.push(`students +${added} −${removed}`);
+    }
     onRosterChange();
+    if (changes.length) logActivity({ actor: u.email, action: "class-edit", classId: id, detail: changes.join("; ") });
     return classWithStudents({ id, name, period, owner_email: owner });
   });
 
@@ -222,6 +235,7 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
     const id = Number((req.params as any).id);
     const c = db.prepare("SELECT id, name, period, owner_email FROM classes WHERE id = ?").get(id) as unknown as ClassRow | undefined;
     if (!c || !canEdit(u, c)) return reply.code(404).send({ error: "class not found" });
+    logActivity({ actor: u.email, action: "class-delete", classId: id, detail: `owner ${c.owner_email}` });
     db.prepare("DELETE FROM classes WHERE id = ?").run(id);
     onRosterChange();
     return { ok: true };
@@ -277,6 +291,7 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
       return reply.code(400).send({ error: e.message });
     }
     req.log.info({ by: req.user!.email }, "directory key uploaded");
+    logActivity({ actor: req.user!.email, action: "settings", target: "Google directory key", detail: "uploaded" });
     return directoryState();
   });
   app.delete("/api/directory/key", { preHandler: requireAdmin }, async (req, reply) => {
@@ -286,6 +301,7 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
       return reply.code(409).send({ error: e.message });
     }
     req.log.info({ by: req.user!.email }, "directory key removed");
+    logActivity({ actor: req.user!.email, action: "settings", target: "Google directory key", detail: "removed" });
     return directoryState();
   });
   // The Google admin the sync acts as (needs permission to read users and org units).
@@ -295,6 +311,7 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
     const email = normEmail(String((req.body as { email?: unknown } | undefined)?.email ?? ""));
     if (email && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return reply.code(400).send({ error: "Enter an email address." });
     setConfig("DIRECTORY_ADMIN_EMAIL", email);
+    logActivity({ actor: req.user!.email, action: "settings", target: "Google directory admin", detail: email || "(cleared)" });
     return directoryState();
   });
 
@@ -311,6 +328,8 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
     const paths = (v: unknown) =>
       Array.isArray(v) ? [...new Set(v.map((x) => clean(x, 300)).filter((x) => x.startsWith("/") && x.length > 1))] : [];
     saveSettings({ studentOus: paths(b.studentOus), teacherOus: paths(b.teacherOus) });
+    logActivity({ actor: req.user!.email, action: "settings", target: "Google directory org units",
+      detail: `${paths(b.studentOus).length} student OUs, ${paths(b.teacherOus).length} teacher OUs` });
     return { settings: getSettings() };
   });
 
@@ -342,7 +361,8 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
     const emails = parseEmails(b.emails ?? b.email);
     if (!emails.length) return reply.code(400).send({ error: "no valid emails" });
     const ins = db.prepare("INSERT OR IGNORE INTO users (email, google_email, role, created_at) VALUES (?, ?, 'teacher', ?)");
-    for (const e of emails) ins.run(e, e, Date.now());
+    for (const e of emails)
+      if (ins.run(e, e, Date.now()).changes) logActivity({ actor: req.user!.email, action: "user-create", target: e, detail: "teacher, Google sign-in" });
     return { added: emails };
   });
 
@@ -358,6 +378,7 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
         mustChange: b.mustChange === true,
         googleEmail: b.googleEmail,
       });
+      logActivity({ actor: req.user!.email, action: "user-create", target: id, detail: b.role === "admin" ? "admin" : "teacher" });
       return { ok: true, id };
     } catch (e) {
       return accountFailure(e, reply);
@@ -370,6 +391,7 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
     const b = (req.body ?? {}) as any;
     try {
       await adminSetPassword(id, b.password, b.mustChange === true, b.username);
+      logActivity({ actor: req.user!.email, action: "user-password", target: id, detail: b.mustChange === true ? "must change at next sign-in" : "" });
       return { ok: true };
     } catch (e) {
       return accountFailure(e, reply);
@@ -402,6 +424,9 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
         return reply.code(409).send({ error: "That Google address already belongs to another account." });
     }
     db.prepare("UPDATE users SET role = ?, name = ?, google_email = ? WHERE email = ?").run(role, name, google, id);
+    const by = req.user!.email;
+    if (role !== row.role) logActivity({ actor: by, action: "user-role", target: id, detail: `${row.role} → ${role}` });
+    if (google !== row.g) logActivity({ actor: by, action: "user-google", target: id, detail: google ? `linked ${google}` : "unlinked" });
     return { ok: true };
   });
 
@@ -426,6 +451,7 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
         return reply.code(409).send({ error: "These are set by the server's environment (.env or Docker) and can't be changed here." });
       setConfig("PUBLIC_URL", url);
       setConfig("SCHOOL_NAME", clean(b.schoolName, 100));
+      logActivity({ actor: req.user!.email, action: "settings", target: "server address", detail: url || "(cleared)" });
       return serverSettings();
     } catch (e) {
       return accountFailure(e, reply);
@@ -477,6 +503,7 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
       return reply.code(409).send({ error: "The student key is set by the server's environment (.env or Docker). Change it there." });
     rotateStudentKey();
     live.onStudentKeyChange();
+    logActivity({ actor: _req.user!.email, action: "settings", target: "student key", detail: "new key made" });
     return serverSettings();
   });
 
@@ -499,6 +526,7 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
       return reply.code(409).send({ error: "These are set by the server's environment (.env or Docker) and can't be changed here." });
     setConfig("GOOGLE_CLIENT_ID", clientId);
     setConfig("ALLOWED_DOMAIN", domain);
+    logActivity({ actor: req.user!.email, action: "settings", target: "Google sign-in", detail: clientId ? `on, domain ${domain || "any"}` : "off" });
     return { clientId: googleClientId(), domain: allowedDomain() };
   });
 
@@ -511,6 +539,21 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
     if (owns.n > 0)
       return reply.code(409).send({ error: `They still own ${owns.n} class(es). Reassign or delete those first.` });
     db.prepare("DELETE FROM users WHERE email = ?").run(email);
+    if (target) logActivity({ actor: req.user!.email, action: "user-remove", target: email, detail: target.role });
     return { ok: true };
+  });
+
+  // ---- activity log ----
+  // Admins see everything; teachers see their own actions and anything about their own classes.
+  app.get("/api/activity", { preHandler: requireUser }, async (req) => {
+    const q = (req.query ?? {}) as Record<string, string>;
+    const entries = listActivity(req.user!, {
+      before: Number(q.before) || undefined,
+      limit: Number(q.limit) || undefined,
+      classId: Number(q.classId) || undefined,
+      action: q.action ? clean(q.action, 400) : undefined,
+      since: Number(q.since) || undefined,
+    });
+    return { entries, keepDays: activityKeepDays() };
   });
 }

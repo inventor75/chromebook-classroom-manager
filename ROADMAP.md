@@ -111,7 +111,12 @@ Docker:
 - [ ] One module at a time: what it does and why, after the refactors above so nothing is commented twice.
 
 ### Phase 8: Features and polish
-- [ ] "End class" button, saved website lists, action log.
+- [x] "End class" button, activity log (Settings), act on selected students, pop-up messages to students.
+- [x] Extension 0.7.0: every open tab listed in the zoom view, close tabs (one, or all web tabs), alerts when a
+      student reaches a blocked site. Admin area split into Users and Settings.
+- [ ] Saved website lists ("scenes") and timed focus sessions.
+- [ ] Class periods / schedule; cart (device) classes from `chrome.enterprise.deviceAttributes`.
+- [ ] Co-teachers and substitutes; monitoring only during school hours.
 - [ ] UI refresh, logo and icons (16/48/128), store screenshots.
 - [ ] Privacy policy page; optional Chrome Web Store listing.
 - [ ] Verified student identity (Google token) and per-device tokens; CSV class-list import.

@@ -82,6 +82,8 @@ function handleCommand(msg) {
   else if (msg.type === "lock") setLock(msg);
   else if (msg.type === "openUrl") openUrl(msg.url);
   else if (msg.type === "rules") setRules(msg);
+  else if (msg.type === "announce") showAnnouncement(msg);
+  else if (msg.type === "closeTabs") closeTabs(msg.tabIds);
 }
 
 // ---------- website rules ----------
@@ -104,12 +106,15 @@ async function allowedDomains() {
   return [...new Set([...rulesState.sites, ...ALWAYS_ALLOW, serverHost].filter(Boolean))];
 }
 
+// The blocked page is opened with the address it replaced after a "#", so it can say which site was blocked and
+// report it to the teacher. (The "#" part never leaves the Chromebook.)
 async function buildRules() {
-  const redirect = { extensionPath: "/blocked.html" };
+  const redirect = { regexSubstitution: BLOCKED_PAGE + "#\\0" }; // \0 = the whole address that matched
+  const page = "^https?://.*";
   if (rulesState.mode === "block") {
     return [
       { id: 1, priority: 1, action: { type: "redirect", redirect },
-        condition: { urlFilter: "|http", requestDomains: rulesState.sites, resourceTypes: ["main_frame"] } },
+        condition: { regexFilter: page, requestDomains: rulesState.sites, resourceTypes: ["main_frame"] } },
       { id: 2, priority: 1, action: { type: "block" },
         condition: { requestDomains: rulesState.sites, resourceTypes: ["sub_frame"] } },
     ];
@@ -117,7 +122,7 @@ async function buildRules() {
   const allowed = await allowedDomains();
   return [
     { id: 1, priority: 1, action: { type: "redirect", redirect },
-      condition: { urlFilter: "|http", excludedRequestDomains: allowed, resourceTypes: ["main_frame"] } },
+      condition: { regexFilter: page, excludedRequestDomains: allowed, resourceTypes: ["main_frame"] } },
     { id: 2, priority: 1, action: { type: "block" },
       condition: { urlFilter: "|http", excludedRequestDomains: allowed, resourceTypes: ["sub_frame"] } },
   ];
@@ -147,7 +152,7 @@ async function sweepOpenTabs() {
     const violates = allowed
       ? !allowed.some((d) => hostMatches(host, d))
       : rulesState.sites.some((d) => hostMatches(host, d));
-    if (violates) chrome.tabs.update(tab.id, { url: BLOCKED_PAGE }).catch(() => {});
+    if (violates) chrome.tabs.update(tab.id, { url: BLOCKED_PAGE + "#" + tab.url }).catch(() => {});
   }
 }
 
@@ -174,6 +179,39 @@ function checkRulesExpiry() {
 chrome.storage.session.get("rules").then(({ rules }) => {
   if (rules) rulesState = rules; // session rules themselves survive worker restarts
 });
+
+// ---------- message from the teacher (pops up on screen) ----------
+const ANNOUNCE_URL = chrome.runtime.getURL("announce.html");
+async function showAnnouncement(msg) {
+  if (lockState) return; // the lock screen stays on top; the message would be hidden behind it
+  const text = String(msg.message ?? "").slice(0, 500);
+  if (!text) return;
+  await chrome.storage.session.set({ announce: { message: text, by: String(msg.by ?? "").slice(0, 100), at: Date.now() } });
+  // Reuse the message window if one is already open, so several messages don't pile up windows.
+  const wins = await chrome.windows.getAll({ populate: true });
+  const open = wins.find((w) => w.tabs?.some((t) => (t.url || t.pendingUrl || "").startsWith(ANNOUNCE_URL)));
+  if (open) return chrome.windows.update(open.id, { focused: true, drawAttention: true }).catch(() => {});
+  chrome.windows.create({ url: ANNOUNCE_URL, type: "popup", width: 520, height: 340, focused: true }).catch(() => {});
+}
+
+// ---------- close tabs ----------
+// With tabIds: close those tabs. Without: close every web page (http/https), leaving a new tab so no window closes.
+// Extension pages (the lock screen, a teacher's message) are never closed.
+async function closeTabs(tabIds) {
+  const all = await chrome.tabs.query({});
+  const isWeb = (t) => /^https?:/.test(t.url || t.pendingUrl || "");
+  const doomed = Array.isArray(tabIds)
+    ? all.filter((t) => tabIds.includes(t.id) && isWeb(t))
+    : all.filter(isWeb);
+  if (!doomed.length) return;
+  const gone = new Set(doomed.map((t) => t.id));
+  for (const winId of new Set(doomed.map((t) => t.windowId))) {
+    if (all.filter((t) => t.windowId === winId).every((t) => gone.has(t.id))) {
+      await chrome.tabs.create({ windowId: winId, active: true }).catch(() => {});
+    }
+  }
+  await chrome.tabs.remove([...gone]).catch(() => {});
+}
 
 // ---------- push a URL ----------
 async function openUrl(raw) {
@@ -297,8 +335,15 @@ async function sendFrame() {
   } catch {
     // chrome:// pages, the new tab page, etc. can't be captured; still report URL/title.
   }
+  // Every open tab, so the teacher can see (and close) what else is open, not just the visible one.
+  const tabs = (await chrome.tabs.query({})).slice(0, 60).map((t) => ({
+    id: t.id,
+    url: (t.url || t.pendingUrl || "").slice(0, 500),
+    title: (t.title || "").slice(0, 200),
+    active: t.id === tab.id,
+  }));
   if (ws && ws.readyState === WebSocket.OPEN && mode !== "off") {
-    ws.send(JSON.stringify({ type: "frame", image, url: tab.url ?? "", title: tab.title ?? "" }));
+    ws.send(JSON.stringify({ type: "frame", image, url: tab.url ?? "", title: tab.title ?? "", tabs }));
   }
 }
 
@@ -321,8 +366,12 @@ async function broadcastMode() {
   for (const t of tabs) chrome.tabs.sendMessage(t.id, { type: "mode", mode }).catch(() => {});
 }
 
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg.type === "getMode") sendResponse({ mode });
+  // The blocked page tells us which site it replaced; pass it on so the teacher sees who tried what.
+  else if (msg.type === "blocked" && sender.id === chrome.runtime.id && (sender.url || "").startsWith(BLOCKED_PAGE)) {
+    if (rulesState && ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "blocked", url: String(msg.url).slice(0, 500) }));
+  }
 });
 
 // MV3 workers sleep; an alarm wakes us to reconnect.

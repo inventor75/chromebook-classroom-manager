@@ -92,4 +92,26 @@ CREATE TABLE seen_students (
 CREATE INDEX idx_seen_grp ON seen_students (grp);
 `),
   },
+  {
+    version: 4,
+    name: "activity log (who did what, when)",
+    // One row per action: locks, website rules, pushed pages, messages, closed tabs, ended classes, account and
+    // settings changes, and students reaching a blocked site. actor is an account id or (for blocked sites) a
+    // student email. class_name is copied so the log still reads well after a class is deleted.
+    up: (db) =>
+      db.exec(`
+CREATE TABLE activity_log (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  at         INTEGER NOT NULL,
+  actor      TEXT NOT NULL,
+  action     TEXT NOT NULL,
+  class_id   INTEGER,
+  class_name TEXT,
+  target     TEXT NOT NULL DEFAULT '',
+  detail     TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX idx_activity_at ON activity_log (at);
+CREATE INDEX idx_activity_class ON activity_log (class_id, at);
+`),
+  },
 ];

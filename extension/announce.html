@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Message from your teacher</title>
+<style>
+  html, body { height: 100%; margin: 0; }
+  body { display: flex; flex-direction: column; justify-content: center; align-items: center; box-sizing: border-box;
+         padding: 1.25rem 1.5rem; font-family: system-ui, sans-serif; background: #fff; color: #222; text-align: center; }
+  h1 { font-size: 1.1rem; color: #1a5fb4; margin: 0 0 .75rem; }
+  #msg { font-size: 1.35rem; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 0 .75rem; max-height: 12rem; overflow: auto; }
+  #by { color: #666; font-size: .9rem; margin: 0 0 1rem; }
+  button { font: inherit; padding: .45rem 1.5rem; cursor: pointer; }
+</style>
+<h1>📣 Message from your teacher</h1>
+<p id="msg"></p>
+<p id="by"></p>
+<button id="ok" autofocus>OK</button>
+<script src="announce.js"></script>

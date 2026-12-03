@@ -84,15 +84,17 @@ $("logout").onclick = async () => { await api("POST", "/api/logout", {}); if (ws
 function connectWs() {
   const proto = location.protocol === "https:" ? "wss" : "ws";
   ws = new WebSocket(`${proto}://${location.host}/ws/teacher`);
-  ws.onopen = () => { if (watching && screensOn) ws.send(JSON.stringify({ type: "watch", classId: watching.id })); };
+  ws.onopen = () => { if (watching && screensOn && view === "classes") ws.send(JSON.stringify({ type: "watch", classId: watching.id })); };
   ws.onmessage = (e) => {
     const m = JSON.parse(e.data);
     if (m.type === "presence") { online = new Set(m.students.map((s) => s.email)); renderClasses(); updateTiles(); }
     else if (m.type === "frame") onFrame(m);
-    else if (m.type === "locks") { lockedIds = new Set(m.classIds); updateLockUi(); }
+    else if (m.type === "locks") { lockedIds = new Set(m.classIds); lockedStudents = m.students || {}; updateLockUi(); }
     else if (m.type === "rulesState") { rulesById = m.rules; updateRulesUi(true); }
-    else if (m.type === "sent") $("pushstatus").textContent = `Opened on ${m.count} online student${m.count === 1 ? "" : "s"}.`;
-    else if (m.type === "error") { $("pushstatus").textContent = ""; showErr(new Error(m.error)); }
+    else if (m.type === "sent") showSent(m);
+    else if (m.type === "blocked") addAlert(m, true);
+    else if (m.type === "ended") { if (watching && watching.id === m.classId) stopWatching(); }
+    else if (m.type === "error") { $("livestatus").textContent = ""; showErr(new Error(m.error)); }
   };
   ws.onclose = async (e) => {
     if (!me) return;
@@ -111,19 +113,58 @@ function connectWs() {
 
 // ---------- live view ----------
 let watching = null; // { id, name, students: [emails] }
-let zoomEmail = null;
+let zoomEmail = null, zoomTabsKey = "";
 const frames = new Map();
 const wsSend = (o) => ws && ws.readyState === 1 && ws.send(JSON.stringify(o));
 const shortName = (email) => email.split("@")[0];
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const clock = (t) => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
-let screensOn = true, lockedIds = new Set();
+let screensOn = true, lockedIds = new Set(), lockedStudents = {}; // lockedStudents: { classId: [emails locked one by one] }
+const selected = new Set(); // ticked tiles; empty = act on the whole class
+let alerts = [], alertsClearedAt = 0; // students who tried a blocked site
+
+const scopeText = () => (selected.size ? plural(selected.size, "selected student") : "the whole class");
+// Every classroom command names the class and, when tiles are ticked, just those students.
+const cmd = (type, extra = {}) => {
+  showErr();
+  $("livestatus").textContent = "";
+  wsSend({ type, classId: watching.id, ...(selected.size ? { students: [...selected] } : {}), ...extra });
+};
+const isLocked = (email) => lockedIds.has(watching.id) || (lockedStudents[watching.id] || []).includes(email);
+
+function updateScopeUi() {
+  if (!watching) return;
+  const who = selected.size ? `${selected.size} selected` : "class";
+  $("scopelabel").textContent = scopeText();
+  $("selnone").classList.toggle("hidden", !selected.size);
+  $("lockbtn").textContent = `🔒 Lock ${who}`;
+  $("annbtn").textContent = `📣 Send to ${who}`;
+  $("pushbtn").textContent = `Open for ${who}`;
+  $("closetabsbtn").textContent = `✖ Close all web tabs (${who})`;
+  for (const t of document.querySelectorAll("#grid .tile")) {
+    const on = selected.has(t.dataset.email);
+    t.classList.toggle("selected", on);
+    t.querySelector(".pick").checked = on;
+  }
+  updateLockUi();
+}
 
 function updateLockUi() {
   if (!watching) return;
-  const locked = lockedIds.has(watching.id);
-  $("lockstatus").textContent = locked ? "🔒 Screens are LOCKED" : "";
-  $("lockbtn").disabled = locked;
-  $("unlockbtn").disabled = !locked;
+  const classLocked = lockedIds.has(watching.id);
+  const single = lockedStudents[watching.id] || [];
+  $("lockstatus").textContent = classLocked ? "🔒 The whole class is LOCKED"
+    : single.length ? `🔒 ${plural(single.length, "student")} locked` : "";
+  $("lockbtn").disabled = classLocked;
+  $("unlockbtn").disabled = !classLocked && !single.length;
+  // While the whole class is locked, Unlock frees everyone (unlocking a few wouldn't free them).
+  $("unlockbtn").textContent = classLocked || !selected.size ? "🔓 Unlock class" : `🔓 Unlock ${selected.size} selected`;
+  for (const t of document.querySelectorAll("#grid .tile")) t.querySelector(".b-lock").hidden = !isLocked(t.dataset.email);
+  if (zoomEmail) {
+    $("zlock").textContent = isLocked(zoomEmail) ? "🔓 Unlock" : "🔒 Lock";
+    $("zlock").disabled = classLocked;
+  }
 }
 let rulesById = {};
 // fill = true copies the active rules into the form (when the panel opens or rules change elsewhere)
@@ -138,41 +179,91 @@ function updateRulesUi(fill) {
     if (r) $("rulesites").value = r.sites.join("\n");
   }
 }
+function showSent(m) {
+  const verb = { openUrl: "Opened on", announce: "Message shown on", closeTabs: "Closed tabs on" }[m.what] || "Sent to";
+  let text = `${verb} ${plural(m.count, "online Chromebook")}.`;
+  if (m.old) text += ` ${plural(m.old, "Chromebook")} skipped: the extension there needs to update to 0.7.0 first.`;
+  $("livestatus").textContent = text;
+}
+
 $("rulebtn").onclick = () => {
   showErr();
   wsSend({ type: "rules", classId: watching.id, mode: $("rulemode").value, sites: $("rulesites").value });
 };
-$("lockbtn").onclick = () => { showErr(); wsSend({ type: "lock", classId: watching.id, locked: true, message: $("lockmsg").value }); };
-$("unlockbtn").onclick = () => wsSend({ type: "lock", classId: watching.id, locked: false });
+$("lockbtn").onclick = () => cmd("lock", { locked: true, message: $("lockmsg").value });
+$("unlockbtn").onclick = () => {
+  if (lockedIds.has(watching.id) || !selected.size) wsSend({ type: "lock", classId: watching.id, locked: false });
+  else cmd("lock", { locked: false });
+};
+$("annbtn").onclick = () => {
+  const message = $("annmsg").value.trim();
+  if (!message) return showErr(new Error("Type the message first."));
+  cmd("announce", { message });
+};
+$("annmsg").addEventListener("keydown", (e) => { if (e.key === "Enter") $("annbtn").click(); });
 $("pushbtn").onclick = () => {
-  showErr(); $("pushstatus").textContent = "";
   const url = $("pushurl").value.trim();
-  if (url) wsSend({ type: "openUrl", classId: watching.id, url });
+  if (url) cmd("openUrl", { url });
 };
 $("pushurl").addEventListener("keydown", (e) => { if (e.key === "Enter") $("pushbtn").click(); });
+$("closetabsbtn").onclick = () => {
+  if (confirm(`Close every web tab for ${scopeText()}? Unsaved work in those tabs may be lost.`)) cmd("closeTabs");
+};
+$("endclass").onclick = () => {
+  if (confirm("End class? This unlocks every screen and removes the website rules for this class.")) wsSend({ type: "endClass", classId: watching.id });
+};
+$("selall").onclick = () => { for (const e of watching.students) if (online.has(e)) selected.add(e); updateScopeUi(); };
+$("selnone").onclick = () => { selected.clear(); updateScopeUi(); };
 $("screens").onclick = () => {
   screensOn = !screensOn;
   $("screens").textContent = screensOn ? "Hide screens" : "Show screens";
-  $("grid").hidden = !screensOn;
+  $("grid").classList.toggle("noshots", !screensOn);
   if (!screensOn) closeZoom(false);
   wsSend({ type: "watch", classId: screensOn ? watching.id : null });
 };
 
+// ---- students who tried a blocked site ----
+function addAlert(a, fresh) {
+  if (!watching || a.at <= alertsClearedAt) return;
+  if (a.classId ? a.classId !== watching.id : !watching.students.includes(a.email)) return;
+  if (alerts.some((x) => x.email === a.email && x.host === a.host && Math.abs(x.at - a.at) < 60_000)) return;
+  alerts.unshift(a);
+  alerts = alerts.slice(0, 50);
+  renderAlerts();
+  const t = fresh && tileFor(a.email);
+  if (t) { t.classList.add("alert"); setTimeout(() => t.classList.remove("alert"), 30_000); }
+}
+function renderAlerts() {
+  $("alerts").classList.toggle("hidden", !alerts.length);
+  $("alertlist").replaceChildren(...alerts.map((a) =>
+    el("li", { textContent: `${clock(a.at)} — ${shortName(a.email)} tried ${a.host}`, title: `${a.email}\n${a.url}` })));
+}
+$("alertsclear").onclick = () => { alertsClearedAt = Date.now(); alerts = []; renderAlerts(); };
+// Alerts from the last 3 hours, so they survive a page reload.
+async function loadRecentAlerts(classId) {
+  try {
+    const qs = new URLSearchParams({ classId, action: "blocked-site", since: Date.now() - 3 * 3600_000, limit: 50 });
+    const r = await api("GET", "/api/activity?" + qs);
+    if (!watching || watching.id !== classId) return;
+    for (const e of r.entries.reverse()) addAlert({ email: e.actor, host: e.target, url: e.detail, at: e.at, classId }, false);
+  } catch { /* not important enough to show an error */ }
+}
+
 function watchClass(c) {
   watching = { id: c.id, name: c.name, students: c.students };
-  frames.clear();
-  screensOn = true; $("screens").textContent = "Hide screens"; $("grid").hidden = false;
-  $("pushstatus").textContent = ""; $("lockmsg").value = "";
+  frames.clear(); selected.clear(); alerts = []; alertsClearedAt = 0; renderAlerts();
+  screensOn = true; $("screens").textContent = "Hide screens"; $("grid").classList.remove("noshots");
+  $("livestatus").textContent = ""; $("lockmsg").value = ""; $("annmsg").value = "";
   wsSend({ type: "watch", classId: c.id });
   $("rulemode").value = "off"; $("rulesites").value = "";
-  updateLockUi();
   updateRulesUi(true);
   buildGrid();
+  loadRecentAlerts(c.id);
   $("live").classList.remove("hidden");
   $("live").scrollIntoView({ behavior: "smooth" });
 }
 function stopWatching() {
-  watching = null; closeZoom(false);
+  watching = null; closeZoom(false); selected.clear();
   wsSend({ type: "watch", classId: null });
   $("live").classList.add("hidden");
 }
@@ -182,16 +273,28 @@ function buildGrid() {
   $("livetitle").textContent = watching.name;
   const grid = $("grid");
   grid.replaceChildren();
+  for (const e of selected) if (!watching.students.includes(e)) selected.delete(e); // removed from the class
   for (const email of watching.students) {
     const img = el("img", { alt: "" }); img.hidden = true;
     const shot = el("div", { className: "shot" }, el("span", { textContent: "waiting…" }), img);
-    const tile = el("div", { className: "tile" }, shot,
+    const pick = el("input", { type: "checkbox", className: "pick", title: "Select this student" });
+    pick.onclick = (e) => {
+      e.stopPropagation();
+      pick.checked ? selected.add(email) : selected.delete(email);
+      updateScopeUi();
+    };
+    const badges = el("div", { className: "badges" },
+      el("span", { className: "b-lock", textContent: "🔒", hidden: true, title: "Locked" }),
+      el("span", { className: "b-tabs", hidden: true }));
+    const tile = el("div", { className: "tile" }, pick, badges, shot,
       el("div", { className: "cap" }, el("b", { textContent: shortName(email), title: email }), el("span", { textContent: "" })));
     tile.dataset.email = email;
-    tile.onclick = () => online.has(email) && openZoom(email);
+    // Click a screen to zoom in; with screens hidden, clicking a name selects it instead.
+    tile.onclick = () => (screensOn && online.has(email) ? openZoom(email) : pick.click());
     grid.append(tile);
   }
   updateTiles();
+  updateScopeUi();
 }
 function tileFor(email) { return [...document.querySelectorAll("#grid .tile")].find((t) => t.dataset.email === email); }
 function updateTiles() {
@@ -211,15 +314,52 @@ function onFrame(m) {
     if (m.image) { img.src = m.image; img.hidden = false; ph.hidden = true; }
     else { img.hidden = true; ph.hidden = false; ph.textContent = "(page can't be captured)"; }
     t.querySelector(".cap span").textContent = m.title || m.url;
+    const b = t.querySelector(".b-tabs");
+    b.hidden = !m.tabs;
+    if (m.tabs) { b.textContent = plural(m.tabs.length, "tab"); b.title = m.tabs.map((x) => x.title || x.url).join("\n"); }
   }
-  if (zoomEmail === m.email && m.image) { $("zimg").src = m.image; $("zurl").textContent = m.url; }
+  if (zoomEmail === m.email) {
+    if (m.image) $("zimg").src = m.image;
+    $("zurl").textContent = m.url;
+    renderZoomTabs();
+  }
+}
+// The zoomed student's open tabs, each with a close button. Redrawn only when the list changes, so a button
+// doesn't move under the mouse.
+function renderZoomTabs() {
+  const f = frames.get(zoomEmail);
+  const key = f ? JSON.stringify(f.tabs ?? null) : "";
+  if (key === zoomTabsKey) return;
+  zoomTabsKey = key;
+  const box = $("ztabs");
+  if (!f || !f.tabs) {
+    box.replaceChildren(el("p", { className: "muted", textContent: f
+      ? "This Chromebook's extension can't list its tabs yet (it needs to update to 0.7.0)."
+      : "Waiting for the screen…" }));
+    return;
+  }
+  box.replaceChildren(el("b", { textContent: plural(f.tabs.length, "open tab") }), ...f.tabs.map((tab) => {
+    let host = tab.url;
+    try { host = new URL(tab.url).hostname; } catch {}
+    const close = /^https?:/.test(tab.url)
+      ? el("button", { textContent: "✖", title: "Close this tab", onclick: () => {
+          showErr();
+          wsSend({ type: "closeTabs", classId: watching.id, students: [zoomEmail], tabIds: [tab.id], titles: [tab.title || host] });
+        } })
+      : "";
+    return el("div", { className: "tabrow" + (tab.active ? " active" : "") },
+      el("div", {}, el("b", { textContent: tab.title || host, title: tab.title }), el("span", { textContent: tab.url, title: tab.url })),
+      close);
+  }));
 }
 function openZoom(email) {
-  zoomEmail = email;
+  zoomEmail = email; zoomTabsKey = "-";
   $("zname").textContent = email;
   const f = frames.get(email);
   $("zimg").src = f && f.image ? f.image : "";
   $("zurl").textContent = f ? f.url : "";
+  renderZoomTabs();
+  updateLockUi();
   $("zoom").classList.remove("hidden");
   wsSend({ type: "focus", email });
 }
@@ -229,6 +369,11 @@ function closeZoom(notify = true) {
   if (notify) wsSend({ type: "focus", email: null });
 }
 $("zclose").onclick = () => closeZoom();
+$("zlock").onclick = () => wsSend({ type: "lock", classId: watching.id, students: [zoomEmail], locked: !isLocked(zoomEmail), message: $("lockmsg").value });
+$("zclosetabs").onclick = () => {
+  if (confirm(`Close every web tab on ${zoomEmail}'s Chromebook? Unsaved work in those tabs may be lost.`))
+    wsSend({ type: "closeTabs", classId: watching.id, students: [zoomEmail] });
+};
 document.addEventListener("keydown", (e) => e.key === "Escape" && zoomEmail && closeZoom());
 
 // ---------- classes ----------
@@ -294,36 +439,56 @@ $("newclass").onsubmit = async (e) => {
   } catch (err) { showErr(err); }
 };
 
-// ---------- admin ----------
+// ---------- users (admin) ----------
+let allUsers = [];
 async function loadUsers() {
-  const users = await api("GET", "/api/users");
-  const root = $("users");
+  allUsers = await api("GET", "/api/users");
+  allUsers.sort((a, b) => (a.name || a.email).localeCompare(b.name || b.email, undefined, { numeric: true, sensitivity: "base" }));
+  renderUsers();
+}
+function renderUsers() {
+  const q = $("usearch").value.trim().toLowerCase(), f = $("urole").value;
+  const admins = allUsers.filter((u) => u.role === "admin").length;
+  $("usercount").textContent = `${plural(allUsers.length, "account")}: ${plural(admins, "admin")}, ${plural(allUsers.length - admins, "teacher")}.`;
+  const list = allUsers.filter((u) =>
+    (!f || (f === "mustChange" ? u.mustChange : u.role === f)) &&
+    (!q || `${u.name || ""} ${u.email} ${u.username || ""} ${u.googleEmail || ""}`.toLowerCase().includes(q)));
+  $("ushown").textContent = list.length === allUsers.length ? "" : `showing ${list.length}`;
+  $("users").replaceChildren(...list.map(userRow));
+  if (!list.length) $("users").append(el("tr", {}, el("td", { colSpan: 5, className: "muted", textContent: "No accounts match." })));
+}
+$("usearch").oninput = renderUsers;
+$("urole").onchange = renderUsers;
+function userRow(u) {
   const act = (fn) => async () => { try { await fn(); showErr(); loadUsers(); } catch (e) { showErr(e); } };
-  const enc = (u) => encodeURIComponent(u.email);
-  root.replaceChildren(...users.map((u) => {
-    const how = [u.hasPassword ? "password" : "", u.googleEmail ? `Google: ${u.googleEmail}` : ""].filter(Boolean).join(" · ");
-    const label = el("span", { textContent: `${u.name ? u.name + " — " : ""}${u.username || u.email} (${u.role}) ` },
-      el("span", { className: "muted", textContent: how + (u.mustChange ? " · must change password" : "") }));
+  const enc = encodeURIComponent(u.email);
+  const how = [u.hasPassword ? "password" : "", u.googleEmail ? `Google (${u.googleEmail})` : ""].filter(Boolean).join(" + ");
 
-    // Inline "set password" form: the admin types the password, and chooses whether they must change it.
-    const pw = el("input", { placeholder: "New password (8+)", size: 16, autocomplete: "off" });
-    const force = el("input", { type: "checkbox", checked: true });
-    const user = null; // an account without a password login uses its email address as the login name
-    const save = el("button", { textContent: "Save password", onclick: act(() =>
-      api("POST", `/api/users/${enc(u)}/password`, { password: pw.value, mustChange: force.checked, username: user?.value })) });
-    const form = el("span", { className: "hidden" }, user ?? "", pw, el("label", {}, force, " must change at next sign-in"), save);
+  // Inline "set password" form: the admin types the password, and chooses whether they must change it.
+  const pw = el("input", { placeholder: "New password (8+)", size: 14, autocomplete: "off" });
+  const force = el("input", { type: "checkbox", checked: true });
+  const save = el("button", { textContent: "Save", onclick: act(() =>
+    api("POST", `/api/users/${enc}/password`, { password: pw.value, mustChange: force.checked })) });
+  const form = el("div", { className: "row hidden", style: "margin:.3rem 0 0" }, pw, el("label", {}, force, " must change"), save);
 
-    const mine = u.email === me.email;
-    return el("div", { className: "row" }, label,
-      el("button", { textContent: "Set password", onclick: () => form.classList.toggle("hidden") }), form,
-      el("button", { textContent: u.googleEmail ? "Change Google link" : "Link Google", onclick: act(async () => {
+  const mine = u.email === me.email;
+  return el("tr", {},
+    el("td", { textContent: u.name || "" }),
+    el("td", { textContent: u.username || u.email }),
+    el("td", { textContent: u.role + (mine ? " (you)" : "") }),
+    el("td", {}, how || "—", u.mustChange ? el("div", { className: "muted", textContent: "must change password" }) : ""),
+    el("td", { className: "actions" },
+      el("button", { textContent: "Set password", onclick: () => form.classList.toggle("hidden") }), " ",
+      el("button", { textContent: u.googleEmail ? "Google link" : "Link Google", onclick: act(async () => {
         const g = prompt("Google email for this account (leave empty to unlink):", u.googleEmail || "");
-        if (g !== null) await api("PATCH", `/api/users/${enc(u)}`, { googleEmail: g });
-      }) }),
+        if (g !== null) await api("PATCH", `/api/users/${enc}`, { googleEmail: g });
+      }) }), " ",
       mine ? "" : el("button", { textContent: u.role === "admin" ? "Make teacher" : "Make admin",
-        onclick: act(() => api("PATCH", `/api/users/${enc(u)}`, { role: u.role === "admin" ? "teacher" : "admin" })) }),
-      mine ? "" : el("button", { textContent: "Remove", onclick: act(() => api("DELETE", `/api/users/${enc(u)}`)) }));
-  }));
+        onclick: act(() => api("PATCH", `/api/users/${enc}`, { role: u.role === "admin" ? "teacher" : "admin" })) }), " ",
+      mine ? "" : el("button", { textContent: "Remove", onclick: act(async () => {
+        if (confirm(`Remove the account ${u.username || u.email}?`)) await api("DELETE", `/api/users/${enc}`);
+      }) }),
+      form));
 }
 $("newlocal").onsubmit = async (e) => {
   e.preventDefault();
@@ -546,22 +711,78 @@ $("snext").onclick = async () => {
   }
 };
 
-// ---------- settings view (admin) ----------
-let wasLive = false, curKey = "", keyShown = false;
-function showSettings(on) {
-  $("classessec").classList.toggle("hidden", on);
-  $("adminpanel").classList.toggle("hidden", !on);
-  $("settingsbtn").classList.toggle("hidden", on || me.role !== "admin");
-  if (on) {
-    wasLive = !$("live").classList.contains("hidden");
-    $("live").classList.add("hidden");
+// ---------- switching between Classes, Users and Settings ----------
+let view = "classes", curKey = "", keyShown = false;
+function showView(v) {
+  view = v;
+  const admin = !!me && me.role === "admin";
+  $("classessec").classList.toggle("hidden", v !== "classes");
+  $("userspanel").classList.toggle("hidden", v !== "users");
+  $("adminpanel").classList.toggle("hidden", v !== "settings");
+  $("live").classList.toggle("hidden", v !== "classes" || !watching);
+  $("usersbtn").classList.toggle("hidden", !admin || v === "users");
+  $("settingsbtn").classList.toggle("hidden", !admin || v === "settings");
+  // Screens are only captured while the live view is actually on screen.
+  if (watching && screensOn) {
+    if (v !== "classes") closeZoom(false);
+    wsSend({ type: "watch", classId: v === "classes" ? watching.id : null });
+  }
+  if (v === "users") loadUsers().catch(showErr);
+  if (v === "settings") {
     loadServerSettings().catch(showErr);
     loadExtensionSettings().catch(showErr);
     loadBackups().catch(showErr);
-  } else if (wasLive) { $("live").classList.remove("hidden"); wasLive = false; }
+    loadGoogleSettings().catch(showErr);
+    loadDirSettings().catch(showErr);
+    loadActivity(false).catch(showErr);
+  }
+  window.scrollTo(0, 0);
 }
-$("settingsbtn").onclick = () => showSettings(true);
-$("settingsback").onclick = () => showSettings(false);
+$("usersbtn").onclick = () => showView("users");
+$("settingsbtn").onclick = () => showView("settings");
+$("usersback").onclick = () => showView("classes");
+$("settingsback").onclick = () => showView("classes");
+
+// ---- activity log ----
+const ACT_KINDS = {
+  class: "lock,unlock,rules,rules-off,open-url,announce,close-tabs,end-class",
+  blocked: "blocked-site",
+  admin: "class-create,class-edit,class-delete,user-create,user-remove,user-role,user-password,user-google,settings",
+};
+const ACT_WORDS = {
+  lock: "Locked screens", unlock: "Unlocked screens", rules: "Set website rules", "rules-off": "Removed website rules",
+  "open-url": "Opened a page", announce: "Sent a message", "close-tabs": "Closed tabs", "end-class": "Ended class",
+  "blocked-site": "Tried a blocked site", "class-create": "Created a class", "class-edit": "Changed a class",
+  "class-delete": "Deleted a class", "user-create": "Added an account", "user-remove": "Removed an account",
+  "user-role": "Changed a role", "user-password": "Set a password", "user-google": "Changed a Google link",
+  settings: "Changed settings",
+};
+let actOldest = null;
+async function loadActivity(more) {
+  const qs = new URLSearchParams({ limit: 100 });
+  const kind = ACT_KINDS[$("actkind").value];
+  if (kind) qs.set("action", kind);
+  if (more && actOldest) qs.set("before", actOldest);
+  const r = await api("GET", "/api/activity?" + qs);
+  $("actdays").textContent = r.keepDays;
+  const rows = r.entries.map((e) => el("tr", {},
+    el("td", { textContent: new Date(e.at).toLocaleString(), style: "white-space:nowrap" }),
+    el("td", { textContent: e.actor }),
+    el("td", { textContent: ACT_WORDS[e.action] || e.action }),
+    el("td", { textContent: e.className || "" }),
+    el("td", { textContent: [e.target, e.detail].filter(Boolean).join(" — ") })));
+  if (more) $("actlist").append(...rows);
+  else {
+    $("actlist").replaceChildren(...rows);
+    if (!rows.length) $("actlist").append(el("tr", {}, el("td", { colSpan: 5, className: "muted", textContent: "Nothing logged yet." })));
+  }
+  if (r.entries.length) actOldest = r.entries[r.entries.length - 1].id;
+  $("actmore").classList.toggle("hidden", r.entries.length < 100);
+}
+$("actkind").onchange = () => loadActivity(false).catch(showErr);
+$("actreload").onclick = () => loadActivity(false).catch(showErr);
+$("actmore").onclick = () => loadActivity(true).catch(showErr);
+
 const renderKey = () => { $("skey").textContent = keyShown ? curKey : "••••••••"; $("skeyshow").textContent = keyShown ? "Hide" : "Show"; };
 async function loadServerSettings() {
   const s = await api("GET", "/api/settings/server");
@@ -595,7 +816,7 @@ document.querySelectorAll(".copy").forEach((b) => b.onclick = async () => {
   await navigator.clipboard.writeText(src.value ?? src.textContent);
   b.textContent = "Copied"; setTimeout(() => (b.textContent = "Copy"), 1500);
 });
-$("extbannerbtn").onclick = () => { showSettings(true); $("extsection").scrollIntoView(); };
+$("extbannerbtn").onclick = () => { showView("settings"); $("extsection").scrollIntoView(); };
 
 // ---- Backups ----
 function renderBackups(b) {
@@ -643,13 +864,10 @@ async function start() {
   $("pwbox").classList.add("hidden");
   $("app").classList.remove("hidden");
   $("who").textContent = `${me.name || me.email} (${me.role})`;
+  showView("classes"); // also shows the Users and Settings buttons to admins
   if (me.role === "admin") {
-    showSettings(false); // shows the Settings button; the settings themselves open from there
     loadExtensionSettings(true).catch(() => {}); // "install the extension" reminder until a student connects
     document.querySelectorAll(".admin-only").forEach((n) => n.classList.remove("hidden"));
-    loadUsers();
-    loadGoogleSettings().catch(showErr);
-    loadDirSettings().catch(showErr);
   }
   await loadClasses();
   connectWs();

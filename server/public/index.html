@@ -40,7 +40,34 @@
     .tile .cap span { display: block; color: #666; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     #zoom { position: fixed; inset: 0; background: rgba(0,0,0,.8); z-index: 10; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 1rem; color: #fff; }
     #zoom.hidden { display: none; }
-    #zoom img { max-width: 95vw; max-height: 80vh; background: #222; }
+    #zoom .zbody { display: flex; gap: 1rem; align-items: flex-start; max-width: 98vw; }
+    #zoom img { max-width: calc(95vw - 22rem); max-height: 80vh; background: #222; }
+    #ztabs { width: 20rem; max-height: 80vh; overflow: auto; background: #fff; color: #222; border-radius: 6px; padding: .5rem; font-size: .85rem; }
+    #ztabs .tabrow { display: flex; gap: .4rem; align-items: center; padding: .2rem 0; border-bottom: 1px solid #eee; }
+    #ztabs .tabrow div { flex: 1; min-width: 0; }
+    #ztabs .tabrow b, #ztabs .tabrow span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    #ztabs .tabrow span { color: #666; font-size: .78rem; }
+    #ztabs .tabrow.active b::before { content: "▶ "; color: #1a9d4b; }
+    .tile { position: relative; }
+    .tile.selected { outline: 3px solid #1a5fb4; outline-offset: -1px; }
+    .tile.alert { box-shadow: 0 0 0 3px #d93025; }
+    .tile .pick { position: absolute; top: .35rem; left: .35rem; width: 1.15rem; height: 1.15rem; margin: 0; cursor: pointer; z-index: 1; }
+    .tile .badges { position: absolute; top: .3rem; right: .35rem; display: flex; gap: .25rem; z-index: 1; }
+    .tile .badges span { background: rgba(0,0,0,.7); color: #fff; border-radius: 4px; padding: 0 .35rem; font-size: .75rem; }
+    #grid.noshots .shot { display: none; }
+    #grid.noshots { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
+    #grid.noshots .cap { padding-left: 2rem; }
+    .scope { background: #eef6ff; border: 1px solid #b9d7f5; border-radius: 6px; padding: .35rem .6rem; }
+    #alerts { border: 1px solid #f3c1bd; background: #fff5f4; border-radius: 6px; padding: .4rem .6rem; margin-bottom: .5rem; }
+    #alerts ul { margin: .25rem 0 0; padding-left: 1.2rem; max-height: 8rem; overflow: auto; font-size: .9rem; }
+    table.list { border-collapse: collapse; width: 100%; font-size: .9rem; }
+    table.list th, table.list td { text-align: left; padding: .3rem .4rem; border-bottom: 1px solid #eee; vertical-align: top; }
+    table.list th { background: #f6f7f9; position: sticky; top: 0; }
+    table.list td.actions { white-space: nowrap; }
+    table.list td.actions button { font-size: .8rem; padding: .2rem .45rem; }
+    .scrollbox { max-height: 32rem; overflow: auto; border: 1px solid #ddd; border-radius: 6px; }
+    .toc a { margin-right: .75rem; }
+    h2.sub { margin-top: 1.5rem; }
   </style>
 </head>
 <body>
@@ -123,7 +150,7 @@
   <div id="app" class="hidden">
     <header>
       <strong>Classroom Manager</strong>
-      <span><span id="who" class="muted"></span> <button id="settingsbtn" class="hidden">Settings</button> <button id="chpw">Change password</button> <button id="logout">Sign out</button></span>
+      <span><span id="who" class="muted"></span> <button id="usersbtn" class="hidden">Users</button> <button id="settingsbtn" class="hidden">Settings</button> <button id="chpw">Change password</button> <button id="logout">Sign out</button></span>
     </header>
     <main>
       <section id="classessec">
@@ -142,15 +169,35 @@
       </section>
 
       <section id="live" class="hidden">
-        <h2>Class controls: <span id="livetitle"></span> <button id="stopwatch">Close</button></h2>
+        <h2>Class controls: <span id="livetitle"></span>
+          <button id="endclass" title="Unlock every screen and remove the website rules for this class, then close this view">⏹ End class</button>
+          <button id="stopwatch">Close</button></h2>
+        <div class="row scope">
+          <span>Acting on: <strong id="scopelabel">the whole class</strong></span>
+          <button id="selall" type="button">Select all online</button>
+          <button id="selnone" type="button" class="hidden">Clear selection</button>
+          <span class="muted">Tick students' tiles to act on just them.</span>
+        </div>
         <div class="row">
           <input id="lockmsg" placeholder="Lock message (optional)" size="36">
-          <button id="lockbtn">🔒 Lock screens</button>
+          <button id="lockbtn">🔒 Lock</button>
           <button id="unlockbtn">🔓 Unlock</button>
           <strong id="lockstatus"></strong>
         </div>
         <div class="row">
-          <label for="rulemode"><strong>Websites:</strong></label>
+          <input id="annmsg" placeholder="Message to pop up on screens" size="48" maxlength="500">
+          <button id="annbtn">📣 Send message</button>
+        </div>
+        <div class="row">
+          <input id="pushurl" placeholder="Web address to open, e.g. khanacademy.org" size="48">
+          <button id="pushbtn">Open</button>
+        </div>
+        <div class="row">
+          <button id="closetabsbtn">✖ Close all web tabs</button>
+          <span class="muted">To close single tabs, click a student's screen.</span>
+        </div>
+        <div class="row">
+          <label for="rulemode"><strong>Websites (whole class):</strong></label>
           <select id="rulemode">
             <option value="off">No restrictions</option>
             <option value="allow">Only allow these sites</option>
@@ -162,22 +209,63 @@
         <div class="row">
           <textarea id="rulesites" style="min-height:4rem" placeholder="One site per line, e.g.&#10;khanacademy.org&#10;docs.google.com"></textarea>
         </div>
-        <div class="row">
-          <input id="pushurl" placeholder="Web address to open for everyone, e.g. khanacademy.org" size="48">
-          <button id="pushbtn">Open for class</button>
-          <span id="pushstatus" class="muted"></span>
+        <p id="livestatus" class="muted"></p>
+        <div id="alerts" class="hidden">
+          <strong>🚫 Tried a blocked site</strong> <button id="alertsclear" type="button">Clear</button>
+          <ul id="alertlist"></ul>
         </div>
         <div class="row">
           <button id="screens">Hide screens</button>
-          <span class="muted">Students see a notice on their screen while screens are shown. Never recorded. Click a tile to zoom.</span>
+          <span class="muted">Students see a notice on their screen while screens are shown. Never recorded. Click a screen to zoom in and see all of that student's tabs.</span>
         </div>
         <div id="grid"></div>
       </section>
 
+      <section id="userspanel" class="hidden">
+        <h2>Users <button id="usersback">← Back to classes</button></h2>
+        <p id="usercount" class="muted"></p>
+        <details id="adduser">
+          <summary><b>Add an account</b></summary>
+          <p class="muted">Create an account for a teacher (or another admin). They sign in with their email address and the password you set here (the email is not verified and nothing is ever sent to it). Tick “must change” if they should choose their own password at first sign-in; leave it off if you are typing it in for them.</p>
+          <form id="newlocal" class="row">
+            <input id="nuser" type="email" placeholder="Email (their sign-in name)" size="26" required>
+            <input id="nname" placeholder="Full name" size="18" required>
+            <input id="npass" type="text" placeholder="Password (8+ characters)" size="18" autocomplete="off" required>
+            <select id="nrole"><option value="teacher">Teacher</option><option value="admin">Admin</option></select>
+            <label><input id="nforce" type="checkbox" checked> must change at first sign-in</label>
+            <button>Create account</button>
+          </form>
+          <p class="muted">Teachers who only sign in with Google (Google sign-in must be connected under Settings):</p>
+          <form id="newteacher" class="row">
+            <input id="temails" placeholder="teacher emails, comma or space separated" size="48" required>
+            <button>Add teachers</button>
+          </form>
+        </details>
+        <div class="row" style="margin-top:.75rem">
+          <input id="usearch" type="search" placeholder="Search by name or email" size="30">
+          <select id="urole">
+            <option value="">Everyone</option>
+            <option value="admin">Admins</option>
+            <option value="teacher">Teachers</option>
+            <option value="mustChange">Must change password</option>
+          </select>
+          <span id="ushown" class="muted"></span>
+        </div>
+        <div class="scrollbox">
+          <table class="list">
+            <thead><tr><th>Name</th><th>Signs in as</th><th>Role</th><th>Sign-in</th><th></th></tr></thead>
+            <tbody id="users"></tbody>
+          </table>
+        </div>
+      </section>
+
       <section id="adminpanel" class="hidden">
         <h2>Settings <button id="settingsback">← Back to classes</button></h2>
+        <p class="toc muted">Jump to: <a href="#sec-server">Server</a> <a href="#extsection">Chromebook extension</a>
+          <a href="#sec-backups">Backups</a> <a href="#sec-google">Google sign-in</a> <a href="#sec-directory">Google directory sync</a>
+          <a href="#sec-activity">Activity log</a></p>
 
-        <h2>Server</h2>
+        <h2 id="sec-server" class="sub">Server</h2>
         <p class="muted">The address your Chromebooks and teachers use to reach this server, and the shared key that proves a Chromebook is yours. The key goes into the extension's Google Admin policy.</p>
         <form id="serverform" class="row">
           <input id="sschool" placeholder="School name (optional)" size="26">
@@ -192,7 +280,7 @@
           <button id="skeyrotate" type="button">Make a new key…</button>
         </div>
 
-        <h2 id="extsection">Chromebook extension</h2>
+        <h2 id="extsection" class="sub">Chromebook extension</h2>
         <p id="extstate" class="muted"></p>
         <div id="extdetails" class="hidden">
           <ol class="muted" style="line-height:1.5">
@@ -213,30 +301,12 @@
         </div>
         <p id="extconnected" class="muted"></p>
 
-        <h2>Backups</h2>
+        <h2 id="sec-backups" class="sub">Backups</h2>
         <p id="bkstate" class="muted"></p>
         <div class="row"><button id="bknow" type="button">Back up now</button> <span id="bkmsg" class="muted"></span></div>
         <ul id="bklist" class="muted"></ul>
 
-        <h2>Accounts (admin)</h2>
-        <p class="muted">Create an account for a teacher (or another admin). They sign in with their email address and the password you set here (the email is not verified and nothing is ever sent to it). Tick “must change” if they should choose their own password at first sign-in; leave it off if you are typing it in for them.</p>
-        <form id="newlocal" class="row">
-          <input id="nuser" type="email" placeholder="Email (their sign-in name)" size="26" required>
-          <input id="nname" placeholder="Full name" size="18" required>
-          <input id="npass" type="text" placeholder="Password (8+ characters)" size="18" autocomplete="off" required>
-          <select id="nrole"><option value="teacher">Teacher</option><option value="admin">Admin</option></select>
-          <label><input id="nforce" type="checkbox" checked> must change at first sign-in</label>
-          <button>Create account</button>
-        </form>
-        <details><summary class="muted">Add teachers who sign in with Google only</summary>
-          <form id="newteacher" class="row">
-            <input id="temails" placeholder="teacher emails, comma or space separated" size="48" required>
-            <button>Add teachers</button>
-          </form>
-        </details>
-        <div id="users"></div>
-
-        <h2>Google sign-in (admin, optional)</h2>
+        <h2 id="sec-google" class="sub">Google sign-in (optional)</h2>
         <p class="muted">Lets people sign in with their school Google account in addition to a password. Needs an OAuth client ID from Google Cloud and your school's domain. Leave both empty to turn it off.</p>
         <form id="googleform" class="row">
           <input id="gclient" placeholder="Client ID (…apps.googleusercontent.com)" size="52">
@@ -245,7 +315,7 @@
           <span id="gmsg" class="muted"></span>
         </form>
 
-        <h2>Google directory sync (admin)</h2>
+        <h2 id="sec-directory" class="sub">Google directory sync (optional)</h2>
         <p class="muted">Pick the org units to import. Checking a parent OU includes everything under it. Students become available in the class picker; teachers get teacher accounts (nobody is ever removed automatically).</p>
         <details id="dirsetup">
           <summary>Connect to Google <span id="dirsetupstate" class="muted"></span></summary>
@@ -279,14 +349,38 @@
           <div><b>Import TEACHERS from</b><div id="teaous" class="ous"></div></div>
         </div>
         <p id="dirmsg" class="muted"></p>
+
+        <h2 id="sec-activity" class="sub">Activity log</h2>
+        <p class="muted">Who locked screens, set website rules, opened pages, sent messages, closed tabs or ended a class, which
+          students tried a blocked site, and changes to accounts and settings. Kept for <span id="actdays">180</span> days.</p>
+        <div class="row">
+          <select id="actkind">
+            <option value="">Everything</option>
+            <option value="class">Classroom actions</option>
+            <option value="blocked">Blocked sites</option>
+            <option value="admin">Accounts, classes and settings</option>
+          </select>
+          <button id="actreload" type="button">Refresh</button>
+        </div>
+        <div class="scrollbox">
+          <table class="list">
+            <thead><tr><th>When</th><th>Who</th><th>What</th><th>Class</th><th>Details</th></tr></thead>
+            <tbody id="actlist"></tbody>
+          </table>
+        </div>
+        <div class="row" style="margin-top:.5rem"><button id="actmore" type="button" class="hidden">Show older</button></div>
       </section>
       <p id="msg" class="err"></p>
     </main>
   </div>
 
   <div id="zoom" class="hidden">
-    <div><b id="zname"></b> <span id="zurl" class="muted" style="color:#ccc"></span> <button id="zclose">Close</button></div>
-    <img id="zimg" alt="">
+    <div class="row"><b id="zname"></b> <span id="zurl" class="muted" style="color:#ccc"></span>
+      <button id="zlock">🔒 Lock</button> <button id="zclosetabs">✖ Close all web tabs</button> <button id="zclose">Close</button></div>
+    <div class="zbody">
+      <img id="zimg" alt="">
+      <div id="ztabs"></div>
+    </div>
   </div>
 
   <script src="/app.js"></script>
