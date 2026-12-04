@@ -1,0 +1,89 @@
+// Short text chats between a teacher and one student. The live conversation is kept in memory, per student, and forgotten
+// when the class ends (End class), after a few hours of quiet, or when the server restarts. Every message is ALSO written
+// to the message log (chat_log) that only admins can read and search. That log is pruned after the number of days set in
+// Settings (90 by default); the permanent text archive in archive.ts is never pruned.
+import { db } from "./db.js";
+import { getSetting, setSetting } from "./config.js";
+import { archiveMessage } from "./archive.js";
+export interface ChatMsg {
+  from: "student" | "teacher";
+  text: string;
+  by: string; // teacher's name (empty for a student)
+  at: number;
+}
+
+const MAX_PER_STUDENT = 100;
+const threads = new Map<string, ChatMsg[]>(); // student email -> messages, oldest first
+
+export function addChat(email: string, msg: ChatMsg): ChatMsg {
+  const list = threads.get(email) ?? [];
+  list.push(msg);
+  if (list.length > MAX_PER_STUDENT) list.splice(0, list.length - MAX_PER_STUDENT);
+  threads.set(email, list);
+  return msg;
+}
+
+export const getChat = (email: string): ChatMsg[] => threads.get(email) ?? [];
+
+/** Students whose last message is their own: they wrote and no teacher has answered yet. */
+export function awaitingReply(emails: Iterable<string>): string[] {
+  const out: string[] = [];
+  for (const e of emails) if (threads.get(e)?.at(-1)?.from === "student") out.push(e);
+  return out;
+}
+
+export function clearChat(emails: Iterable<string>) {
+  for (const e of emails) threads.delete(e);
+}
+
+/** Forgets conversations with nothing new for `idleMs`. */
+export function pruneChat(idleMs = 3 * 3600_000, now = Date.now()) {
+  for (const [e, list] of threads) if (now - (list.at(-1)?.at ?? 0) > idleMs) threads.delete(e);
+}
+
+/** Cleans what a person typed: one trimmed line of at most `max` characters. */
+export const cleanChatText = (v: unknown, max: number) => (typeof v === "string" ? v.replace(/\s+/g, " ").trim().slice(0, max) : "");
+
+/** A student may send 6 messages a minute. Returns false when this one is too many. */
+export function allowStudentChat(times: number[], now = Date.now()): boolean {
+  while (times.length && now - times[0] > 60_000) times.shift();
+  if (times.length >= 6) return false;
+  times.push(now);
+  return true;
+}
+
+// ---- the admin-only message log ----
+export interface ChatLogEntry { id: number; at: number; student: string; teacher: string; sender: "student" | "teacher"; classId: number | null; className: string | null; text: string }
+
+export type ChatKind = "chat" | "announcement" | "lock screen";
+
+/** Records one message: first in the permanent text archive (see archive.ts), then in the searchable log. */
+export function logChat(e: { student: string; teacher: string; sender: "student" | "teacher"; classId: number | null; text: string; kind?: ChatKind }, now = Date.now()) {
+  const text = (e.kind && e.kind !== "chat" ? `[${e.kind}] ` : "") + e.text;
+  archiveMessage({ student: e.student, teacher: e.teacher, sender: e.sender, classId: e.classId, text }, now);
+  db.prepare("INSERT INTO chat_log (at, student, teacher, sender, class_id, text) VALUES (?, ?, ?, ?, ?, ?)")
+    .run(now, e.student, e.teacher.slice(0, 200), e.sender, e.classId, text.slice(0, 600));
+}
+
+export function listChatLog(opts: { limit?: number; before?: number; student?: string } = {}): ChatLogEntry[] {
+  const limit = Math.max(1, Math.min(500, opts.limit ?? 100));
+  const like = opts.student ? `%${opts.student.replace(/[%_\\]/g, "")}%` : null;
+  return db
+    .prepare(
+      `SELECT m.id, m.at, m.student, m.teacher, m.sender, m.class_id AS classId, c.name AS className, m.text
+       FROM chat_log m LEFT JOIN classes c ON c.id = m.class_id
+       WHERE (? IS NULL OR m.id < ?) AND (? IS NULL OR m.student LIKE ?)
+       ORDER BY m.id DESC LIMIT ?`,
+    )
+    .all(opts.before ?? null, opts.before ?? null, like, like, limit) as unknown as ChatLogEntry[];
+}
+
+export const chatLogDays = () => {
+  const n = Number(getSetting("chatlog.retentionDays") ?? 90);
+  return Number.isFinite(n) ? Math.max(30, Math.min(3650, Math.round(n))) : 90;
+};
+export const saveChatLogDays = (v: unknown) => setSetting("chatlog.retentionDays", String(Math.max(30, Math.min(3650, Math.round(Number(v) || 90)))));
+
+export function pruneChatLog(now = Date.now()) {
+  return Number(db.prepare("DELETE FROM chat_log WHERE at < ?").run(now - chatLogDays() * 86_400_000).changes);
+}

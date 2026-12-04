@@ -178,15 +178,27 @@ function handleCommand(msg) {
   else if (msg.type === "enrolled") chrome.storage.local.set({ deviceKey: String(msg.key).slice(0, 80) }); // this Chromebook's own key
   else if (msg.type === "history") setHistory(msg.on === true);
   else if (msg.type === "concerning") setConcerning(msg);
-  else if (msg.type === "monitor") setMode(msg.mode);
+  else if (msg.type === "monitor") {
+    // The server says how often to send pictures and how big/sharp they are (admin: Settings → Screen pictures).
+    // Whatever arrives is held inside sane limits here too; anything missing keeps the built-in default.
+    const n = (v, lo, hi, d) => (Number.isFinite(v) ? Math.min(hi, Math.max(lo, Math.round(v))) : d);
+    frameCfg = {
+      thumbMs: n(msg.thumbMs, 500, 10_000, 3000), thumbWidth: n(msg.thumbWidth, 160, 640, 320), thumbQuality: n(msg.thumbQuality, 20, 90, 40),
+      fullMs: n(msg.fullMs, 500, 10_000, 1000), fullWidth: n(msg.fullWidth, 640, 1920, 1280), fullQuality: n(msg.fullQuality, 20, 90, 60),
+    };
+    setMode(msg.mode);
+  }
   else if (msg.type === "lock") setLock(msg);
   else if (msg.type === "openUrl") openUrl(msg.url);
   else if (msg.type === "rules") setRules(msg);
   else if (msg.type === "announce") showAnnouncement(msg);
   else if (msg.type === "closeTabs") closeTabs(msg.tabIds);
   else if (msg.type === "mute") setMute(msg);
+  else if (msg.type === "sound") playSound(msg);
+  else if (msg.type === "timer") setTimer(msg);
   else if (msg.type === "classes") setClassNames(msg.names);
   else if (msg.type === "joinResult") pendingJoins.get(msg.id)?.(msg), pendingJoins.delete(msg.id);
+  else if (msg.type === "chatResult") pendingChats.get(msg.id)?.(msg), pendingChats.delete(msg.id);
 }
 
 // ---------- join a class with a code (typed in the toolbar popup) ----------
@@ -202,6 +214,17 @@ chrome.storage.session.get("classes").then(({ classes }) => { if (Array.isArray(
 let connectProblem = ""; // why the server turned this Chromebook away, shown in the toolbar popup
 let joinSeq = 0;
 const pendingJoins = new Map(); // request id -> function that answers the popup
+const pendingChats = new Map(); // same, for "Message my teacher"
+let chatSeq = 0;
+function sendChat(text) {
+  return new Promise((resolve) => {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return resolve({ ok: false, error: "Not connected to the classroom server right now. Try again in a moment." });
+    const id = ++chatSeq;
+    pendingChats.set(id, resolve);
+    ws.send(JSON.stringify({ type: "chat", id, text: String(text).slice(0, 300) }));
+    setTimeout(() => { if (pendingChats.delete(id)) resolve({ ok: false, error: "The server didn't answer. It may need an update before messages work." }); }, 10_000);
+  });
+}
 function joinClass(code) {
   return new Promise((resolve) => {
     if (!ws || ws.readyState !== WebSocket.OPEN) {
@@ -508,13 +531,51 @@ chrome.tabs.onUpdated.addListener((id, change, tab) => {
   checkConcerning(tab);
 });
 
+// Chrome allows ONE hidden helper page per extension, and closes it again some time after it stops playing sound, so
+// it is (re)made whenever something needs it. It reads the battery and plays sounds a teacher sends.
+async function ensureOffscreen() {
+  if (await chrome.offscreen.hasDocument()) return;
+  await chrome.offscreen.createDocument({
+    url: "offscreen.html", reasons: ["BATTERY_STATUS", "AUDIO_PLAYBACK"],
+    justification: "Read the battery level for the teacher's status view, and play a sound the teacher sends to this Chromebook.",
+  });
+}
+
+// ---------- class timer ----------
+// A teacher starts a countdown; timer.js draws it in a corner of the page. The end time is kept in session storage, which
+// the page script can read (set below). "remainingMs" arrives instead of a clock time so a wrong clock on the Chromebook
+// doesn't matter.
+Promise.resolve(chrome.storage.session.setAccessLevel?.({ accessLevel: "TRUSTED_AND_UNTRUSTED_CONTEXTS" })).catch(() => {});
+async function setTimer(msg) {
+  if (msg.stop === true || !(msg.remainingMs > 0)) return void chrome.storage.session.remove("timer");
+  const remaining = Math.min(4 * 3600_000, Number(msg.remainingMs));
+  await chrome.storage.session.set({ timer: { endsAt: Date.now() + remaining, label: String(msg.label ?? "").slice(0, 40), by: String(msg.by ?? "").slice(0, 100) } });
+}
+
+// ---------- sounds from a teacher ----------
+// {type:"sound", url, volume} plays a short sound out loud; {type:"sound", stop:true} stops it. The sound file must come
+// from the school's own server (a path like /sounds/ding.wav), never another site. Long sounds are cut off at 20 seconds.
+// This is separate from "Mute all", which only silences web pages. The Chromebook's own volume still applies.
+async function playSound(msg) {
+  try {
+    if (msg.stop === true) { await ensureOffscreen(); return void chrome.runtime.sendMessage({ type: "stopSound" }).catch(() => {}); }
+    const cfg = await getConfig();
+    const base = new URL(cfg.serverUrl.replace(/^ws/, "http"));
+    const url = new URL(String(msg.url ?? ""), base.origin + "/");
+    if (url.origin !== base.origin) return;
+    const volume = Number.isFinite(msg.volume) ? Math.min(1, Math.max(0.05, msg.volume)) : 1;
+    await ensureOffscreen();
+    chrome.runtime.sendMessage({ type: "playSound", url: url.href, volume, maxMs: 20_000 }).catch(() => {});
+  } catch (e) {
+    noteError("sound: " + (e?.message ?? e));
+  }
+}
+
 // ---------- hardware status (battery, model, memory, storage) ----------
 // Battery isn't available inside the background worker, so a small hidden page reads it (offscreen.js).
 async function readBattery() {
   try {
-    if (!(await chrome.offscreen.hasDocument())) {
-      await chrome.offscreen.createDocument({ url: "offscreen.html", reasons: ["BATTERY_STATUS"], justification: "Read the Chromebook's battery level so a teacher can see when it is low." });
-    }
+    await ensureOffscreen();
     const b = await chrome.runtime.sendMessage({ type: "battery" });
     return b && typeof b.level === "number" ? b : null;
   } catch (e) {
@@ -691,9 +752,12 @@ chrome.storage.session.get("lock").then(({ lock }) => {
 });
 
 // ---------- screen capture (only while mode != "off") ----------
+let frameCfg = { thumbMs: 3000, thumbWidth: 320, thumbQuality: 40, fullMs: 1000, fullWidth: 1280, fullQuality: 60 }; // picture rate/size/sharpness; the server overrides these
+let loopId = 0; // bumped on every mode change, so an older capture loop that was mid-capture stops instead of running alongside the new one
 function setMode(next) {
   mode = next;
   clearTimeout(timer);
+  loopId++;
   try {
     chrome.action?.setBadgeText({ text: mode === "off" ? "" : "●" });
     chrome.action?.setBadgeBackgroundColor({ color: "#d93025" });
@@ -703,14 +767,19 @@ function setMode(next) {
   if (mode !== "off") tick();
 }
 
-async function tick() {
-  if (mode === "off" || !ws || ws.readyState !== WebSocket.OPEN) return;
+async function tick(id = loopId) {
+  if (id !== loopId || mode === "off" || !ws || ws.readyState !== WebSocket.OPEN) return;
+  const started = Date.now();
   try {
     await sendFrame();
   } catch (e) {
     console.warn("frame failed", e);
   }
-  timer = setTimeout(tick, mode === "full" ? 1000 : 3000);
+  if (id !== loopId) return; // the mode changed while this frame was being made: a newer loop owns the timer now
+  // Keep a steady rhythm: the wait is the interval minus the time the capture itself took (Chrome allows about two
+  // screen captures per second, so never go below 500 ms).
+  const every = Math.max(500, mode === "full" ? frameCfg.fullMs : frameCfg.thumbMs);
+  timer = setTimeout(() => tick(id), Math.max(0, every - (Date.now() - started)));
 }
 
 async function sendFrame() {
@@ -718,9 +787,11 @@ async function sendFrame() {
   if (!tab) return;
   let image = null;
   try {
-    const maxW = mode === "full" ? 1280 : 320;
-    const quality = mode === "full" ? 0.6 : 0.4;
-    const shot = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "jpeg", quality: 70 });
+    const full = mode === "full";
+    const maxW = full ? frameCfg.fullWidth : frameCfg.thumbWidth;
+    const quality = (full ? frameCfg.fullQuality : frameCfg.thumbQuality) / 100;
+    // Capture a little sharper than the final picture, since it is shrunk and saved again afterwards.
+    const shot = await chrome.tabs.captureVisibleTab(tab.windowId, { format: "jpeg", quality: Math.min(95, Math.max(70, Math.round(quality * 100) + 15)) });
     image = await downscale(shot, maxW, quality);
   } catch {
     // chrome:// pages, the new tab page, etc. can't be captured; still report URL/title.
@@ -761,7 +832,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         const hw = await getHardware(cfg);
         sendResponse({ connected: !!ws && ws.readyState === WebSocket.OPEN, email: connectedEmail, mode,
           identified: !!hw.id, managed: !!cfg.managed, version: chrome.runtime.getManifest().version, problem: connectProblem,
-          recording: historyOn, locked: !!lockState, classes: classNames,
+          recording: historyOn, locked: !!lockState, classes: classNames, timer: (await chrome.storage.session.get("timer")).timer || null,
           rules: rulesState ? { mode: rulesState.mode, name: rulesState.name || "", by: rulesState.by || "" } : null });
       });
       return true; // answer comes later
@@ -770,10 +841,18 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       joinClass(msg.code).then(sendResponse);
       return true;
     }
+    if (msg.type === "chat") {
+      sendChat(msg.text).then(sendResponse);
+      return true;
+    }
   }
-  // A student's reply to a teacher's message. Front end only for now: the server side (the teacher sees replies on the
-  // tile) is still to do, so the reply is not sent anywhere yet.
-  else if (msg.type === "reply" && sender.id === chrome.runtime.id) sendResponse({ ok: true });
+  // A student's reply to a teacher's message ("Got it", "I need help", or a short typed reply): passed on to the server.
+  else if (msg.type === "reply" && sender.id === chrome.runtime.id) {
+    const text = String(msg.text ?? "").trim().slice(0, 140);
+    const sent = !!text && ws?.readyState === WebSocket.OPEN;
+    if (sent) ws.send(JSON.stringify({ type: "reply", text, at: Number.isFinite(msg.at) ? msg.at : 0 }));
+    sendResponse({ ok: sent });
+  }
   // The blocked page tells us which site it replaced; pass it on so the teacher sees who tried what.
   else if (msg.type === "blocked" && sender.id === chrome.runtime.id && (sender.url || "").startsWith(BLOCKED_PAGE)) {
     if (rulesState && ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "blocked", url: String(msg.url).slice(0, 500) }));

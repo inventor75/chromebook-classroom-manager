@@ -26,6 +26,9 @@ import { extensionInfo, policyFor } from "./extension.js";
 import { SERVER_PROTOCOL } from "./protocol.js";
 import { canChangeRuleSet, cleanOptions, deleteRuleSet, getRuleSet, listRuleSets, normSites, saveRuleSet } from "./rulesets.js";
 import { checkSecuritySettings, deviceIdOfKey, forgetDeviceKey, listDeviceKeys, revokeDeviceKey, saveSecuritySettings, securitySettings } from "./security.js";
+import { chatLogDays, listChatLog, saveChatLogDays } from "./chat.js";
+import { archiveInfo, archivePath } from "./archive.js";
+import { SCREEN_PRESETS, saveScreenSettings, screenSettings } from "./screen.js";
 import { concerningSettings, listConcerning, saveConcerningSettings } from "./concerning.js";
 import { activityKeepDays, listActivity, logActivity } from "./activity.js";
 import {
@@ -81,6 +84,7 @@ export interface LiveHooks {
   studentHealth: () => unknown[];
   dropDevice: (deviceId: string, code: number, reason: string) => void;
   concerningChanged: () => void;
+  screenChanged: () => void;
 }
 
 export function registerRoutes(app: FastifyInstance, onRosterChange: () => void, live: LiveHooks) {
@@ -652,6 +656,34 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
     live.dropDevice(dev, 4412, "unknown device key");
     logActivity({ actor: req.user!.email, action: "settings", target: "Device key removed", detail: dev.slice(0, 8) });
     return { ok: true };
+  });
+
+  // ---- screen pictures: how often, how big, how sharp (admins only; the server passes them to the extensions) ----
+  app.get("/api/settings/screen", { preHandler: requireAdmin }, async () => ({ ...screenSettings(), presets: SCREEN_PRESETS }));
+  app.put("/api/settings/screen", { preHandler: requireAdmin }, async (req) => {
+    const b = (req.body ?? {}) as any;
+    const next = saveScreenSettings(b);
+    live.screenChanged();
+    logActivity({ actor: req.user!.email, action: "settings", target: "Screen pictures", detail: `class grid every ${next.thumbMs} ms, zoomed every ${next.fullMs} ms` });
+    return { ...next, presets: SCREEN_PRESETS };
+  });
+
+  // ---- message log: every teacher/student chat message, readable by admins only ----
+  app.get("/api/chat-log", { preHandler: requireAdmin }, async (req) => {
+    const q = (req.query ?? {}) as any;
+    return { keepDays: chatLogDays(), archive: archiveInfo(), entries: listChatLog({ limit: Number(q.limit) || 100, before: Number(q.before) || undefined, student: q.student ? String(q.student).slice(0, 100) : undefined }) };
+  });
+  // The permanent text files (one per month). Download one to search it or hand it to an auditor.
+  app.get("/api/chat-archive/:name", { preHandler: requireAdmin }, async (req, reply) => {
+    const file = archivePath(String((req.params as any).name));
+    if (!file) return reply.code(404).send({ error: "no such file" });
+    logActivity({ actor: req.user!.email, action: "settings", target: "Message archive", detail: `downloaded ${(req.params as any).name}` });
+    return reply.header("content-type", "text/plain; charset=utf-8").header("content-disposition", `attachment; filename="${(req.params as any).name}"`).send(fs.createReadStream(file));
+  });
+  app.put("/api/settings/chat-log", { preHandler: requireAdmin }, async (req) => {
+    saveChatLogDays((req.body as any)?.keepDays);
+    logActivity({ actor: req.user!.email, action: "settings", target: "Message log", detail: `keep ${chatLogDays()} days` });
+    return { keepDays: chatLogDays() };
   });
 
   // ---- concerning content: settings and the log. Admins only; teachers never get these. ----

@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Classroom Manager (Student)",
-  "version": "0.11.0",
+  "version": "0.12.0",
   "description": "School-managed classroom monitoring and control.",
   "permissions": [
     "identity",
@@ -47,5 +47,17 @@
   },
   "storage": {
     "managed_schema": "schema.json"
-  }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "http://*/*",
+        "https://*/*"
+      ],
+      "js": [
+        "timer.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
 }

@@ -21,6 +21,7 @@ function loadStatus() {
       const what = s.rules.mode === "allow" ? "only some sites allowed" : s.rules.mode === "block" ? "some sites blocked" : "";
       item(now, [s.rules.name ? `Mode: ${s.rules.name}` : "A class mode is on", what].filter(Boolean).join(" · "));
     }
+    if (s.timer && s.timer.endsAt > Date.now()) item(now, `Timer: ${Math.ceil((s.timer.endsAt - Date.now()) / 60000)} min left${s.timer.label ? " (" + s.timer.label + ")" : ""}`, "watch");
     if (s.recording) item(now, "The pages you visit are recorded until class ends");
     if (!now.children.length) item(now, "Nothing right now", "none");
     const classes = Array.isArray(s.classes) ? s.classes : [];
@@ -65,3 +66,30 @@ $("f").onsubmit = async (e) => {
     btn.disabled = false;
   }
 };
+
+// Message my teacher: goes to the teacher(s) watching the class, who answer in a small window on this screen.
+$("chatform").onsubmit = async (e) => {
+  e.preventDefault();
+  const text = $("chattext").value.trim();
+  if (!text) return;
+  $("chatsend").disabled = true;
+  $("chatresult").className = "";
+  $("chatresult").textContent = "Sending…";
+  try {
+    const r = await chrome.runtime.sendMessage({ type: "chat", text });
+    if (r && r.ok) {
+      $("chatresult").className = "ok";
+      $("chatresult").textContent = r.delivered ? "Sent. Your teacher can see it now." : "Sent. Your teacher will see it when they open your class.";
+      $("chattext").value = "";
+    } else {
+      $("chatresult").className = "err";
+      $("chatresult").textContent = (r && r.error) || "Couldn't send. Try again.";
+    }
+  } catch {
+    $("chatresult").className = "err";
+    $("chatresult").textContent = "Couldn't send. Try again.";
+  } finally {
+    $("chatsend").disabled = false;
+  }
+};
+$("chattext").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("chatform").requestSubmit(); } });

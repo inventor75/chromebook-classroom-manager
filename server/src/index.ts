@@ -20,6 +20,8 @@ import {
 import { registerRoutes } from "./routes.js";
 import { startDirectoryScheduler } from "./directory.js";
 import { getConfig } from "./config.js";
+import { screenForExtension } from "./screen.js";
+import { addChat, allowStudentChat, awaitingReply, cleanChatText, clearChat, getChat, logChat, pruneChat, pruneChatLog } from "./chat.js";
 import { bootstrapLocalAdmin } from "./accounts.js";
 import { recordSeenStudent } from "./students.js";
 import { ensureStudentKey, studentKey } from "./secrets.js";
@@ -51,6 +53,9 @@ const MAX_FRAME_CHARS = 600_000;
 
 type MonitorMode = "off" | "thumb" | "full";
 
+/** Picture rate, size and sharpness from Settings → Screen pictures (see screen.ts). */
+const frameSettings = () => screenForExtension();
+
 interface Student {
   deviceId: string; // the extension's own random ID for this Chromebook profile (one connection each)
   hw: string; // Google Admin's device ID for the Chromebook ("" if unknown); ties it to classes by hardware
@@ -72,6 +77,7 @@ interface Student {
   verified: boolean; // Google confirmed the signed-in account (only when verified sign-in is on)
   historyKey: string; // whether this student's extension was last told to record history ("?" = not told yet)
   concernSeen: Map<string, number>; // term -> last time it was reported (stops repeats)
+  chatTimes: number[]; // when this student last wrote to a teacher (rate limit)
   lowBattery: boolean;
   classesKey?: string; // the class names last sent to this Chromebook
 }
@@ -106,6 +112,10 @@ function extAtLeast(s: Student, min: string) {
 const EXT_CLASSROOM_TOOLS = "0.7.0";
 /** Extension version that understands mute, one-tab mode, idle status and health reports. */
 const EXT_MODES = "0.9.0";
+const EXT_TIMER = "0.12.0"; // countdown timer shown on students' screens
+const EXT_SOUND = "0.12.0"; // sounds a teacher plays on a Chromebook, and students' replies to messages
+/** Sounds a teacher can play on a Chromebook. Files live in public/sounds. */
+const SOUNDS: Record<string, string> = { ding: "Ding", chime: "Chime", buzzer: "Buzzer", siren: "Siren" };
 /** Extension version with page history, concerning-content checks, device keys and verified sign-in. */
 const EXT_V10 = "0.10.0";
 
@@ -215,7 +225,7 @@ function recomputeMonitoring() {
     }
     if (mode !== s.monitor) {
       s.monitor = mode;
-      send(s.socket, { type: "monitor", mode });
+      send(s.socket, { type: "monitor", mode, ...frameSettings() });
     }
   }
 }
@@ -352,8 +362,51 @@ setInterval(pruneLocks, 15_000);
 setInterval(() => {
   const watched = [...teachers.values()].flatMap((t) => (t.watchClassId === null ? [] : [t.watchClassId]));
   if (pruneSessions(watched).length) recomputeHistory();
+  pruneChat();
+  let gone = false;
+  for (const [e, x] of timers) if (x.endsAt < Date.now() - 60_000) { timers.delete(e); gone = true; }
+  if (gone) sendTimerStates();
 }, 60_000).unref();
-setInterval(() => { try { pruneConcerning(); } catch { /* not important */ } }, 6 * 3600_000).unref();
+setInterval(() => { try { pruneConcerning(); pruneChatLog(); } catch { /* not important */ } }, 6 * 3600_000).unref();
+
+/**
+ * A student wrote to their teacher: from the toolbar pop-up ("chat") or as a reply to a teacher's message ("reply").
+ * It goes to the teachers who are watching a class this student is in, and waits in the chat until a teacher answers.
+ */
+function onStudentChat(s: Student, m: any) {
+  const answer = (r: object) => { if (m.id !== undefined) send(s.socket, { type: "chatResult", id: m.id, ...r }); };
+  const text = cleanChatText(m.text, 300);
+  if (!text) return answer({ ok: false, error: "Type a message first." });
+  if (!classIdsFor(s).length) return answer({ ok: false, error: "You aren't in a class yet, so there is no teacher to send this to." });
+  if (!allowStudentChat(s.chatTimes)) return answer({ ok: false, error: "That's a lot of messages. Wait a minute and try again." });
+  const msg = addChat(s.email, { from: "student", text, by: "", at: Date.now() });
+  let delivered = 0;
+  const seenBy = new Set<string>(); // the teachers who had this student's class open and so received it
+  for (const [ts, t] of teachers) if (t.watching.has(s.email)) { send(ts, { type: "chat", email: s.email, msg }); delivered++; seenBy.add(t.user.email); }
+  logChat({ student: s.email, teacher: [...seenBy].join(", "), sender: "student", classId: classIdsFor(s)[0] ?? null, text });
+  answer({ ok: true, delivered: delivered > 0 });
+}
+
+/** Countdown timers a teacher started: student email -> when it ends. Kept in memory (a restart forgets them). */
+const timers = new Map<string, { endsAt: number; label: string; by: string }>();
+
+/** Tells each watching teacher whether a timer is running for their class (the latest end time among its students). */
+function sendTimerStates() {
+  const now = Date.now();
+  for (const [ts, t] of teachers) {
+    let best: { endsAt: number; label: string } | null = null;
+    for (const e of t.watching) {
+      const x = timers.get(e);
+      if (x && x.endsAt > now && (!best || x.endsAt > best.endsAt)) best = x;
+    }
+    send(ts, { type: "timerState", endsAt: best?.endsAt ?? null, label: best?.label ?? "" });
+  }
+}
+/** A Chromebook that connects (or reconnects) during a timer gets the time that is left. */
+function sendTimer(s: Student) {
+  const x = timers.get(s.email);
+  if (x && x.endsAt > Date.now()) send(s.socket, { type: "timer", remainingMs: x.endsAt - Date.now(), label: x.label, by: x.by });
+}
 
 /** Tells a Chromebook which classes its student is in, for the toolbar pop-up (sent only when it changes). */
 function sendClassNames(s: Student) {
@@ -406,6 +459,8 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
       t.watchClassId = Number(m.classId);
       t.watching = new Set(list);
       t.focus = null;
+      send(socket, { type: "chatAwaiting", emails: awaitingReply(list) });
+      sendTimerStates();
       openSession(t.watchClassId);
     }
     recomputeMonitoring();
@@ -430,6 +485,9 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
       locks.delete(tg.classId);
       for (const [e, l] of studentLocks) if (l.classId === tg.classId) studentLocks.delete(e);
     }
+    // A custom lock-screen message is something a student is told, so it goes in the message record too.
+    if (m.locked && message !== DEFAULT_LOCK_MSG)
+      for (const st of students.values()) if (tg.members.has(st.email)) logChat({ student: st.email, teacher: t.user.email, sender: "teacher", classId: tg.classId, text: message, kind: "lock screen" });
     recomputeLocks();
     sendLocks();
     logActivity({ actor: t.user.email, action: m.locked ? "lock" : "unlock", classId: tg.classId,
@@ -471,8 +529,65 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
     const text = String(m.message ?? "").trim().slice(0, 500);
     if (!text) return send(socket, { type: "error", error: "type a message first" });
     const r = sendToStudents(tg.members, { type: "announce", message: text, by: t.user.name ?? t.user.email, className: classLabel(tg.classId) }, EXT_CLASSROOM_TOOLS);
+    // Keep it in each student's chat so their reply has something to answer.
+    for (const st of students.values()) {
+      if (!tg.members.has(st.email) || !extAtLeast(st, EXT_CLASSROOM_TOOLS)) continue;
+      addChat(st.email, { from: "teacher", text, by: t.user.name ?? t.user.email, at: Date.now() });
+      logChat({ student: st.email, teacher: t.user.email, sender: "teacher", classId: tg.classId, text, kind: "announcement" }); // required record of what students were told
+    }
     send(socket, { type: "sent", what: "announce", ...r });
     logActivity({ actor: t.user.email, action: "announce", classId: tg.classId, target: describeStudents(tg.only), detail: text });
+  } else if (m.type === "chat") {
+    // One-to-one chat from the zoomed-in view: shows on the student's Chromebook as a message they can answer.
+    const email = typeof m.email === "string" ? normEmail(m.email) : "";
+    if (!t.watching.has(email)) return send(socket, { type: "error", error: "that student isn't in the class you're watching" });
+    const text = cleanChatText(m.text, 500);
+    if (!text) return;
+    const by = t.user.name ?? t.user.email;
+    const r = sendToStudents(new Set([email]), { type: "announce", message: text, by, className: t.watchClassId === null ? "" : classLabel(t.watchClassId) }, EXT_CLASSROOM_TOOLS);
+    if (!r.count) return send(socket, { type: "error", error: r.old ? "That Chromebook's extension needs to update before it can get messages." : "That student is offline." });
+    const msg = addChat(email, { from: "teacher", text, by, at: Date.now() });
+    logChat({ student: email, teacher: t.user.email, sender: "teacher", classId: t.watchClassId, text });
+    for (const [ts, tt] of teachers) if (tt.watching.has(email)) send(ts, { type: "chat", email, msg });
+    logActivity({ actor: t.user.email, action: "announce", classId: t.watchClassId ?? undefined, target: email, detail: text });
+  } else if (m.type === "chatHistory") {
+    const email = typeof m.email === "string" ? normEmail(m.email) : "";
+    if (t.watching.has(email)) send(socket, { type: "chatHistory", email, msgs: getChat(email) });
+  } else if (m.type === "timer") {
+    // A countdown that appears in a corner of the students' screens. Stop removes it.
+    const tg = targets(socket, t, m);
+    if (!tg) return;
+    if (m.stop === true) {
+      for (const e of tg.members) timers.delete(e);
+      const r = sendToStudents(tg.members, { type: "timer", stop: true }, EXT_TIMER);
+      send(socket, { type: "sent", what: "timerStop", ...r });
+      sendTimerStates();
+      return void logActivity({ actor: t.user.email, action: "timer", classId: tg.classId, target: describeStudents(tg.only), detail: "stopped" });
+    }
+    const seconds = Math.round(Number(m.seconds));
+    if (!(seconds >= 10 && seconds <= 4 * 3600)) return send(socket, { type: "error", error: "pick a time between 10 seconds and 4 hours" });
+    const label = cleanChatText(m.label, 40);
+    const by = t.user.name ?? t.user.email;
+    const endsAt = Date.now() + seconds * 1000;
+    for (const e of tg.members) timers.set(e, { endsAt, label, by });
+    const r = sendToStudents(tg.members, { type: "timer", remainingMs: seconds * 1000, label, by }, EXT_TIMER);
+    send(socket, { type: "sent", what: "timer", ...r });
+    sendTimerStates();
+    logActivity({ actor: t.user.email, action: "timer", classId: tg.classId, target: describeStudents(tg.only), detail: `${Math.round(seconds / 6) / 10} min${label ? ": " + label : ""}` });
+  } else if (m.type === "sound") {
+    // Play a short sound out loud on the chosen students' Chromebooks (or stop it).
+    const tg = targets(socket, t, m);
+    if (!tg) return;
+    if (m.stop === true) {
+      const r = sendToStudents(tg.members, { type: "sound", stop: true }, EXT_SOUND);
+      return send(socket, { type: "sent", what: "soundStop", ...r });
+    }
+    const name = String(m.name ?? "");
+    if (!Object.hasOwn(SOUNDS, name)) return send(socket, { type: "error", error: "pick a sound" });
+    const volume = Math.min(1, Math.max(0.1, Number(m.volume) || 1));
+    const r = sendToStudents(tg.members, { type: "sound", url: `/sounds/${name}.wav`, volume }, EXT_SOUND);
+    send(socket, { type: "sent", what: "sound", ...r });
+    logActivity({ actor: t.user.email, action: "sound", classId: tg.classId, target: describeStudents(tg.only), detail: SOUNDS[name] });
   } else if (m.type === "closeTabs") {
     // Either close given tabs on one student ({email, tabIds}) or every web tab on the chosen students.
     const tg = targets(socket, t, m);
@@ -513,6 +628,11 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
     rules.delete(id);
     sendToStudents(new Set(classMembers(t.user, id) ?? []), { type: "mute", muted: false }, EXT_MODES);
     endSession(id); // forget this class's browsing history
+    clearChat(classMembers(t.user, id) ?? []); // and its chats
+    const ended = new Set(classMembers(t.user, id) ?? []);
+    for (const e of ended) timers.delete(e);
+    sendToStudents(ended, { type: "timer", stop: true }, EXT_TIMER); // and its timer
+    sendTimerStates();
     recomputeHistory();
     recomputeLocks();
     recomputeRules();
@@ -748,6 +868,8 @@ registerRoutes(app, onRosterChange, {
   dropDevice: (deviceId: string, code: number, reason: string) => students.get(deviceId)?.socket.close(code, reason),
   // The concerning-content settings changed: give every extension the new word lists.
   concerningChanged: () => sendConcerningRules(),
+  // New picture settings: tell every Chromebook that is being watched right now, so it takes effect straight away.
+  screenChanged: () => { for (const st of students.values()) if (st.monitor !== "off") send(st.socket, { type: "monitor", mode: st.monitor, ...frameSettings() }); },
   // How many connected Chromebooks run each extension version (shown on the Settings page).
   connectedVersions: () => {
     const counts = new Map<string, number>();
@@ -824,6 +946,7 @@ app.get("/ws/student", { websocket: true }, (socket, req) => {
     verified,
     historyKey: "?",
     concernSeen: new Map(),
+    chatTimes: [],
     lowBattery: false,
   };
   students.set(deviceId, student);
@@ -836,6 +959,7 @@ app.get("/ws/student", { websocket: true }, (socket, req) => {
   recomputeMonitoring(); // a class may already be being watched
   recomputeLocks(); // ...or locked: a reloaded Chromebook is re-locked right away
   recomputeRules(); // ...and gets its website rules back
+  sendTimer(student); // ...and a running timer
   sendClassNames(student);
 
   socket.on("message", (data) => {
@@ -865,6 +989,7 @@ app.get("/ws/student", { websocket: true }, (socket, req) => {
       return;
     }
     if (m.type === "concerning") return onConcerning(student, m);
+    if (m.type === "reply" || m.type === "chat") return onStudentChat(student, m);
     if (m.type !== "frame" || student.monitor === "off") return; // ignore frames nobody asked for
     const image =
       typeof m.image === "string" && m.image.length < MAX_FRAME_CHARS && m.image.startsWith("data:image/jpeg;base64,")

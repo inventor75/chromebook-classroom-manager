@@ -238,4 +238,24 @@ CREATE TABLE concerning_log (
 CREATE INDEX idx_concern_at ON concerning_log (at);
 `),
   },
+  {
+    version: 9,
+    name: "Message log",
+    // chat_log: every message between a teacher and a student (both directions). Only admins can read it; old rows
+    // are pruned after the number of days set in Settings.
+    up: (db) =>
+      db.exec(`
+CREATE TABLE chat_log (
+  id       INTEGER PRIMARY KEY AUTOINCREMENT,
+  at       INTEGER NOT NULL,
+  student  TEXT NOT NULL,
+  teacher  TEXT NOT NULL DEFAULT '',
+  sender   TEXT NOT NULL,
+  class_id INTEGER,
+  text     TEXT NOT NULL
+);
+CREATE INDEX idx_chatlog_at ON chat_log (at);
+CREATE INDEX idx_chatlog_student ON chat_log (student, at);
+`),
+  },
 ];

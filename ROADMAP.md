@@ -122,6 +122,13 @@ Docker:
 - [x] Join codes (extension 0.8.0): a student code adds the student; a Chromebook code ties that Chromebook to the
       class (device ID from `chrome.enterprise.deviceAttributes`), so whoever uses it shows up there. A Chromebook can
       be in several classes. Class lists from a CSV file.
+- [ ] **Students request a blocked site** (asked for 2026-12-04): on the "blocked" page the student gets a "Request this
+      site" button (with an optional reason). It goes to the teacher running the class as a request they can approve
+      (for this class, for this lesson only, or as a permanent addition to a mode) or decline, and the student is told
+      the answer. Ideas to settle first: admin-level approval list for sites everyone should get; one request per
+      site per student per class to stop repeat clicking; requests and answers go in the message record
+      (`message-archive`) since they are teacher/student communication; needs an extension change (button on
+      `blocked.html`, a `request` message) and a server queue.
 - [ ] Saved website lists ("scenes") and timed focus sessions.
 - [ ] Class periods / schedule.
 - [ ] Optional: list every Chromebook the server knows (Settings), and import names/rooms from Google Admin.

@@ -169,7 +169,7 @@
             <div class="btns"><button id="lockbtn" class="primary">Lock class</button><button id="unlockbtn">Unlock</button>
               <button id="lockmsgbtn" class="ghost small" title="Show a message on the lock screen">+ lock message</button></div></div>
           <div class="grp"><div class="glabel">Tell students</div>
-            <div class="btns"><button id="annopen">Message</button><button id="pushopen">Open a page</button></div></div>
+            <div class="btns"><button id="annopen">Message</button><button id="pushopen">Open a page</button><button id="timeropen">Timer</button></div></div>
           <div class="grp"><div class="glabel">Tabs and sound</div>
             <div class="btns"><button id="closetabsbtn">Close tabs</button><button id="mutebtn">Mute</button><button id="unmutebtn">Unmute</button>
               <button id="historybtn" class="quiet" title="Pages students opened since class started. Deleted when you end class.">Page history</button></div></div>
@@ -178,6 +178,12 @@
           <input id="lockmsg" placeholder="Optional, e.g. Eyes up front" maxlength="200"><button type="button" class="ghost boxclose">Done</button></div>
         <div id="annbox" class="popbox hidden"><span class="what">Message</span>
           <input id="annmsg" placeholder="Message to pop up on screens" maxlength="500"><button id="annbtn" class="solid">Send</button><button type="button" class="ghost boxclose">Cancel</button></div>
+        <div id="timerbox" class="popbox hidden"><span class="what">Timer</span>
+          <span class="row" style="margin:0;gap:.3rem"><button type="button" class="small tpre" data-min="5">5</button><button type="button" class="small tpre" data-min="10">10</button><button type="button" class="small tpre" data-min="15">15</button><button type="button" class="small tpre" data-min="20">20</button><button type="button" class="small tpre" data-min="30">30</button></span>
+          <input id="timermin" type="number" min="0.5" max="240" step="0.5" value="10" style="width:5rem" aria-label="Minutes"><span class="muted">min</span>
+          <input id="timerlabel" placeholder="What for? (optional, e.g. Quiz)" maxlength="40" style="flex:1;min-width:10rem">
+          <button id="timerstart" class="solid">Start</button><button id="timerstop">Stop</button><button type="button" class="ghost boxclose">Done</button>
+          <span id="timerstat" class="muted"></span></div>
         <div id="pushbox" class="popbox hidden"><span class="what">Open a page</span>
           <input id="pushurl" placeholder="Web address, e.g. khanacademy.org"><button id="pushbtn" class="solid">Open</button><button type="button" class="ghost boxclose">Cancel</button></div>
         <div class="moderow">
@@ -287,10 +293,12 @@
             <button type="button" data-sec="sec-google"><span class="sdot"></span>Sign-in</button>
             <button type="button" data-sec="sec-directory"><span class="sdot"></span>Google directory</button>
             <button type="button" data-sec="sec-security"><span class="sdot"></span>Security</button>
+            <button type="button" data-sec="sec-screen"><span class="sdot set"></span>Screen pictures</button>
             <button type="button" data-sec="sec-concerning"><span class="sdot"></span>Safety alerts</button>
             <button type="button" data-sec="sec-backups"><span class="sdot"></span>Backups</button>
             <div class="grouplabel">Records</div>
             <button type="button" data-sec="sec-activity"><span class="sdot none"></span>Activity log</button>
+            <button type="button" data-sec="sec-chatlog"><span class="sdot none"></span>Message log</button>
             <div class="legend"><span><span class="sdot set"></span>set up</span><span><span class="sdot"></span>not set up</span></div>
           </div>
           <div>
@@ -435,6 +443,37 @@
               <div class="savebar"><button id="secsave" class="primary">Save</button><span id="secmsg" class="muted"></span></div>
             </div>
 
+            <!-- Screen pictures -->
+            <div id="sec-screen" class="setsec hidden">
+              <h2>Screen pictures</h2>
+              <p class="muted">While a teacher watches a class, each Chromebook sends small pictures of its screen, and a bigger one for the student the teacher zooms in on. Nothing is sent when nobody is watching, and nothing is saved. Faster, bigger and sharper pictures look smoother but use more of the server and the school network. Chromebooks pick up changes straight away.</p>
+              <div class="row">
+                <span>Quick choice:</span>
+                <button type="button" class="small" data-preset="low">Light (older server)</button>
+                <button type="button" class="small" data-preset="balanced">Balanced</button>
+                <button type="button" class="small" data-preset="high">Smooth (strong server)</button>
+              </div>
+              <div class="part">
+                <h3>Class grid (every student's small picture)</h3>
+                <div class="row">
+                  <label>A new picture every <input id="sc-thumbMs" type="number" min="0.5" max="10" step="0.5" style="width:5rem"> seconds</label>
+                  <label>Width <input id="sc-thumbWidth" type="number" min="160" max="640" step="20" style="width:5.5rem"> px</label>
+                  <label>Sharpness <input id="sc-thumbQuality" type="number" min="20" max="90" style="width:4.5rem"> (20-90)</label>
+                </div>
+              </div>
+              <div class="part">
+                <h3>Zoomed in (the one student a teacher clicked on)</h3>
+                <div class="row">
+                  <label>A new picture every <input id="sc-fullMs" type="number" min="0.5" max="10" step="0.5" style="width:5rem"> seconds</label>
+                  <label>Width <input id="sc-fullWidth" type="number" min="640" max="1920" step="20" style="width:5.5rem"> px</label>
+                  <label>Sharpness <input id="sc-fullQuality" type="number" min="20" max="90" style="width:4.5rem"> (20-90)</label>
+                </div>
+              </div>
+              <p class="muted" id="sc-estimate"></p>
+              <p class="muted">Chrome only lets a Chromebook take about two screen pictures a second, so 0.5 seconds is the fastest possible. A server with one modest processor handles about 1000 Chromebooks watched at once on Balanced; see docs/SIZING.md.</p>
+              <div class="savebar"><button id="scsave" class="primary">Save</button><span id="scmsg" class="muted"></span></div>
+            </div>
+
             <!-- Safety alerts -->
             <div id="sec-concerning" class="setsec hidden">
               <h2>Safety alerts</h2>
@@ -463,6 +502,33 @@
               <p id="bkstate" class="muted"></p>
               <div class="row"><button id="bknow" type="button">Back up now</button> <span id="bkmsg" class="muted"></span></div>
               <ul id="bklist" class="muted"></ul>
+            </div>
+
+            <!-- Message log -->
+            <div id="sec-chatlog" class="setsec hidden">
+              <h2>Message log</h2>
+              <p class="muted">Every message between a teacher and a student, in both directions: what students send from the extension button, replies, what teachers write in the zoomed-in chat, class messages and lock-screen messages. Only admins can see this. Students are told in the extension that messages are saved.</p>
+              <div class="part">
+                <h3>Permanent record</h3>
+                <p class="muted">Every message is also written to a text file on the server, one file per month, the moment it is sent. <b>These files are never deleted by this program</b>, so they stay available for an audit. Include this folder in your backups: <code id="clfolder"></code></p>
+                <ul id="clfiles" class="muted"></ul>
+                <p id="clarchiveerr" class="err hidden"></p>
+              </div>
+              <div class="part">
+                <h3>Search the log</h3>
+                <p class="muted">The most recent messages are searchable here for <input id="clkeep" type="number" min="30" max="3650" style="width:5rem"> days <button id="clsave" type="button" class="small">Save</button> <span id="clmsg" class="muted"></span> Older messages remain in the text files above.</p>
+              </div>
+              <div class="row">
+                <input id="clstudent" placeholder="Filter by student email" style="max-width:18rem">
+                <button id="clreload" type="button" class="small">Refresh</button>
+              </div>
+              <div class="scrollbox">
+                <table class="list">
+                  <thead><tr><th>When</th><th>Class</th><th>Student</th><th>From</th><th>Message</th></tr></thead>
+                  <tbody id="cllist"></tbody>
+                </table>
+              </div>
+              <div class="row" style="margin-top:.5rem"><button id="clmore" type="button" class="hidden small">Show older</button></div>
             </div>
 
             <!-- Activity log -->
@@ -507,8 +573,15 @@
         <div class="row" style="margin:.3rem 0 0"><button id="zclosetabs" class="small">Close all web tabs</button></div>
         <h3>Just this student</h3>
         <div class="row" style="margin:0"><button id="zlock" class="primary small">Lock</button><button id="zmute" class="small">Mute</button></div>
-        <div class="row" style="margin:0"><input id="zmsg" placeholder="Message to just this student" maxlength="500" style="flex:1"><button id="zmsgbtn" class="small solid">Send</button></div>
         <div class="row" style="margin:0"><input id="zurlin" placeholder="Open a page for them" style="flex:1"><button id="zopenbtn" class="small">Open</button></div>
+        <div class="row" style="margin:0">
+          <select id="zsound" aria-label="Sound"><option value="ding">Ding</option><option value="chime">Chime</option><option value="buzzer">Buzzer</option><option value="siren">Siren</option></select>
+          <button id="zsoundbtn" class="small" title="Plays out loud on their Chromebook">Play sound</button>
+          <button id="zsoundstop" class="small quiet">Stop</button>
+        </div>
+        <h3>Chat</h3>
+        <div id="zchat" class="chatbox" aria-live="polite"></div>
+        <div class="row" style="margin:0"><input id="zmsg" placeholder="Write to just this student" maxlength="500" style="flex:1"><button id="zmsgbtn" class="small solid">Send</button></div>
         <h3>Recent blocked-site tries</h3>
         <ul id="zblocked" class="muted"></ul>
       </div>
@@ -530,6 +603,6 @@
     <p id="cvjoined"></p>
     <p><button id="cvstop" class="quiet">Stop this code</button></p>
   </div>
-  <script src="/app.js?v=8"></script>
+  <script src="/app.js?v=13"></script>
 </body>
 </html>

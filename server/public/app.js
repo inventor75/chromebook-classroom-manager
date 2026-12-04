@@ -138,6 +138,10 @@ function connectWs() {
     else if (m.type === "sent") showSent(m);
     else if (m.type === "historyData") showHistory(m);
     else if (m.type === "flag") { flagged.set(m.email, m.at); addFlag(m); updateTiles(); }
+    else if (m.type === "timerState") { timerEnds = m.endsAt || 0; timerLabel = m.label || ""; showTimer(); }
+    else if (m.type === "chat") onChat(m);
+    else if (m.type === "chatHistory") { chats.set(m.email, m.msgs); if (m.email === zoomEmail) renderChat(); }
+    else if (m.type === "chatAwaiting") { chatUnread = new Set(m.emails); updateTiles(); }
     else if (m.type === "blocked") addAlert(m, true);
     else if (m.type === "ended") { if (watching && watching.id === m.classId) stopWatching(); }
     else if (m.type === "error") { $("livestatus").textContent = ""; showErr(new Error(m.error)); }
@@ -221,14 +225,14 @@ function updateRulesUi() {
   $("rsstop").disabled = !r;
 }
 function showSent(m) {
-  const verb = { openUrl: "Opened on", announce: "Message shown on", closeTabs: "Closed tabs on", mute: "Muted", unmute: "Unmuted" }[m.what] || "Sent to";
+  const verb = { openUrl: "Opened on", announce: "Message shown on", closeTabs: "Closed tabs on", mute: "Muted", unmute: "Unmuted", sound: "Played a sound on", soundStop: "Stopped the sound on", timer: "Timer started on", timerStop: "Timer stopped on" }[m.what] || "Sent to";
   let text = `${verb} ${plural(m.count, "online Chromebook")}.`;
   if (m.old) text += ` ${plural(m.old, "Chromebook")} skipped: the extension there needs to update first.`;
   $("livestatus").textContent = text;
 }
 
 // ---- the small boxes under the control groups (lock message, message, open a page) ----
-const boxes = ["lockbox", "annbox", "pushbox"];
+const boxes = ["lockbox", "annbox", "pushbox", "timerbox"];
 function toggleBox(id, focus) {
   const open = $(id).classList.contains("hidden");
   for (const b of boxes) $(b).classList.add("hidden");
@@ -237,6 +241,24 @@ function toggleBox(id, focus) {
 $("lockmsgbtn").onclick = () => toggleBox("lockbox", "lockmsg");
 $("annopen").onclick = () => toggleBox("annbox", "annmsg");
 $("pushopen").onclick = () => toggleBox("pushbox", "pushurl");
+$("timeropen").onclick = () => toggleBox("timerbox", "timermin");
+// ---- class timer ----
+let timerEnds = 0, timerLabel = "";
+for (const b of document.querySelectorAll(".tpre")) b.onclick = () => { $("timermin").value = b.dataset.min; };
+$("timerstart").onclick = () => {
+  const minutes = Number($("timermin").value);
+  if (!(minutes >= 0.5 && minutes <= 240)) return showErr(new Error("Pick a time between half a minute and 4 hours."));
+  cmd("timer", { seconds: Math.round(minutes * 60), label: $("timerlabel").value.trim() });
+};
+$("timerstop").onclick = () => cmd("timer", { stop: true });
+$("timermin").addEventListener("keydown", (e) => { if (e.key === "Enter") $("timerstart").click(); });
+function showTimer() {
+  const left = timerEnds - Date.now();
+  const on = left > 0;
+  $("timeropen").textContent = on ? `Timer ${Math.floor(left / 60000)}:${String(Math.floor((left % 60000) / 1000)).padStart(2, "0")}` : "Timer";
+  $("timerstat").textContent = on ? `Running${timerLabel ? ": " + timerLabel : ""}` : "";
+}
+setInterval(showTimer, 1000);
 for (const b of document.querySelectorAll(".boxclose")) b.onclick = () => b.closest(".popbox").classList.add("hidden");
 $("lockmsg").addEventListener("input", () => { $("lockmsgbtn").textContent = $("lockmsg").value.trim() ? "✎ lock message" : "+ lock message"; });
 
@@ -448,6 +470,7 @@ function updateTiles() {
     t.classList.toggle("offline", !isOn);
     t.classList.toggle("flagged", isOn && Date.now() - (flagged.get(email) || 0) < 30 * 60_000);
     t.classList.toggle("low", isOn && lowBattery.has(email));
+    t.classList.toggle("msg", chatUnread.has(email));
     const seen = lastSeen.get(email);
     t.querySelector(".meta").textContent = why ? why + (email && !isOn && seen ? ` · last seen ${clock(seen)}` : "") : "";
     if (!isOn) t.querySelector(".shot span").textContent = email ? "offline" : "nobody signed in";
@@ -489,6 +512,25 @@ function paintTile(m) {
     b.hidden = !m.tabs;
     if (m.tabs) { b.textContent = plural(m.tabs.length, "tab"); b.title = m.tabs.map((x) => x.title || x.url).join("\n"); }
   }
+}
+
+// ---------- chat with one student ----------
+const hhmm = (t) => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+function renderChat() {
+  const box = $("zchat"), msgs = chats.get(zoomEmail) || [];
+  box.replaceChildren(...(msgs.length ? msgs.map((m) => el("div", { className: "bub " + m.from },
+    el("span", { textContent: m.text }), el("small", { textContent: (m.from === "teacher" ? (m.by || "You") + " · " : "") + hhmm(m.at) })))
+    : [el("p", { className: "empty", textContent: "No messages yet. Students can write to you from the extension button; you can write to them here." })]));
+  box.scrollTop = box.scrollHeight;
+}
+function onChat(m) {
+  const list = chats.get(m.email) || [];
+  list.push(m.msg);
+  chats.set(m.email, list);
+  if (m.email === zoomEmail) renderChat();
+  else if (m.msg.from === "student") { chatUnread.add(m.email); updateTiles(); $("livestatus").textContent = `New message from ${m.email.split("@")[0]}.`; }
+  if (m.msg.from === "teacher") chatUnread.delete(m.email); // answered (maybe from another tab)
+  updateTiles();
 }
 
 // ---------- screen 4: zoomed student ----------
@@ -535,6 +577,8 @@ function openZoom(email) {
   const f = frames.get(email);
   $("zimg").src = f && f.image ? f.image : "";
   $("zurl").textContent = f ? f.url : "";
+  chatUnread.delete(email); updateTiles(); chats.set(email, chats.get(email) || []); renderChat();
+  wsSend({ type: "chatHistory", email });
   $("zmsg").value = ""; $("zurlin").value = ""; $("zmute").textContent = "Mute";
   renderZoomTabs();
   renderZoomBlocked();
@@ -552,7 +596,9 @@ $("zclose").onclick = () => closeZoom();
 $("zoom").onclick = (e) => { if (e.target === $("zoom")) closeZoom(); };
 $("zlock").onclick = () => just("lock", { locked: !isLocked(zoomEmail), message: $("lockmsg").value });
 $("zmute").onclick = () => { const m = $("zmute").textContent === "Mute"; just("mute", { muted: m }); $("zmute").textContent = m ? "Unmute" : "Mute"; };
-$("zmsgbtn").onclick = () => { const message = $("zmsg").value.trim(); if (!message) return; just("announce", { message }); $("zmsg").value = ""; };
+$("zmsgbtn").onclick = () => { const text = $("zmsg").value.trim(); if (!text) return; wsSend({ type: "chat", classId: watching.id, email: zoomEmail, text }); $("zmsg").value = ""; };
+$("zsoundbtn").onclick = () => just("sound", { name: $("zsound").value });
+$("zsoundstop").onclick = () => just("sound", { stop: true });
 $("zmsg").addEventListener("keydown", (e) => { if (e.key === "Enter") $("zmsgbtn").click(); });
 $("zopenbtn").onclick = () => { const url = $("zurlin").value.trim(); if (!url) return; just("openUrl", { url }); $("zurlin").value = ""; };
 $("zurlin").addEventListener("keydown", (e) => { if (e.key === "Enter") $("zopenbtn").click(); });
@@ -1033,7 +1079,7 @@ $("newteacher").onsubmit = async (e) => {
 // A left menu with one section on the right. Each section with settings has its own Save; leaving a section with
 // unsaved changes asks first. A dot in the menu shows whether that part is set up.
 let section = "sec-school", dirty = false;
-const SECTIONS = ["sec-school", "sec-server", "extsection", "sec-google", "sec-directory", "sec-security", "sec-concerning", "sec-backups", "sec-activity"];
+const SECTIONS = ["sec-school", "sec-server", "extsection", "sec-google", "sec-directory", "sec-security", "sec-screen", "sec-concerning", "sec-backups", "sec-activity", "sec-chatlog"];
 const leaveOk = () => !dirty || confirm("You have unsaved changes in this section. Leave without saving?");
 function showSection(id, force) {
   if (!force && id !== section && !leaveOk()) return;
@@ -1041,12 +1087,12 @@ function showSection(id, force) {
   for (const s of SECTIONS) $(s).classList.toggle("hidden", s !== id);
   for (const b of document.querySelectorAll("#setnav button")) b.classList.toggle("on", b.dataset.sec === id);
   const load = { "sec-school": loadServerSettings, "sec-server": loadServerSettings, extsection: loadChromebooks, "sec-google": loadGoogleSettings,
-    "sec-directory": loadDirSettings, "sec-security": loadSecurity, "sec-concerning": loadConcerningSettings, "sec-backups": loadBackups,
-    "sec-activity": () => loadActivity(false) }[id];
+    "sec-directory": loadDirSettings, "sec-security": loadSecurity, "sec-screen": loadScreen, "sec-concerning": loadConcerningSettings, "sec-backups": loadBackups,
+    "sec-activity": () => loadActivity(false), "sec-chatlog": () => loadChatLog(false) }[id];
   if (load) load().catch(showErr);
 }
 for (const b of document.querySelectorAll("#setnav button")) b.onclick = () => showSection(b.dataset.sec);
-for (const id of ["sec-school", "sec-server", "sec-google", "sec-security", "sec-concerning"]) {
+for (const id of ["sec-school", "sec-server", "sec-google", "sec-security", "sec-screen", "sec-concerning"]) {
   $(id).addEventListener("input", (e) => { if (e.target.type !== "file") dirty = true; });
   $(id).addEventListener("change", (e) => { if (e.target.type !== "file") dirty = true; });
 }
@@ -1308,6 +1354,28 @@ async function loadDeviceKeys() {
     : [el("tr", {}, el("td", { colSpan: 5, className: "muted" }, "No Chromebooks registered."))]));
 }
 
+// ---- Screen pictures (how often / how big / how sharp) ----
+const SCREEN_KEYS = ["thumbMs", "thumbWidth", "thumbQuality", "fullMs", "fullWidth", "fullQuality"];
+let screenPresets = {};
+const screenFields = (v) => { for (const k of SCREEN_KEYS) $("sc-" + k).value = k.endsWith("Ms") ? v[k] / 1000 : v[k]; showScreenEstimate(); };
+const readScreen = () => Object.fromEntries(SCREEN_KEYS.map((k) => [k, k.endsWith("Ms") ? Math.round(Number($("sc-" + k).value) * 1000) : Number($("sc-" + k).value)]));
+function showScreenEstimate() {
+  const v = readScreen();
+  if (!(v.thumbMs > 0) || !(v.fullMs > 0)) return ($("sc-estimate").textContent = "");
+  const rate = (n) => Math.round((n * 1000) / v.thumbMs + 1000 / v.fullMs);
+  $("sc-estimate").textContent = `Watching one class of 30 makes about ${rate(30)} pictures a second; a school of 1000 Chromebooks all watched at once, about ${rate(1000)}.`;
+}
+async function loadScreen() {
+  const v = await api("GET", "/api/settings/screen");
+  screenPresets = v.presets; screenFields(v); dirty = false;
+}
+for (const b of document.querySelectorAll("#sec-screen [data-preset]")) b.onclick = () => { screenFields(screenPresets[b.dataset.preset]); dirty = true; };
+for (const k of SCREEN_KEYS) $("sc-" + k).addEventListener("input", showScreenEstimate);
+$("scsave").onclick = async () => {
+  try { const v = await api("PUT", "/api/settings/screen", readScreen()); screenPresets = v.presets; screenFields(v); saved("scmsg", "Saved. Chromebooks that are being watched switch over right away."); }
+  catch (err) { failed("scmsg", err); }
+};
+
 // ---- Safety alerts (concerning content) ----
 const termsToText = (t) => Object.entries(t).map(([cat, words]) => `[${cat}]\n${words.join("\n")}`).join("\n\n");
 function textToTerms(text) {
@@ -1373,7 +1441,7 @@ const ACT_KINDS = {
 };
 const ACT_WORDS = {
   lock: "Locked screens", unlock: "Unlocked screens", rules: "Started a mode", "rules-off": "Stopped a mode", mute: "Muted audio", unmute: "Unmuted audio", "ruleset-save": "Saved a mode", "ruleset-delete": "Deleted a mode",
-  "open-url": "Opened a page", announce: "Sent a message", "close-tabs": "Closed tabs", "end-class": "Ended class",
+  "open-url": "Opened a page", announce: "Sent a message", sound: "Played a sound", timer: "Started a timer", "close-tabs": "Closed tabs", "end-class": "Ended class",
   "blocked-site": "Tried a blocked site", "class-create": "Created a class", "class-edit": "Changed a class",
   "class-delete": "Deleted a class", "join-code": "Put up a join code", joined: "Joined with a code",
   "device-remove": "Removed a Chromebook", "device-rename": "Renamed a Chromebook", "user-create": "Added an account", "user-remove": "Removed an account",
@@ -1405,6 +1473,43 @@ async function loadActivity(more) {
 $("actkind").onchange = () => loadActivity(false).catch(showErr);
 $("actreload").onclick = () => loadActivity(false).catch(showErr);
 $("actmore").onclick = () => loadActivity(true).catch(showErr);
+
+// ---- Message log (teacher/student chat, admins only) ----
+let clOldest = 0;
+async function loadChatLog(more) {
+  const qs = new URLSearchParams({ limit: 100 });
+  if ($("clstudent").value.trim()) qs.set("student", $("clstudent").value.trim());
+  if (more && clOldest) qs.set("before", clOldest);
+  const r = await api("GET", "/api/chat-log?" + qs);
+  if (!more) {
+    $("clkeep").value = r.keepDays;
+    $("clfolder").textContent = r.archive.folder;
+    $("clfiles").replaceChildren(...(r.archive.files.length
+      ? r.archive.files.map((f) => el("li", {}, el("a", { href: "/api/chat-archive/" + f.name, textContent: f.name }), ` (${f.bytes < 1024 ? f.bytes + " bytes" : Math.round(f.bytes / 1024) + " KB"})`))
+      : [el("li", { textContent: "No messages have been sent yet." })]));
+    $("clarchiveerr").textContent = r.archive.lastError ? "The last attempt to save a message to the permanent record failed: " + r.archive.lastError + " Fix this right away." : "";
+    $("clarchiveerr").classList.toggle("hidden", !r.archive.lastError);
+  }
+  const rows = r.entries.map((e) => el("tr", {},
+    el("td", { textContent: new Date(e.at).toLocaleString(), style: "white-space:nowrap" }),
+    el("td", { textContent: e.className || "" }),
+    el("td", { textContent: e.student }),
+    el("td", { textContent: e.sender === "student" ? "Student" : e.teacher || "Teacher", style: e.sender === "student" ? "color:var(--ok);font-weight:600" : "" }),
+    el("td", { textContent: e.text })));
+  if (more) $("cllist").append(...rows);
+  else {
+    $("cllist").replaceChildren(...rows);
+    if (!rows.length) $("cllist").append(el("tr", {}, el("td", { colSpan: 5, className: "muted", textContent: "No messages logged." })));
+  }
+  if (r.entries.length) clOldest = r.entries[r.entries.length - 1].id;
+  $("clmore").classList.toggle("hidden", r.entries.length < 100);
+}
+$("clreload").onclick = () => loadChatLog(false).catch(showErr);
+$("clmore").onclick = () => loadChatLog(true).catch(showErr);
+$("clstudent").addEventListener("keydown", (e) => { if (e.key === "Enter") loadChatLog(false).catch(showErr); });
+$("clsave").onclick = async () => {
+  try { await api("PUT", "/api/settings/chat-log", { keepDays: Number($("clkeep").value) }); saved("clmsg"); } catch (err) { failed("clmsg", err); }
+};
 
 // ---------- first-run setup wizard ----------
 let setupStep = 1;
@@ -1506,6 +1611,8 @@ $("settingsbtn").onclick = () => showView("settings");
 // ---------- page history, red flags and low battery in the class view ----------
 let flagged = new Map(); // email -> time of the last concerning-content mark (shown 30 minutes)
 let lowBattery = new Set();
+let chatUnread = new Set(); // students who wrote and haven't been answered or opened yet (green mark)
+let chats = new Map(); // email -> messages of the chat, for the zoomed view
 $("historybtn").onclick = () => {
   showErr();
   wsSend({ type: "history", classId: watching.id, ...(selected.size ? { students: [...selected] } : {}) });

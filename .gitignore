@@ -27,3 +27,6 @@ server/dist/
 extension-dist/
 *.pem
 *.bak
+
+# permanent record of teacher/student messages: never commit
+message-archive/

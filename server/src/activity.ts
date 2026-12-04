@@ -29,6 +29,8 @@ export type ActivityAction =
   | "rules-off"
   | "open-url"
   | "announce"
+  | "sound"
+  | "timer"
   | "close-tabs"
   | "end-class"
   | "blocked-site"

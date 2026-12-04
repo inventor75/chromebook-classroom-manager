@@ -181,6 +181,14 @@ main { max-width: 1200px; margin: 1.25rem auto 3rem; padding: 0 1.25rem; }
 .tile .badges span { background: rgba(20,8,40,.75); color: #fff; border-radius: 6px; padding: 0 .4rem; font-size: .72rem; }
 .tile.selected { outline: 3px solid var(--accent); outline-offset: -1px; }
 .tile.alert { box-shadow: 0 0 0 3px var(--main); }
+.tile.msg { outline: 3px solid var(--ok); }
+.tile.msg .cap b::before { content: "New message · "; color: var(--ok); }
+.chatbox { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: .5rem; min-height: 6rem; max-height: 16rem; overflow-y: auto; display: flex; flex-direction: column; gap: .35rem; }
+.chatbox .empty { color: var(--muted); font-size: .85rem; margin: auto; text-align: center; }
+.chatbox .bub { max-width: 85%; padding: .35rem .6rem; border-radius: 12px; font-size: .9rem; overflow-wrap: anywhere; }
+.chatbox .bub small { display: block; font-size: .7rem; opacity: .7; margin-top: .1rem; }
+.chatbox .bub.student { align-self: flex-start; background: var(--ok); color: #fff; border-bottom-left-radius: 3px; }
+.chatbox .bub.teacher { align-self: flex-end; background: var(--card); border: 1px solid var(--line); border-bottom-right-radius: 3px; }
 .tile.flagged { outline: 3px solid var(--main); }
 .tile.flagged .cap b::before { content: "Concerning content · "; color: var(--main); }
 .tile.low .cap b::after { content: " · battery low"; color: var(--main); font-weight: 500; }
