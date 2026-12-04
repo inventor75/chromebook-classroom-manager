@@ -1,0 +1,8 @@
+// Runs before the page draws, so it doesn't flash the wrong colours. The look is chosen per browser with the header
+// toggle ("auto" follows the computer); until someone picks one, the school's default from Settings is used
+// (app.js remembers it here after it loads /api/config).
+(function () {
+  var pick = localStorage.getItem("look") || localStorage.getItem("schoolLook") || "light";
+  var dark = pick === "dark" || (pick === "auto" && window.matchMedia("(prefers-color-scheme: dark)").matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+})();

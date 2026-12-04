@@ -105,6 +105,11 @@ Docker:
 - [ ] Google Admin guide: install the extension on a test OU, then roll out.
 - [ ] Optional guides: Google sign-in, Google directory sync (Cloud setup, with screenshots).
 - [ ] Upgrading, backups and restore, troubleshooting, privacy and legal notes.
+- [ ] **In-app setup help pages.** Static HTML pages served by the server (not inside the dashboard screens), one per
+      setup task, each walking through exactly where every setting is, step by step with screenshots: Google Admin
+      extension install and policy (update URL, serverUrl, student key), Google sign-in (OAuth client), Google
+      directory sync and domain verification, network/DNS. The Settings sections link to them ("How do I set this
+      up?") so no admin is left guessing.
 - [ ] Verify every guide on a clean machine.
 
 ### Phase 7: Code comments
@@ -121,7 +126,9 @@ Docker:
 - [ ] Class periods / schedule.
 - [ ] Optional: list every Chromebook the server knows (Settings), and import names/rooms from Google Admin.
 - [ ] Co-teachers and substitutes; monitoring only during school hours.
-- [ ] UI refresh, logo and icons (16/48/128), store screenshots.
+- [x] UI refresh: new dashboard (classes, live view, modes, users, settings, light/dark) and student pages
+      (extension 0.11.0), per docs/UI-REDESIGN.md. Student replies to messages: front end only, back end to do.
+- [ ] Logo and icons (16/48/128), store screenshots.
 - [ ] Privacy policy page; optional Chrome Web Store listing.
 - [ ] Verified student identity (Google token) and per-device tokens; CSV class-list import.
 

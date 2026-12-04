@@ -2,14 +2,35 @@
 // The background worker does the talking to the server (see joinClass in background.js).
 const $ = (id) => document.getElementById(id);
 
-chrome.runtime.sendMessage({ type: "status" }).then((s) => {
-  if (!s) return;
-  $("status").classList.toggle("on", s.connected);
-  $("statustext").textContent = s.connected ? `Connected as ${s.email}` : s.problem || "Not connected to the classroom server";
-  $("viewed").hidden = s.mode === "off";
-  $("recording").hidden = !s.recording;
-  $("ver").textContent = `Version ${s.version}`;
-}).catch(() => {});
+function item(list, text, cls) {
+  const li = document.createElement("li");
+  li.textContent = text;
+  if (cls) li.className = cls;
+  list.append(li);
+}
+function loadStatus() {
+  return chrome.runtime.sendMessage({ type: "status" }).then((s) => {
+    if (!s) return;
+    $("status").classList.toggle("on", s.connected);
+    $("statustext").textContent = s.connected ? `Connected as ${s.email}` : s.problem || "Not connected to the classroom server";
+    const now = $("now");
+    now.replaceChildren();
+    if (s.locked) item(now, "Your screen is locked by your teacher", "watch");
+    if (s.mode && s.mode !== "off") item(now, "Your teacher can see your screen", "watch");
+    if (s.rules) {
+      const what = s.rules.mode === "allow" ? "only some sites allowed" : s.rules.mode === "block" ? "some sites blocked" : "";
+      item(now, [s.rules.name ? `Mode: ${s.rules.name}` : "A class mode is on", what].filter(Boolean).join(" · "));
+    }
+    if (s.recording) item(now, "The pages you visit are recorded until class ends");
+    if (!now.children.length) item(now, "Nothing right now", "none");
+    const classes = Array.isArray(s.classes) ? s.classes : [];
+    $("classes").replaceChildren();
+    for (const c of classes) item($("classes"), c);
+    $("classessec").hidden = !classes.length;
+    $("ver").textContent = `Version ${s.version}`;
+  }).catch(() => {});
+}
+loadStatus();
 
 $("f").onsubmit = async (e) => {
   e.preventDefault();
@@ -32,6 +53,7 @@ $("f").onsubmit = async (e) => {
             ? `You're already in ${r.className}.`
             : `You joined ${r.className}.`;
       $("code").value = "";
+      setTimeout(loadStatus, 800); // the new class shows up once the server sends the list
     } else {
       $("result").className = "err";
       $("result").textContent = (r && r.error) || "Something went wrong. Try again.";

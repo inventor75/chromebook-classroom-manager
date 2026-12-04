@@ -185,6 +185,7 @@ function handleCommand(msg) {
   else if (msg.type === "announce") showAnnouncement(msg);
   else if (msg.type === "closeTabs") closeTabs(msg.tabIds);
   else if (msg.type === "mute") setMute(msg);
+  else if (msg.type === "classes") setClassNames(msg.names);
   else if (msg.type === "joinResult") pendingJoins.get(msg.id)?.(msg), pendingJoins.delete(msg.id);
 }
 
@@ -192,6 +193,12 @@ function handleCommand(msg) {
 // The server decides what the code does: a student code adds this student to the class, a Chromebook code adds this
 // Chromebook (whoever uses it later shows up in that class).
 let connectedEmail = "";
+let classNames = []; // the classes this student is in, for the toolbar popup
+function setClassNames(names) {
+  classNames = Array.isArray(names) ? names.slice(0, 20).map((n) => String(n).slice(0, 80)) : [];
+  chrome.storage.session.set({ classes: classNames });
+}
+chrome.storage.session.get("classes").then(({ classes }) => { if (Array.isArray(classes)) classNames = classes; });
 let connectProblem = ""; // why the server turned this Chromebook away, shown in the toolbar popup
 let joinSeq = 0;
 const pendingJoins = new Map(); // request id -> function that answers the popup
@@ -324,7 +331,7 @@ chrome.webNavigation.onHistoryStateUpdated.addListener(async (d) => {
 async function setRules(msg) {
   if (msg.mode !== "allow" && msg.mode !== "block" && msg.mode !== "open") return clearRules();
   rulesState = {
-    mode: msg.mode, sites: msg.sites ?? [], until: msg.until, by: msg.by,
+    mode: msg.mode, sites: msg.sites ?? [], until: msg.until, by: msg.by, name: String(msg.name ?? "").slice(0, 60),
     oneTab: msg.oneTab === true, mute: msg.mute === true,
   };
   await chrome.storage.session.set({ rules: rulesState });
@@ -565,12 +572,12 @@ async function showAnnouncement(msg) {
   if (lockState) return; // the lock screen stays on top; the message would be hidden behind it
   const text = String(msg.message ?? "").slice(0, 500);
   if (!text) return;
-  await chrome.storage.session.set({ announce: { message: text, by: String(msg.by ?? "").slice(0, 100), at: Date.now() } });
+  await chrome.storage.session.set({ announce: { message: text, by: String(msg.by ?? "").slice(0, 100), className: String(msg.className ?? "").slice(0, 80), at: Date.now() } });
   // Reuse the message window if one is already open, so several messages don't pile up windows.
   const wins = await chrome.windows.getAll({ populate: true });
   const open = wins.find((w) => w.tabs?.some((t) => (t.url || t.pendingUrl || "").startsWith(ANNOUNCE_URL)));
   if (open) return chrome.windows.update(open.id, { focused: true, drawAttention: true }).catch(() => {});
-  chrome.windows.create({ url: ANNOUNCE_URL, type: "popup", width: 520, height: 340, focused: true }).catch(() => {});
+  chrome.windows.create({ url: ANNOUNCE_URL, type: "popup", width: 520, height: 400, focused: true }).catch(() => {});
 }
 
 // ---------- close tabs ----------
@@ -624,7 +631,7 @@ let lockBusy = false;
 
 async function setLock(msg) {
   if (!msg.locked) return releaseLock();
-  lockState = { message: msg.message, by: msg.by, until: msg.until };
+  lockState = { message: msg.message, by: msg.by, until: msg.until, className: String(msg.className ?? "").slice(0, 80) };
   await chrome.storage.session.set({ lock: lockState });
   enforceLock();
 }
@@ -754,7 +761,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         const hw = await getHardware(cfg);
         sendResponse({ connected: !!ws && ws.readyState === WebSocket.OPEN, email: connectedEmail, mode,
           identified: !!hw.id, managed: !!cfg.managed, version: chrome.runtime.getManifest().version, problem: connectProblem,
-          recording: historyOn });
+          recording: historyOn, locked: !!lockState, classes: classNames,
+          rules: rulesState ? { mode: rulesState.mode, name: rulesState.name || "", by: rulesState.by || "" } : null });
       });
       return true; // answer comes later
     }
@@ -763,6 +771,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       return true;
     }
   }
+  // A student's reply to a teacher's message. Front end only for now: the server side (the teacher sees replies on the
+  // tile) is still to do, so the reply is not sent anywhere yet.
+  else if (msg.type === "reply" && sender.id === chrome.runtime.id) sendResponse({ ok: true });
   // The blocked page tells us which site it replaced; pass it on so the teacher sees who tried what.
   else if (msg.type === "blocked" && sender.id === chrome.runtime.id && (sender.url || "").startsWith(BLOCKED_PAGE)) {
     if (rulesState && ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "blocked", url: String(msg.url).slice(0, 500) }));

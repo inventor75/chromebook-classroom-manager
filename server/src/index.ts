@@ -73,6 +73,7 @@ interface Student {
   historyKey: string; // whether this student's extension was last told to record history ("?" = not told yet)
   concernSeen: Map<string, number>; // term -> last time it was reported (stops repeats)
   lowBattery: boolean;
+  classesKey?: string; // the class names last sent to this Chromebook
 }
 
 /** What an extension reports about itself every 30 seconds or so (cleaned in cleanHealth). */
@@ -123,6 +124,7 @@ const teachers = new Map<WebSocket, TeacherConn>();
 interface LockInfo {
   message: string;
   by: string;
+  className: string; // shown small on the lock screen ("Algebra 2 · Period 2")
   until: number;
 }
 const locks = new Map<number, LockInfo>();
@@ -131,6 +133,11 @@ const locks = new Map<number, LockInfo>();
 const studentLocks = new Map<string, LockInfo & { classId: number }>();
 const LOCK_MAX_MS = 60 * 60 * 1000; // locks always expire so a forgotten lock can't strand a class
 const DEFAULT_LOCK_MSG = "Eyes up — your teacher has locked your screen.";
+/** "Algebra 2 · Period 2", for the student's lock screen and message pop-up. */
+function classLabel(id: number): string {
+  const c = db.prepare("SELECT name, period FROM classes WHERE id = ?").get(id) as { name: string; period: string | null } | undefined;
+  return c ? (c.period ? `${c.name} · Period ${c.period}` : c.name) : "";
+}
 
 // Website rules by class id (in memory; expire on their own like locks).
 interface RulesInfo {
@@ -138,6 +145,7 @@ interface RulesInfo {
   sites: string[];
   oneTab: boolean; // close every other tab and window (test mode)
   mute: boolean; // keep audio muted
+  name: string; // the mode's name ("Unit 3 test"), shown to students on the blocked page and in the pop-up; may be ""
   by: string;
   until: number;
 }
@@ -240,7 +248,7 @@ function recomputeLocks() {
     s.lockKey = key;
     send(
       s.socket,
-      info ? { type: "lock", locked: true, message: info.message, by: info.by, until: info.until } : { type: "lock", locked: false },
+      info ? { type: "lock", locked: true, message: info.message, by: info.by, className: info.className, until: info.until } : { type: "lock", locked: false },
     );
   }
 }
@@ -269,13 +277,13 @@ function recomputeRules() {
       const r = rules.get(cid);
       if (r && (!info || r.until > info.until)) (info = r), (s.rulesClassId = cid);
     }
-    const key = info ? `${info.mode}|${info.until}|${info.oneTab}|${info.mute}|${info.sites.join(",")}` : "";
+    const key = info ? `${info.name}|${info.mode}|${info.until}|${info.oneTab}|${info.mute}|${info.sites.join(",")}` : "";
     if (key === s.rulesKey) continue;
     s.rulesKey = key;
     send(
       s.socket,
       info
-        ? { type: "rules", mode: info.mode, sites: info.sites, by: info.by, until: info.until, oneTab: info.oneTab, mute: info.mute }
+        ? { type: "rules", mode: info.mode, name: info.name, sites: info.sites, by: info.by, until: info.until, oneTab: info.oneTab, mute: info.mute }
         : { type: "rules", mode: "off" },
     );
   }
@@ -283,9 +291,9 @@ function recomputeRules() {
 
 function sendRulesState(only?: [WebSocket, TeacherConn]) {
   for (const [socket, t] of only ? [only] : teachers) {
-    const out: Record<number, { mode: string; sites: string[]; oneTab: boolean; mute: boolean }> = {};
+    const out: Record<number, { mode: string; name: string; sites: string[]; oneTab: boolean; mute: boolean }> = {};
     for (const [id, r] of rules)
-      if (watchableStudents(t.user, id) !== null) out[id] = { mode: r.mode, sites: r.sites, oneTab: r.oneTab, mute: r.mute };
+      if (watchableStudents(t.user, id) !== null) out[id] = { mode: r.mode, name: r.name, sites: r.sites, oneTab: r.oneTab, mute: r.mute };
     send(socket, { type: "rulesState", rules: out });
   }
 }
@@ -347,7 +355,17 @@ setInterval(() => {
 }, 60_000).unref();
 setInterval(() => { try { pruneConcerning(); } catch { /* not important */ } }, 6 * 3600_000).unref();
 
+/** Tells a Chromebook which classes its student is in, for the toolbar pop-up (sent only when it changes). */
+function sendClassNames(s: Student) {
+  const names = classIdsFor(s).map(classLabel).filter(Boolean).sort();
+  const key = names.join("|");
+  if (key === s.classesKey) return;
+  s.classesKey = key;
+  send(s.socket, { type: "classes", names });
+}
+
 const onRosterChange = () => {
+  for (const s of students.values()) sendClassNames(s);
   for (const t of teachers.values()) refreshWatch(t);
   broadcastPresence();
   recomputeMonitoring();
@@ -402,11 +420,11 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
     if (tg.only) {
       // Lock or unlock just the chosen students.
       for (const e of tg.only) {
-        if (m.locked) studentLocks.set(e, { message, by, until: Date.now() + LOCK_MAX_MS, classId: tg.classId });
+        if (m.locked) studentLocks.set(e, { message, by, className: classLabel(tg.classId), until: Date.now() + LOCK_MAX_MS, classId: tg.classId });
         else studentLocks.delete(e);
       }
     } else if (m.locked) {
-      locks.set(tg.classId, { message, by, until: Date.now() + LOCK_MAX_MS });
+      locks.set(tg.classId, { message, by, className: classLabel(tg.classId), until: Date.now() + LOCK_MAX_MS });
     } else {
       // Unlocking the class also releases students locked one by one from it.
       locks.delete(tg.classId);
@@ -428,7 +446,7 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
       const oneTab = m.oneTab === true, mute = m.mute === true;
       if (m.mode !== "open" && !sites.length) return send(socket, { type: "error", error: "add at least one website" });
       if (m.mode === "open" && !oneTab && !mute) return send(socket, { type: "error", error: "choose at least one option, or a site list" });
-      rules.set(id, { mode: m.mode, sites, oneTab, mute, by: t.user.name ?? t.user.email, until: Date.now() + RULES_MAX_MS });
+      rules.set(id, { mode: m.mode, name: typeof m.name === "string" ? m.name.trim().slice(0, 60) : "", sites, oneTab, mute, by: t.user.name ?? t.user.email, until: Date.now() + RULES_MAX_MS });
       const opts = [oneTab && "one tab only", mute && "muted"].filter(Boolean).join(", ");
       logActivity({ actor: t.user.email, action: "rules", classId: id,
         target: m.mode === "allow" ? "only allow" : m.mode === "block" ? "block" : "no site limits",
@@ -452,7 +470,7 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
     if (!tg) return;
     const text = String(m.message ?? "").trim().slice(0, 500);
     if (!text) return send(socket, { type: "error", error: "type a message first" });
-    const r = sendToStudents(tg.members, { type: "announce", message: text, by: t.user.name ?? t.user.email }, EXT_CLASSROOM_TOOLS);
+    const r = sendToStudents(tg.members, { type: "announce", message: text, by: t.user.name ?? t.user.email, className: classLabel(tg.classId) }, EXT_CLASSROOM_TOOLS);
     send(socket, { type: "sent", what: "announce", ...r });
     logActivity({ actor: t.user.email, action: "announce", classId: tg.classId, target: describeStudents(tg.only), detail: text });
   } else if (m.type === "closeTabs") {
@@ -818,6 +836,7 @@ app.get("/ws/student", { websocket: true }, (socket, req) => {
   recomputeMonitoring(); // a class may already be being watched
   recomputeLocks(); // ...or locked: a reloaded Chromebook is re-locked right away
   recomputeRules(); // ...and gets its website rules back
+  sendClassNames(student);
 
   socket.on("message", (data) => {
     let m: any;

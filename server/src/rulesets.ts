@@ -64,8 +64,9 @@ export function saveRuleSet(
         .run(name, mode, JSON.stringify(sites), JSON.stringify(options), owner, now).lastInsertRowid,
     );
   }
-  db.prepare("UPDATE rule_sets SET name = ?, mode = ?, sites = ?, options = ?, updated_at = ? WHERE id = ?")
-    .run(name, mode, JSON.stringify(sites), JSON.stringify(options), now, id);
+  // The owner is saved too: an admin can share a mode (owner null) or take a shared one back.
+  db.prepare("UPDATE rule_sets SET name = ?, mode = ?, sites = ?, options = ?, owner_email = ?, updated_at = ? WHERE id = ?")
+    .run(name, mode, JSON.stringify(sites), JSON.stringify(options), owner, now, id);
   return id;
 }
 

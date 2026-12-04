@@ -3,20 +3,32 @@
 <head>
   <meta charset="utf-8">
   <title>Classroom</title>
+  <link rel="stylesheet" href="student.css">
   <style>
-    body { font-family: system-ui, sans-serif; max-width: 26rem; margin: 5rem auto; padding: 0 1rem; text-align: center; }
-    input, button { font-size: 1rem; padding: .5rem; margin: .25rem; }
-    #err { color: #b00020; }
+    .card .body { text-align: center; }
+    h1 { font-size: 1.35rem; margin: 0 0 .5rem; }
+    p { margin: 0 0 1rem; }
+    form { display: flex; gap: .5rem; }
+    input { flex: 1; min-width: 0; }
+    #err { color: #b00020; margin: .75rem 0 0; }
+    #err:empty { display: none; }
   </style>
 </head>
 <body>
-  <h1>Which student are you?</h1>
-  <p>Type your school email address so your teacher can find you in their class.</p>
-  <form id="f">
-    <input id="email" type="email" placeholder="you@yourschool.org" required size="28" autofocus>
-    <button>Save</button>
-  </form>
-  <p id="err"></p>
+  <div class="center">
+    <div class="card">
+      <div class="titlebar">Classroom</div>
+      <div class="body">
+        <h1>Which student are you?</h1>
+        <p class="muted">Type your school email address so your teacher can find you in their class.</p>
+        <form id="f">
+          <input id="email" type="email" placeholder="you@yourschool.org" required autofocus>
+          <button class="main">Save</button>
+        </form>
+        <p id="err"></p>
+      </div>
+    </div>
+  </div>
   <script src="identify.js"></script>
 </body>
 </html>

@@ -3,35 +3,56 @@
 <head>
   <meta charset="utf-8">
   <title>Classroom Manager</title>
+  <link rel="stylesheet" href="student.css">
   <style>
-    body { font-family: system-ui, sans-serif; width: 300px; margin: 0; padding: 1rem; font-size: .95rem; }
-    h1 { font-size: 1.05rem; margin: 0 0 .5rem; }
-    .muted { color: #666; font-size: .85rem; }
-    #status { margin: 0 0 .75rem; }
-    #status .dot { display: inline-block; width: .6rem; height: .6rem; border-radius: 50%; background: #bbb; margin-right: .35rem; }
-    #status.on .dot { background: #1e8e3e; }
+    html, body { height: auto; }
+    body { width: 320px; font-size: .95rem; background: #fff; }
+    header { background: var(--nav); color: #fff; padding: .75rem 1rem; }
+    header h1 { font-size: 1rem; margin: 0 0 .3rem; }
+    #status { margin: 0; font-size: .85rem; color: #DCD2F2; display: flex; align-items: center; gap: .4rem; }
+    #status .dot { width: .55rem; height: .55rem; border-radius: 50%; background: #8E83A8; flex: none; }
+    #status.on .dot { background: #3DDC84; }
+    section { padding: .8rem 1rem; border-bottom: 1px solid var(--line); }
+    section:last-of-type { border-bottom: 0; }
+    h2 { font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 .45rem; }
     form { display: flex; gap: .4rem; }
-    input { flex: 1; font-size: 1.2rem; letter-spacing: .12em; text-transform: uppercase; padding: .35rem .5rem; min-width: 0; }
-    button { font-size: 1rem; padding: .35rem .75rem; }
-    #result { margin: .6rem 0 0; min-height: 1.2em; }
+    input { flex: 1; font-size: 1.1rem; letter-spacing: .12em; text-transform: uppercase; min-width: 0; }
+    #result { margin: .5rem 0 0; font-size: .88rem; }
+    #result:empty { display: none; }
     #result.ok { color: #1e6b31; }
     #result.err { color: #b00020; }
-    #viewed { margin-top: .75rem; color: #b00020; }
+    ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .35rem; }
+    li { display: flex; gap: .5rem; align-items: baseline; }
+    li::before { content: ""; width: .45rem; height: .45rem; border-radius: 50%; background: var(--accent); flex: none; transform: translateY(-1px); }
+    li.watch::before { background: var(--main); }
+    #now li.none::before { background: var(--line); }
+    #classes li::before { border-radius: 2px; }
+    footer { padding: .5rem 1rem .7rem; font-size: .78rem; }
   </style>
 </head>
 <body>
-  <h1>Classroom Manager</h1>
-  <p id="status"><span class="dot"></span><span id="statustext">Checking…</span></p>
-  <label for="code"><b>Join a class</b></label>
-  <p class="muted" style="margin:.2rem 0 .4rem">Type the code your teacher is showing.</p>
-  <form id="f">
-    <input id="code" autocomplete="off" spellcheck="false" maxlength="9" placeholder="ABC-DEF" autofocus>
-    <button>Join</button>
-  </form>
-  <p id="result"></p>
-  <p id="viewed" hidden>Your teacher can see your screen right now.</p>
-  <p id="recording" class="muted" hidden>The pages you visit in this class are recorded until class ends.</p>
-  <p class="muted" id="ver"></p>
+  <header>
+    <h1>Classroom Manager</h1>
+    <p id="status"><span class="dot"></span><span id="statustext">Checking…</span></p>
+  </header>
+  <section>
+    <h2><label for="code">Join a class</label></h2>
+    <form id="f">
+      <input id="code" autocomplete="off" spellcheck="false" maxlength="9" placeholder="ABC-DEF" autofocus>
+      <button class="main">Join</button>
+    </form>
+    <p class="muted" style="margin:.4rem 0 0;font-size:.82rem">Type the code your teacher is showing.</p>
+    <p id="result"></p>
+  </section>
+  <section>
+    <h2>On right now</h2>
+    <ul id="now"></ul>
+  </section>
+  <section id="classessec" hidden>
+    <h2>Your classes</h2>
+    <ul id="classes"></ul>
+  </section>
+  <footer class="muted" id="ver"></footer>
   <script src="popup.js"></script>
 </body>
 </html>

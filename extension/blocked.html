@@ -1,15 +1,24 @@
 <!doctype html>
+<html lang="en">
 <meta charset="utf-8">
 <title>Site not available</title>
+<link rel="stylesheet" href="student.css">
 <style>
-  body { display: flex; flex-direction: column; align-items: center; justify-content: center; height: 100vh; margin: 0;
-         font-family: system-ui, sans-serif; background: #f6f7f9; color: #222; text-align: center; padding: 2rem; box-sizing: border-box; }
-  h1 { font-size: 2.2rem; margin: 0 0 .5rem; }
-  p { font-size: 1.15rem; max-width: 40ch; }
-  button { font: inherit; padding: .5rem 1.25rem; cursor: pointer; }
+  .card .body { text-align: center; display: flex; flex-direction: column; align-items: center; gap: .75rem; padding: 2rem 1.75rem; }
+  h1 { font-size: 1.5rem; margin: .25rem 0 0; overflow-wrap: anywhere; }
+  p { margin: 0; max-width: 36ch; }
+  #mode { font-weight: 600; color: var(--accent); }
+  #back { margin-top: .5rem; }
 </style>
-<h1>🚫 This site isn't available right now</h1>
-<p id="which" hidden><b id="site"></b> is not allowed during class right now.</p>
-<p>Your teacher has limited which websites can be used during class, and can see which sites were tried.</p>
-<button id="back">Go back</button>
+<div class="center">
+  <div class="card"><div class="body">
+    <span class="icon red"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+      <circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg></span>
+    <h1><span id="site">This site</span> isn't allowed right now</h1>
+    <p id="modeline" hidden>Your class is in <span id="mode"></span>.</p>
+    <p class="muted">Your teacher can see which sites were tried.</p>
+    <button id="back" class="main">Go back</button>
+  </div></div>
+</div>
 <script src="blocked.js"></script>
+</html>

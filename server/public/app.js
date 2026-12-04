@@ -1,5 +1,7 @@
 // Dashboard logic. Kept in its own file (not inline in index.html) so the content security policy can forbid
 // inline scripts: any script injected into the page is then refused by the browser.
+// The screens follow docs/UI-REDESIGN.md (1 sign-in, 2 class list, 3 live class, 4 zoomed student, 5 modes,
+// 6 users, 7 settings).
 const $ = (id) => document.getElementById(id);
 let me = null, classes = [], online = new Set(), ws = null;
 let hwOnline = new Map(); // Chromebook (Google Admin device ID) -> email of whoever is signed in on it now
@@ -14,18 +16,46 @@ async function api(method, url, body) {
   if (!r.ok) throw Object.assign(new Error(data.error || r.statusText), { status: r.status });
   return data;
 }
-const showErr = (e) => { $("msg").textContent = e ? e.message : ""; };
+let msgTimer = null;
+const showErr = (e) => {
+  $("msg").textContent = e ? e.message : "";
+  clearTimeout(msgTimer);
+  if (e) msgTimer = setTimeout(() => ($("msg").textContent = ""), 6000);
+};
 const el = (tag, props = {}, ...kids) => {
   const n = Object.assign(document.createElement(tag), props);
-  n.append(...kids);
+  n.append(...kids.filter((k) => k !== null && k !== undefined && k !== false));
   return n;
 };
+const shortName = (email) => email.split("@")[0];
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const clock = (t) => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+const byText = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: "base" });
+const initials = (email) => {
+  const parts = shortName(email).split(/[._-]+/).filter(Boolean);
+  return ((parts[0] || "?")[0] + (parts.length > 1 ? parts[parts.length - 1][0] : "")).toUpperCase();
+};
 
-// ---------- login ----------
+// ---------- look: light / dark / match the computer (per browser; theme.js applies it before the page draws) ----------
+function applyLook() {
+  const pick = localStorage.getItem("look") || localStorage.getItem("schoolLook") || "light";
+  const dark = pick === "dark" || (pick === "auto" && matchMedia("(prefers-color-scheme: dark)").matches);
+  document.documentElement.dataset.theme = dark ? "dark" : "light";
+  for (const b of document.querySelectorAll("#look button")) b.classList.toggle("on", b.dataset.look === pick);
+}
+for (const b of document.querySelectorAll("#look button")) b.onclick = () => { localStorage.setItem("look", b.dataset.look); applyLook(); };
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyLook);
+applyLook();
+
+// ---------- screen 1: sign-in ----------
 async function showLogin() {
   $("app").classList.add("hidden");
   $("login").classList.remove("hidden");
   const cfg = await api("GET", "/api/config");
+  if (cfg.defaultLook) { localStorage.setItem("schoolLook", cfg.defaultLook); applyLook(); }
+  $("lschool").textContent = cfg.schoolName || "";
+  $("lnotice").textContent = cfg.signinNotice || "";
+  $("lnotice").classList.toggle("hidden", !cfg.signinNotice);
   if (cfg.devLogin) $("devform").classList.remove("hidden");
   if (cfg.googleClientId) {
     $("gwrap").classList.remove("hidden");
@@ -41,7 +71,7 @@ async function showLogin() {
           catch (e) { $("loginerr").textContent = e.message; }
         },
       });
-      google.accounts.id.renderButton($("gbtn"), { theme: "outline", size: "large" });
+      google.accounts.id.renderButton($("gbtn"), { theme: "outline", size: "large", width: 300, text: "signin_with" });
     };
     init();
   }
@@ -49,6 +79,11 @@ async function showLogin() {
 $("localform").onsubmit = async (e) => {
   e.preventDefault();
   try { await api("POST", "/api/auth/login", { username: $("luser").value, password: $("lpass").value }); $("lpass").value = ""; $("loginerr").textContent = ""; start(); }
+  catch (err) { $("loginerr").textContent = err.message; }
+};
+$("devform").onsubmit = async (e) => {
+  e.preventDefault();
+  try { await api("POST", "/api/auth/dev", { email: $("devemail").value }); start(); }
   catch (err) { $("loginerr").textContent = err.message; }
 };
 
@@ -61,7 +96,7 @@ function showPasswordBox(forced) {
   $("pwcancel").classList.toggle("hidden", forced);
   $("pwerr").textContent = "";
 }
-$("chpw").onclick = () => showPasswordBox(false);
+$("chpw").onclick = () => { $("usermenu").classList.add("hidden"); showPasswordBox(false); };
 $("pwcancel").onclick = () => { $("pwbox").classList.add("hidden"); $("app").classList.remove("hidden"); };
 $("pwform").onsubmit = async (e) => {
   e.preventDefault();
@@ -73,13 +108,9 @@ $("pwform").onsubmit = async (e) => {
     start();
   } catch (err) { $("pwerr").textContent = err.message; }
 };
-
-$("devform").onsubmit = async (e) => {
-  e.preventDefault();
-  try { await api("POST", "/api/auth/dev", { email: $("devemail").value }); start(); }
-  catch (err) { $("loginerr").textContent = err.message; }
-};
 $("logout").onclick = async () => { await api("POST", "/api/logout", {}); if (ws) ws.close(); location.reload(); };
+$("whobtn").onclick = (e) => { e.stopPropagation(); $("usermenu").classList.toggle("hidden"); };
+document.addEventListener("click", (e) => { if (!e.target.closest(".menuwrap")) $("usermenu").classList.add("hidden"); });
 
 // ---------- live presence ----------
 function connectWs() {
@@ -89,18 +120,21 @@ function connectWs() {
   ws.onmessage = (e) => {
     const m = JSON.parse(e.data);
     if (m.type === "presence") {
-      online = new Set(m.students.map((s) => s.email));
+      const now = Date.now();
+      const next = new Set(m.students.map((s) => s.email));
+      for (const em of next) { if (!online.has(em)) onlineSince.set(em, now); lastSeen.set(em, now); }
+      online = next;
       idleBy = new Map(m.students.filter((s) => s.idle && s.idle !== "active").map((s) => [s.email, s.idle]));
       lowBattery = new Set(m.students.filter((s) => s.low).map((s) => s.email));
       hwOnline = new Map(m.students.filter((s) => s.hw).map((s) => [s.hw, s.email]));
       renderClasses();
-      // On a class with Chromebooks, who sits at which one changes the tiles; otherwise just the online dots.
+      // On a class with Chromebooks, who sits at which one changes the tiles; otherwise just their state.
       if (watching && watching.devices.length && deviceKey() !== gridKey) buildGrid(); else updateTiles();
     }
     else if (m.type === "joined") onJoined(m);
     else if (m.type === "frame") onFrame(m);
     else if (m.type === "locks") { lockedIds = new Set(m.classIds); lockedStudents = m.students || {}; updateLockUi(); }
-    else if (m.type === "rulesState") { rulesById = m.rules; updateRulesUi(true); }
+    else if (m.type === "rulesState") { rulesById = m.rules; updateRulesUi(); }
     else if (m.type === "sent") showSent(m);
     else if (m.type === "historyData") showHistory(m);
     else if (m.type === "flag") { flagged.set(m.email, m.at); addFlag(m); updateTiles(); }
@@ -123,18 +157,17 @@ function connectWs() {
   };
 }
 
-// ---------- live view ----------
-let watching = null; // { id, name, students: [emails], devices: [{ id, label, ... }] }
+// ---------- screen 3: live class view ----------
+let watching = null; // { id, name, period, students: [emails], devices: [{ id, label, ... }] }
 let zoomEmail = null, zoomTabsKey = "";
 const frames = new Map();
+const lastFrameAt = new Map(), onlineSince = new Map(), lastSeen = new Map(); // email -> time
+const INACTIVE_MS = 2 * 60_000; // no screen for this long while watching: moved to "Not active"
 const wsSend = (o) => ws && ws.readyState === 1 && ws.send(JSON.stringify(o));
-const shortName = (email) => email.split("@")[0];
-const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
-const clock = (t) => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
 
 let screensOn = true, lockedIds = new Set(), lockedStudents = {}; // lockedStudents: { classId: [emails locked one by one] }
 const selected = new Set(); // ticked tiles; empty = act on the whole class
-let alerts = [], alertsClearedAt = 0; // students who tried a blocked site
+let alerts = [], alertsClearedAt = 0; // students who tried a blocked site, and concerning-content marks
 
 const scopeText = () => (selected.size ? plural(selected.size, "selected student") : "the whole class");
 // Every classroom command names the class and, when tiles are ticked, just those students.
@@ -149,12 +182,12 @@ function updateScopeUi() {
   if (!watching) return;
   const who = selected.size ? `${selected.size} selected` : "class";
   $("scopelabel").textContent = scopeText();
+  $("scopebar").classList.toggle("some", selected.size > 0);
   $("selnone").classList.toggle("hidden", !selected.size);
-  $("lockbtn").textContent = `🔒 Lock ${who}`;
-  $("annbtn").textContent = `📣 Send to ${who}`;
+  $("lockbtn").textContent = `Lock ${who}`;
+  $("annbtn").textContent = `Send to ${who}`;
   $("pushbtn").textContent = `Open for ${who}`;
-  $("closetabsbtn").textContent = `✖ Close all web tabs (${who})`;
-  for (const t of document.querySelectorAll("#grid .tile")) {
+  for (const t of document.querySelectorAll("#live .tile")) {
     const on = selected.has(t.dataset.email);
     t.classList.toggle("selected", on);
     t.querySelector(".pick").checked = on;
@@ -166,41 +199,51 @@ function updateLockUi() {
   if (!watching) return;
   const classLocked = lockedIds.has(watching.id);
   const single = lockedStudents[watching.id] || [];
-  $("lockstatus").textContent = classLocked ? "🔒 The whole class is LOCKED"
-    : single.length ? `🔒 ${plural(single.length, "student")} locked` : "";
+  $("lockstatus").textContent = classLocked ? "Whole class locked" : single.length ? `${plural(single.length, "student")} locked` : "";
   $("lockbtn").disabled = classLocked;
   $("unlockbtn").disabled = !classLocked && !single.length;
   // While the whole class is locked, Unlock frees everyone (unlocking a few wouldn't free them).
-  $("unlockbtn").textContent = classLocked || !selected.size ? "🔓 Unlock class" : `🔓 Unlock ${selected.size} selected`;
-  for (const t of document.querySelectorAll("#grid .tile")) t.querySelector(".b-lock").hidden = !t.dataset.email || !isLocked(t.dataset.email);
+  $("unlockbtn").textContent = classLocked || !selected.size ? "Unlock class" : `Unlock ${selected.size} selected`;
+  for (const t of document.querySelectorAll("#live .tile")) t.querySelector(".b-lock").hidden = !t.dataset.email || !isLocked(t.dataset.email);
   if (zoomEmail) {
-    $("zlock").textContent = isLocked(zoomEmail) ? "🔓 Unlock" : "🔒 Lock";
+    $("zlock").textContent = isLocked(zoomEmail) ? "Unlock" : "Lock";
     $("zlock").disabled = classLocked;
   }
 }
 let rulesById = {};
 let idleBy = new Map(); // email -> "idle" | "locked" for students whose Chromebook is not in use
-// fill = true copies the active rules into the form (when the panel opens or rules change elsewhere)
-function updateRulesUi(fill) {
+function updateRulesUi() {
   if (!watching) return;
   const r = rulesById[watching.id];
-  const opts = r ? [r.oneTab && "one tab only", r.mute && "muted"].filter(Boolean).join(", ") : "";
-  $("rulestatus").textContent = r
-    ? "ACTIVE: " + (r.mode === "allow" ? `only ${r.sites.length} allowed site(s)` : r.mode === "block" ? `${r.sites.length} blocked site(s)` : "no site limits") + (opts ? ` (${opts})` : "")
-    : "";
+  const what = r ? r.name || (r.mode === "allow" ? `only ${plural(r.sites.length, "site")}` : r.mode === "block" ? `${plural(r.sites.length, "site")} blocked` : "no site limits") : "";
+  $("rulestatus").textContent = r ? `Active: ${what}` : "";
+  $("rulestatus").classList.toggle("hidden", !r);
+  $("rsstop").disabled = !r;
 }
 function showSent(m) {
   const verb = { openUrl: "Opened on", announce: "Message shown on", closeTabs: "Closed tabs on", mute: "Muted", unmute: "Unmuted" }[m.what] || "Sent to";
   let text = `${verb} ${plural(m.count, "online Chromebook")}.`;
-  if (m.old) text += ` ${plural(m.old, "Chromebook")} skipped: the extension there needs to update first (this needs extension 0.9.0).`;
+  if (m.old) text += ` ${plural(m.old, "Chromebook")} skipped: the extension there needs to update first.`;
   $("livestatus").textContent = text;
 }
 
+// ---- the small boxes under the control groups (lock message, message, open a page) ----
+const boxes = ["lockbox", "annbox", "pushbox"];
+function toggleBox(id, focus) {
+  const open = $(id).classList.contains("hidden");
+  for (const b of boxes) $(b).classList.add("hidden");
+  if (open) { $(id).classList.remove("hidden"); $(focus).focus(); }
+}
+$("lockmsgbtn").onclick = () => toggleBox("lockbox", "lockmsg");
+$("annopen").onclick = () => toggleBox("annbox", "annmsg");
+$("pushopen").onclick = () => toggleBox("pushbox", "pushurl");
+for (const b of document.querySelectorAll(".boxclose")) b.onclick = () => b.closest(".popbox").classList.add("hidden");
+$("lockmsg").addEventListener("input", () => { $("lockmsgbtn").textContent = $("lockmsg").value.trim() ? "✎ lock message" : "+ lock message"; });
+
 // ---- modes (saved rule sets): picking one for a class ----
 let ruleSets = [];
-const plural1 = (n, w) => `${n} ${w}${n === 1 ? "" : "s"}`;
 function modeSummary(r) {
-  const base = r.mode === "allow" ? `Only allows ${plural1(r.sites.length, "site")}` : r.mode === "block" ? `Blocks ${plural1(r.sites.length, "site")}` : "No website limits";
+  const base = r.mode === "allow" ? `Only allows ${plural(r.sites.length, "site")}` : r.mode === "block" ? `Blocks ${plural(r.sites.length, "site")}` : "No website limits";
   return [base, r.options.oneTab && "one tab only", r.options.mute && "audio muted"].filter(Boolean).join(" · ");
 }
 async function loadRuleSets(keepId) {
@@ -218,72 +261,12 @@ $("rsapply").onclick = () => {
   const r = currentRuleSet();
   if (!r) return;
   showErr();
-  wsSend({ type: "rules", classId: watching.id, mode: r.mode, sites: r.sites, oneTab: !!r.options.oneTab, mute: !!r.options.mute });
+  wsSend({ type: "rules", classId: watching.id, name: r.name, mode: r.mode, sites: r.sites, oneTab: !!r.options.oneTab, mute: !!r.options.mute });
 };
 $("rsstop").onclick = () => { showErr(); wsSend({ type: "rules", classId: watching.id, mode: "off" }); };
 $("editmodes").onclick = () => showView("modes");
 $("mutebtn").onclick = () => cmd("mute", { muted: true });
 $("unmutebtn").onclick = () => cmd("mute", { muted: false });
-
-// ---- the Modes page: make, edit, copy and delete ----
-let editingMode = null; // id of the mode being edited, or null for a new one
-function clearModeForm() {
-  editingMode = null;
-  $("modeformtitle").textContent = "New mode";
-  $("modename").value = ""; $("modekind").value = "allow"; $("modesites").value = "";
-  $("modeonetab").checked = false; $("modemute").checked = false; $("modeshare").checked = false; $("modeshare").disabled = false;
-  $("modemsg").textContent = ""; $("modekind").onchange();
-}
-function fillModeForm(r, copy) {
-  editingMode = copy ? null : r.id;
-  $("modeformtitle").textContent = copy ? "New mode (copy)" : `Editing: ${r.name}`;
-  $("modename").value = copy ? `Copy of ${r.name}`.slice(0, 60) : r.name;
-  $("modekind").value = r.mode; $("modesites").value = r.sites.join("\n");
-  $("modeonetab").checked = !!r.options.oneTab; $("modemute").checked = !!r.options.mute;
-  $("modeshare").checked = !copy && r.shared;
-  $("modeshare").disabled = editingMode !== null; // whether a mode is shared is chosen when it is made
-  $("modemsg").textContent = ""; $("modekind").onchange();
-  $("modename").focus();
-}
-function renderModes() {
-  const list = $("modelist");
-  if (!ruleSets.length) return void (list.textContent = "No modes yet. Make your first one below.");
-  list.replaceChildren(...ruleSets.map((r) => {
-    const mine = me.role === "admin" || !r.shared;
-    const card = el("div", { className: "modecard" },
-      el("strong", {}, r.name), el("span", { className: "tag" }, r.shared ? "shared with all teachers" : "yours"),
-      el("div", { className: "muted" }, modeSummary(r)));
-    if (r.sites.length) card.append(el("div", { className: "muted", style: "font-size:.8rem" }, r.sites.slice(0, 12).join(", ") + (r.sites.length > 12 ? ` … +${r.sites.length - 12} more` : "")));
-    const row = el("div", { className: "row" });
-    if (mine) row.append(el("button", { type: "button", onclick: () => fillModeForm(r, false) }, "Edit"));
-    row.append(el("button", { type: "button", onclick: () => fillModeForm(r, true), title: "Start a new mode of your own from this one" }, "Make my own copy"));
-    if (mine) row.append(el("button", { type: "button", onclick: async () => {
-      if (!confirm(`Delete the mode "${r.name}"?`)) return;
-      try { await api("DELETE", `/api/rule-sets/${r.id}`); if (editingMode === r.id) clearModeForm(); await loadModes(); } catch (e) { showErr(e); }
-    } }, "Delete"));
-    card.append(row);
-    return card;
-  }));
-}
-async function loadModes() { await loadRuleSets(); renderModes(); }
-$("modecancel").onclick = clearModeForm;
-$("modeform").onsubmit = async (e) => {
-  e.preventDefault();
-  const body = { name: $("modename").value, mode: $("modekind").value, sites: $("modesites").value,
-    options: { oneTab: $("modeonetab").checked, mute: $("modemute").checked } };
-  try {
-    if (editingMode) await api("PUT", `/api/rule-sets/${editingMode}`, body);
-    else await api("POST", "/api/rule-sets", { ...body, shared: me.role === "admin" && $("modeshare").checked });
-    clearModeForm();
-    await loadModes();
-    $("modemsg").className = "muted";
-    $("modemsg").textContent = "Saved.";
-    setTimeout(() => ($("modemsg").textContent = ""), 2500);
-  } catch (err) { $("modemsg").className = "err"; $("modemsg").textContent = err.message; }
-};
-$("modekind").onchange = () => { $("modesites").disabled = $("modekind").value === "open"; };
-$("modesback").onclick = () => showView("classes");
-$("modesbtn").onclick = () => showView("modes");
 
 $("lockbtn").onclick = () => cmd("lock", { locked: true, message: $("lockmsg").value });
 $("unlockbtn").onclick = () => {
@@ -294,11 +277,14 @@ $("annbtn").onclick = () => {
   const message = $("annmsg").value.trim();
   if (!message) return showErr(new Error("Type the message first."));
   cmd("announce", { message });
+  $("annmsg").value = ""; $("annbox").classList.add("hidden");
 };
 $("annmsg").addEventListener("keydown", (e) => { if (e.key === "Enter") $("annbtn").click(); });
 $("pushbtn").onclick = () => {
   const url = $("pushurl").value.trim();
-  if (url) cmd("openUrl", { url });
+  if (!url) return showErr(new Error("Type a web address first."));
+  cmd("openUrl", { url });
+  $("pushurl").value = ""; $("pushbox").classList.add("hidden");
 };
 $("pushurl").addEventListener("keydown", (e) => { if (e.key === "Enter") $("pushbtn").click(); });
 $("closetabsbtn").onclick = () => {
@@ -315,9 +301,10 @@ $("screens").onclick = () => {
   $("grid").classList.toggle("noshots", !screensOn);
   if (!screensOn) closeZoom(false);
   wsSend({ type: "watch", classId: screensOn ? watching.id : null });
+  updateTiles();
 };
 
-// ---- students who tried a blocked site ----
+// ---- students who tried a blocked site, and concerning-content marks ----
 function addAlert(a, fresh) {
   if (!watching || a.at <= alertsClearedAt) return;
   if (a.classId ? a.classId !== watching.id : !watching.students.includes(a.email)) return;
@@ -338,8 +325,9 @@ function renderAlerts() {
   $("alerts").classList.toggle("hidden", !alerts.length);
   $("alertlist").replaceChildren(...alerts.map((a) =>
     a.kind === "flag"
-      ? el("li", { textContent: `${clock(a.at)} — ${shortName(a.email)}: concerning content`, title: a.email, style: "color:#b3261e;font-weight:600" })
+      ? el("li", { textContent: `${clock(a.at)} — ${shortName(a.email)}: concerning content`, title: a.email, style: "color:var(--main);font-weight:600" })
       : el("li", { textContent: `${clock(a.at)} — ${shortName(a.email)} tried ${a.host}`, title: `${a.email}\n${a.url}` })));
+  if (zoomEmail) renderZoomBlocked();
 }
 $("alertsclear").onclick = () => { alertsClearedAt = Date.now(); alerts = []; renderAlerts(); };
 // Alerts from the last 3 hours, so they survive a page reload.
@@ -352,23 +340,28 @@ async function loadRecentAlerts(classId) {
   } catch { /* not important enough to show an error */ }
 }
 
+const classTitle = (c) => (c.period ? `${c.name} · Period ${c.period}` : c.name);
 function watchClass(c) {
-  watching = { id: c.id, name: c.name, students: c.students, devices: c.devices || [] };
-  frames.clear(); selected.clear(); alerts = []; alertsClearedAt = 0; renderAlerts();
+  watching = { id: c.id, name: c.name, period: c.period, students: c.students, devices: c.devices || [] };
+  frames.clear(); lastFrameAt.clear(); selected.clear(); alerts = []; alertsClearedAt = 0; renderAlerts();
   screensOn = true; $("screens").textContent = "Hide screens"; $("grid").classList.remove("noshots");
-  $("livestatus").textContent = ""; $("lockmsg").value = ""; $("annmsg").value = "";
+  $("livestatus").textContent = ""; $("lockmsg").value = ""; $("annmsg").value = ""; $("lockmsgbtn").textContent = "+ lock message";
+  for (const b of boxes) $(b).classList.add("hidden");
+  $("historybox").classList.add("hidden");
   wsSend({ type: "watch", classId: c.id });
   loadRuleSets();
-  updateRulesUi(true);
+  updateRulesUi();
   buildGrid();
   loadRecentAlerts(c.id);
+  $("classessec").classList.add("hidden");
   $("live").classList.remove("hidden");
-  $("live").scrollIntoView({ behavior: "smooth" });
+  window.scrollTo(0, 0);
 }
 function stopWatching() {
   watching = null; closeZoom(false); selected.clear();
   wsSend({ type: "watch", classId: null });
   $("live").classList.add("hidden");
+  if (view === "classes") $("classessec").classList.remove("hidden");
 }
 $("stopwatch").onclick = stopWatching;
 
@@ -391,58 +384,93 @@ function makeTile(email, title, sub) {
     updateScopeUi();
   };
   const badges = el("div", { className: "badges" },
-    el("span", { className: "b-lock", textContent: "🔒", hidden: true, title: "Locked" }),
+    el("span", { className: "b-lock", textContent: "Locked", hidden: true }),
     el("span", { className: "b-tabs", hidden: true }));
   const tile = el("div", { className: "tile" }, pick, badges, shot,
-    el("div", { className: "cap" }, el("b", { textContent: title, title: sub }), el("span", { textContent: "" })));
+    el("div", { className: "cap" }, el("b", { textContent: title, title: sub }), el("span", { className: "meta" }), el("span", { className: "page", textContent: "" })));
   tile.dataset.email = email;
+  tile.dataset.title = title;
   if (!email) { pick.hidden = true; pick.disabled = true; tile.classList.add("empty"); }
-  // Click a screen to zoom in; with screens hidden, clicking a name selects it instead.
+  // Click a screen to zoom in; with screens hidden or nobody there, clicking selects instead.
   tile.onclick = () => { if (!email) return; screensOn && online.has(email) ? openZoom(email) : pick.click(); };
   return tile;
 }
 
+let tiles = []; // every tile of the watched class, active or not
 function buildGrid() {
-  $("livetitle").textContent = watching.name;
+  $("livetitle").textContent = classTitle(watching);
   gridKey = deviceKey();
-  const grid = $("grid");
-  grid.replaceChildren();
   const all = new Set(members());
   for (const e of selected) if (!all.has(e)) selected.delete(e); // removed from the class, or left its Chromebook
-  // The room's Chromebooks first (named by seat), showing whoever is on each; then students not on one of them.
+  // The room's Chromebooks (named by seat) showing whoever is on each, then students not on one of them.
+  tiles = [];
   const shown = new Set();
   for (const dv of watching.devices) {
     const email = hwOnline.get(dv.id);
     if (email && !shown.has(email)) {
       shown.add(email);
-      grid.append(makeTile(email, `💻 ${dv.label} · ${shortName(email)}`, `${dv.label}\n${email}`));
+      tiles.push(makeTile(email, `${dv.label} · ${shortName(email)}`, `${dv.label}\n${email}`));
     } else if (!email) {
-      grid.append(makeTile("", `💻 ${dv.label}`, dv.lastEmail ? `Last used by ${dv.lastEmail}` : dv.label));
+      tiles.push(makeTile("", dv.label, dv.lastEmail ? `Last used by ${dv.lastEmail}` : dv.label));
     }
   }
-  for (const email of watching.students) if (!shown.has(email)) grid.append(makeTile(email, shortName(email), email));
+  for (const email of watching.students) if (!shown.has(email)) tiles.push(makeTile(email, shortName(email), email));
+  tiles.sort((a, b) => byText(a.dataset.title, b.dataset.title));
+  $("grid").replaceChildren(); $("bars").replaceChildren();
+  placed = "";
   updateTiles();
   for (const [, f] of frames) if (all.has(f.email)) paintTile(f);
   updateScopeUi();
 }
-function tileFor(email) { return [...document.querySelectorAll("#grid .tile")].find((t) => t.dataset.email === email); }
+function tileFor(email) { return tiles.find((t) => t.dataset.email === email); }
+
+// Why a student is in "Not active", or "" when they are active.
+function inactiveReason(email) {
+  if (!email) return "nobody signed in";
+  if (!online.has(email)) return "offline";
+  const idle = idleBy.get(email);
+  if (idle === "locked") return "screen locked";
+  if (idle) return "away";
+  if (screensOn) {
+    const since = Math.max(lastFrameAt.get(email) || 0, onlineSince.get(email) || 0);
+    if (Date.now() - since > INACTIVE_MS) return "no screen for 2 min";
+  }
+  return "";
+}
+let placed = "";
 function updateTiles() {
   if (!watching) return;
-  for (const t of document.querySelectorAll("#grid .tile")) {
-    const isOn = online.has(t.dataset.email);
+  const active = [], idle = [];
+  for (const t of tiles) {
+    const email = t.dataset.email, isOn = online.has(email);
+    const why = inactiveReason(email);
+    (why ? idle : active).push(t);
     t.classList.toggle("offline", !isOn);
-    t.classList.toggle("flagged", isOn && Date.now() - (flagged.get(t.dataset.email) || 0) < 30 * 60_000);
-    t.classList.toggle("low", isOn && lowBattery.has(t.dataset.email));
-    const away = isOn ? idleBy.get(t.dataset.email) : null;
-    t.classList.toggle("away", !!away);
-    if (away) t.dataset.away = away === "locked" ? "screen locked" : "away";
-    if (!isOn) t.querySelector(".shot span").textContent = t.dataset.email ? "offline" : "off, or nobody signed in";
+    t.classList.toggle("flagged", isOn && Date.now() - (flagged.get(email) || 0) < 30 * 60_000);
+    t.classList.toggle("low", isOn && lowBattery.has(email));
+    const seen = lastSeen.get(email);
+    t.querySelector(".meta").textContent = why ? why + (email && !isOn && seen ? ` · last seen ${clock(seen)}` : "") : "";
+    if (!isOn) t.querySelector(".shot span").textContent = email ? "offline" : "nobody signed in";
   }
+  // Only move tiles when who is where changed, so screens don't flicker.
+  const key = active.map((t) => t.dataset.title).join("|") + "#" + idle.map((t) => t.dataset.title).join("|");
+  if (key !== placed) {
+    placed = key;
+    $("grid").replaceChildren(...active);
+    $("bars").replaceChildren(...idle);
+  }
+  $("activecount").textContent = String(active.length);
+  $("idlecount").textContent = String(idle.length);
 }
+setInterval(updateTiles, 15_000); // students drift into "Not active" when their screen stops arriving
+
 function onFrame(m) {
   if (!watching) return;
   frames.set(m.email, m);
+  lastFrameAt.set(m.email, Date.now());
+  lastSeen.set(m.email, Date.now());
   paintTile(m);
+  if (inactiveReason(m.email) === "" && !$("grid").contains(tileFor(m.email) || null)) updateTiles();
   if (zoomEmail === m.email) {
     if (m.image) $("zimg").src = m.image;
     $("zurl").textContent = m.url;
@@ -455,12 +483,15 @@ function paintTile(m) {
     const img = t.querySelector("img"), ph = t.querySelector(".shot span");
     if (m.image) { img.src = m.image; img.hidden = false; ph.hidden = true; }
     else { img.hidden = true; ph.hidden = false; ph.textContent = "(page can't be captured)"; }
-    t.querySelector(".cap span").textContent = m.title || m.url;
+    t.querySelector(".page").textContent = m.title || m.url;
+    t.querySelector(".page").title = m.url || "";
     const b = t.querySelector(".b-tabs");
     b.hidden = !m.tabs;
     if (m.tabs) { b.textContent = plural(m.tabs.length, "tab"); b.title = m.tabs.map((x) => x.title || x.url).join("\n"); }
   }
 }
+
+// ---------- screen 4: zoomed student ----------
 // The zoomed student's open tabs, each with a close button. Redrawn only when the list changes, so a button
 // doesn't move under the mouse.
 function renderZoomTabs() {
@@ -471,15 +502,15 @@ function renderZoomTabs() {
   const box = $("ztabs");
   if (!f || !f.tabs) {
     box.replaceChildren(el("p", { className: "muted", textContent: f
-      ? "This Chromebook's extension can't list its tabs yet (it needs to update to 0.7.0)."
+      ? "This Chromebook's extension can't list its tabs yet (it needs to update)."
       : "Waiting for the screen…" }));
     return;
   }
-  box.replaceChildren(el("b", { textContent: plural(f.tabs.length, "open tab") }), ...f.tabs.map((tab) => {
+  box.replaceChildren(...f.tabs.map((tab) => {
     let host = tab.url;
     try { host = new URL(tab.url).hostname; } catch {}
     const close = /^https?:/.test(tab.url)
-      ? el("button", { textContent: "✖", title: "Close this tab", onclick: () => {
+      ? el("button", { className: "ghost small", textContent: "✕", title: "Close this tab", onclick: () => {
           showErr();
           wsSend({ type: "closeTabs", classId: watching.id, students: [zoomEmail], tabIds: [tab.id], titles: [tab.title || host] });
         } })
@@ -489,13 +520,24 @@ function renderZoomTabs() {
       close);
   }));
 }
+function renderZoomBlocked() {
+  const mine = alerts.filter((a) => a.email === zoomEmail && a.kind !== "flag").slice(0, 10);
+  $("zblocked").replaceChildren(...(mine.length ? mine.map((a) => el("li", { textContent: `${clock(a.at)} ${a.host}`, title: a.url }))
+    : [el("li", { textContent: "None this class." })]));
+}
 function openZoom(email) {
   zoomEmail = email; zoomTabsKey = "-";
   $("zname").textContent = email;
+  // Room and number, only when Google Admin gave them (asset ID or location).
+  const dv = watching.devices.find((d) => hwOnline.get(d.id) === email);
+  const where = dv && (dv.assetId || dv.location) ? [dv.label, dv.location].filter(Boolean).join(" · ") : "";
+  $("zdev").textContent = where; $("zdev").classList.toggle("hidden", !where);
   const f = frames.get(email);
   $("zimg").src = f && f.image ? f.image : "";
   $("zurl").textContent = f ? f.url : "";
+  $("zmsg").value = ""; $("zurlin").value = ""; $("zmute").textContent = "Mute";
   renderZoomTabs();
+  renderZoomBlocked();
   updateLockUi();
   $("zoom").classList.remove("hidden");
   wsSend({ type: "focus", email });
@@ -505,11 +547,17 @@ function closeZoom(notify = true) {
   $("zoom").classList.add("hidden");
   if (notify) wsSend({ type: "focus", email: null });
 }
+const just = (type, extra) => wsSend({ type, classId: watching.id, students: [zoomEmail], ...extra });
 $("zclose").onclick = () => closeZoom();
-$("zlock").onclick = () => wsSend({ type: "lock", classId: watching.id, students: [zoomEmail], locked: !isLocked(zoomEmail), message: $("lockmsg").value });
+$("zoom").onclick = (e) => { if (e.target === $("zoom")) closeZoom(); };
+$("zlock").onclick = () => just("lock", { locked: !isLocked(zoomEmail), message: $("lockmsg").value });
+$("zmute").onclick = () => { const m = $("zmute").textContent === "Mute"; just("mute", { muted: m }); $("zmute").textContent = m ? "Unmute" : "Mute"; };
+$("zmsgbtn").onclick = () => { const message = $("zmsg").value.trim(); if (!message) return; just("announce", { message }); $("zmsg").value = ""; };
+$("zmsg").addEventListener("keydown", (e) => { if (e.key === "Enter") $("zmsgbtn").click(); });
+$("zopenbtn").onclick = () => { const url = $("zurlin").value.trim(); if (!url) return; just("openUrl", { url }); $("zurlin").value = ""; };
+$("zurlin").addEventListener("keydown", (e) => { if (e.key === "Enter") $("zopenbtn").click(); });
 $("zclosetabs").onclick = () => {
-  if (confirm(`Close every web tab on ${zoomEmail}'s Chromebook? Unsaved work in those tabs may be lost.`))
-    wsSend({ type: "closeTabs", classId: watching.id, students: [zoomEmail] });
+  if (confirm(`Close every web tab on ${zoomEmail}'s Chromebook? Unsaved work in those tabs may be lost.`)) just("closeTabs", {});
 };
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
@@ -517,64 +565,143 @@ document.addEventListener("keydown", (e) => {
   else if (zoomEmail) closeZoom();
 });
 
-// ---------- classes ----------
+// ---------- screen 2: class list ----------
+let editing = null; // { id, node, dirty } the class whose editor is open under its card's row ("new" for a new class)
 async function loadClasses() {
   classes = await api("GET", "/api/classes");
+  if (editing && !editing.dirty) editing.node = null; // rebuild with the fresh data unless they're mid-edit
   renderClasses();
   if (watching) {
     const c = classes.find((x) => x.id === watching.id);
-    if (!c) stopWatching(); else { watching.students = c.students; watching.devices = c.devices || []; watching.name = c.name; buildGrid(); }
+    if (!c) stopWatching(); else { Object.assign(watching, { students: c.students, devices: c.devices || [], name: c.name, period: c.period }); buildGrid(); }
   }
 }
 
-function renderClasses() {
-  const openIds = new Set([...document.querySelectorAll("#classes details[open]")].map((d) => d.dataset.id));
-  const editing = document.activeElement && document.activeElement.closest && document.activeElement.closest("#classes");
-  if (editing && /TEXTAREA|INPUT|SELECT/.test(document.activeElement.tagName)) return; // don't clobber typing
-  const root = $("classes");
-  root.replaceChildren();
-  if (!classes.length) root.append(el("p", { className: "muted", textContent: "No classes yet. Add one above." }));
-  for (const c of classes) {
-    const onlineCount = c.students.filter((s) => online.has(s)).length;
-    const devices = c.devices || [], devOn = devices.filter((dv) => hwOnline.has(dv.id)).length;
-    const d = el("details", { className: "class" });
-    d.dataset.id = c.id;
-    if (openIds.has(String(c.id))) d.open = true;
-    d.append(el("summary", {
-      textContent: `${c.period ? "Period " + c.period + " — " : ""}${c.name}  (${onlineCount}/${c.students.length} online` +
-        (devices.length ? ` · 💻 ${devOn}/${devices.length} Chromebooks on)` : ")") +
-        (me.role === "admin" ? `  · ${c.owner_email}` : ""),
-    }));
-    const chips = el("div", { className: "chips" });
-    for (const s of c.students) {
-      chips.append(el("span", { className: "chip" }, el("span", { className: "dot" + (online.has(s) ? " on" : "") }), s));
-    }
-    const ta = el("textarea", { value: c.students.join("\n"), placeholder: "Student emails, one per line" });
-    const name = el("input", { value: c.name });
-    const period = el("input", { value: c.period || "", size: 6 });
-    const owner = el("input", { value: c.owner_email, type: "email" });
-    const save = el("button", { textContent: "Save", onclick: async () => {
-      try {
-        await api("PATCH", `/api/classes/${c.id}`, {
-          name: name.value, period: period.value, students: ta.value, studentsBefore: c.students,
-          ...(me.role === "admin" ? { ownerEmail: owner.value } : {}),
-        });
-        showErr(); await loadClasses();
-      } catch (e) { showErr(e); }
-    }});
-    const watch = el("button", { textContent: "👁 Watch class", onclick: () => watchClass(c) });
-    const del = el("button", { textContent: "Delete class", onclick: async () => {
-      if (!confirm(`Delete "${c.name}"?`)) return;
-      try { await api("DELETE", `/api/classes/${c.id}`); await loadClasses(); } catch (e) { showErr(e); }
-    }});
-    d.append(el("div", { className: "members" },
-        el("h4", { textContent: `Students (${c.students.length})` }), chips,
-        el("h4", { textContent: `Chromebooks in this room (${devices.length})` }), deviceChips(c),
-        el("h4", { textContent: "Join codes" }), codeRow(c)),
-      el("div", { className: "row" }, name, period, ...(me.role === "admin" ? [owner] : [])),
-      buildPicker(ta), ta, el("div", { className: "row" }, watch, save, del));
-    root.append(d);
+function classCard(c) {
+  const devices = c.devices || [];
+  const onl = c.students.filter((s) => online.has(s)).length + devices.filter((dv) => hwOnline.has(dv.id)).length;
+  const total = c.students.length + devices.length;
+  const people = [...c.students].sort((a, b) => Number(online.has(b)) - Number(online.has(a)) || byText(a, b));
+  const shown = people.slice(0, 7);
+  const ini = el("div", { className: "initials" },
+    ...shown.map((s) => el("span", { className: "ini" + (online.has(s) ? " on" : ""), textContent: initials(s), title: s })),
+    people.length > shown.length ? el("span", { className: "muted", textContent: `+${people.length - shown.length} more` }) : null,
+    devices.length ? el("span", { className: "muted", textContent: `${people.length ? " · " : ""}${plural(devices.length, "Chromebook")}` }) : null,
+    !total ? el("span", { className: "muted", textContent: "Nobody yet" }) : null);
+  const isOpen = editing && editing.id === c.id;
+  const card = el("div", { className: "ccard" + (isOpen ? " open" : "") },
+    el("div", { className: "cname", textContent: c.name, title: c.name }),
+    el("div", { className: "muted", textContent: c.period ? `Period ${c.period}` : " " }),
+    el("div", { className: "online" }, el("b", { textContent: String(onl) }), ` of ${total} online`),
+    ini,
+    el("div", { className: "actions" },
+      el("button", { className: "primary small", textContent: "Watch class", onclick: () => watchClass(c) }),
+      el("button", { className: "ghost small", textContent: isOpen ? "Close ▴" : "Edit ▾", onclick: () => toggleEditor(c.id) })));
+  return card;
+}
+function toggleEditor(id) {
+  if (editing && editing.id === id) {
+    if (editing.dirty && !confirm("Close without saving your changes?")) return;
+    editing = null;
+  } else {
+    if (editing && editing.dirty && !confirm("Close the other class without saving your changes?")) return;
+    editing = { id, node: null, dirty: false };
   }
+  renderClasses(true);
+}
+function editorNode(c) {
+  if (!editing.node) {
+    editing.node = c ? buildEditor(c) : buildNewClass();
+    editing.node.addEventListener("input", () => (editing.dirty = true));
+  }
+  return editing.node;
+}
+
+// Rebuilt on every presence update to keep the online counts fresh. An open editor is the same element each time
+// (editorNode), so what someone is typing there survives.
+function renderClasses() {
+  const root = $("classes");
+  const groups = new Map();
+  for (const c of classes) {
+    const k = me.role === "admin" ? c.owner_email : "";
+    if (!groups.has(k)) groups.set(k, []);
+    groups.get(k).push(c);
+  }
+  if (!groups.has(me.role === "admin" ? me.email : "")) groups.set(me.role === "admin" ? me.email : "", []);
+  const order = [...groups.keys()].sort((a, b) => (a === me.email ? -1 : b === me.email ? 1 : byText(a, b)));
+  $("classestitle").textContent = me.role === "admin" ? "Classes" : "Your classes";
+  const out = [];
+  for (const k of order) {
+    const grid = el("div", { className: "classgrid" });
+    for (const c of groups.get(k).sort((a, b) => byText(String(a.period || "~") + a.name, String(b.period || "~") + b.name))) {
+      grid.append(classCard(c));
+      if (editing && editing.id === c.id) grid.append(editorNode(c));
+    }
+    if (k === (me.role === "admin" ? me.email : "")) {
+      grid.append(el("button", { className: "newcard", type: "button", textContent: "+ New class", onclick: () => toggleEditor("new") }));
+      if (editing && editing.id === "new") grid.append(editorNode(null));
+    }
+    out.push(me.role === "admin"
+      ? el("div", { className: "teachergroup" }, el("h2", { textContent: k === me.email ? `${k} (you)` : k }), grid)
+      : grid);
+  }
+  const focused = document.activeElement;
+  root.replaceChildren(...out);
+  if (focused && root.contains(focused)) focused.focus();
+}
+
+function buildNewClass() {
+  const name = el("input", { placeholder: "Class name, e.g. Algebra 2", required: true, size: 28 });
+  const period = el("input", { placeholder: "Period", size: 6 });
+  const owner = el("input", { placeholder: "Teacher's email (blank = me)", size: 26, type: "email" });
+  const form = el("form", { className: "editor" },
+    el("h3", { textContent: "New class", style: "margin-top:0" }),
+    el("div", { className: "row" }, name, period, me.role === "admin" ? owner : null),
+    el("div", { className: "row" },
+      el("button", { className: "primary", textContent: "Add class" }),
+      el("button", { type: "button", className: "quiet", textContent: "Cancel", onclick: () => { editing = null; renderClasses(true); } })));
+  form.onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      const c = await api("POST", "/api/classes", { name: name.value, period: period.value, ownerEmail: owner.value });
+      showErr(); editing = { id: c.id, node: null, dirty: false }; await loadClasses();
+    } catch (err) { showErr(err); }
+  };
+  setTimeout(() => name.focus(), 0);
+  return form;
+}
+
+function buildEditor(c) {
+  const devices = c.devices || [];
+  const chips = el("div", { className: "chips" });
+  for (const s of c.students) chips.append(el("span", { className: "chip" }, el("span", { className: "dot" + (online.has(s) ? " on" : "") }), s));
+  if (!c.students.length) chips.append(el("span", { className: "muted", textContent: "No students yet. Add them below, or put up a student code." }));
+  const ta = el("textarea", { value: c.students.join("\n"), placeholder: "Student emails, one per line" });
+  const name = el("input", { value: c.name, size: 26 });
+  const period = el("input", { value: c.period || "", size: 6, placeholder: "Period" });
+  const owner = el("input", { value: c.owner_email, type: "email", size: 26, title: "Teacher" });
+  const save = el("button", { className: "primary", textContent: "Save", onclick: async () => {
+    try {
+      await api("PATCH", `/api/classes/${c.id}`, {
+        name: name.value, period: period.value, students: ta.value, studentsBefore: c.students,
+        ...(me.role === "admin" ? { ownerEmail: owner.value } : {}),
+      });
+      showErr(); editing.dirty = false; editing.node = null; await loadClasses();
+    } catch (e) { showErr(e); }
+  }});
+  const del = el("button", { className: "quiet", textContent: "Delete class", onclick: async () => {
+    if (!confirm(`Delete "${c.name}"?`)) return;
+    try { await api("DELETE", `/api/classes/${c.id}`); editing = null; await loadClasses(); } catch (e) { showErr(e); }
+  }});
+  const close = el("button", { className: "ghost", textContent: "Close", onclick: () => toggleEditor(c.id) });
+  return el("div", { className: "editor" },
+    el("div", { className: "row" }, el("label", { className: "field" }, "Name", name), el("label", { className: "field" }, "Period", period),
+      me.role === "admin" ? el("label", { className: "field" }, "Teacher", owner) : null),
+    el("h4", { textContent: "Join codes" }), codeRow(c),
+    el("h4", { textContent: `Chromebooks in this room (${devices.length})` }), deviceChips(c),
+    el("h4", { textContent: `Students (${c.students.length})` }), chips,
+    buildPicker(ta), ta,
+    el("div", { className: "row", style: "margin-top:.6rem" }, save, close, el("span", { style: "flex:1" }), del));
 }
 
 // Chromebooks tied to a class: whoever is signed in on them shows up in the class.
@@ -592,14 +719,14 @@ function deviceChips(c) {
     const rename = el("button", { textContent: "✎", title: "Rename (for example the seat or cart number)", onclick: async () => {
       const name = prompt("Name for this Chromebook (for example \"Seat 12\" or \"Cart A-07\"). Leave empty to use what Google Admin knows.", dv.name || "");
       if (name === null) return;
-      try { await api("PATCH", `/api/devices/${encodeURIComponent(dv.id)}`, { name }); await loadClasses(); } catch (e) { showErr(e); }
+      try { await api("PATCH", `/api/devices/${encodeURIComponent(dv.id)}`, { name }); editing.node = null; await loadClasses(); } catch (e) { showErr(e); }
     }});
-    const remove = el("button", { textContent: "✖", title: "Remove from this class", onclick: async () => {
+    const remove = el("button", { textContent: "✕", title: "Remove from this class", onclick: async () => {
       if (!confirm(`Remove ${dv.label} from "${c.name}"? Whoever uses it will no longer show up in this class.`)) return;
-      try { await api("DELETE", `/api/classes/${c.id}/devices/${encodeURIComponent(dv.id)}`); await loadClasses(); } catch (e) { showErr(e); }
+      try { await api("DELETE", `/api/classes/${c.id}/devices/${encodeURIComponent(dv.id)}`); editing.node = null; await loadClasses(); } catch (e) { showErr(e); }
     }});
     box.append(el("span", { className: "chip", title: info },
-      el("span", { className: "dot" + (who ? " on" : "") }), `💻 ${dv.label}${who ? " · " + shortName(who) : ""}`, rename, remove));
+      el("span", { className: "dot" + (who ? " on" : "") }), `${dv.label}${who ? " · " + shortName(who) : ""}`, rename, remove));
   }
   return box;
 }
@@ -615,12 +742,12 @@ function codeRow(c) {
   for (const kind of ["students", "devices"]) {
     const code = (c.codes || []).find((x) => x.kind === kind);
     if (code) {
-      row.append(el("span", { className: "codebox" }, `${KIND_WORDS[kind].button}: `, el("b", { textContent: code.code }),
-        el("span", { className: "muted", textContent: ` until ${clock(code.expiresAt)} ` }),
-        el("button", { textContent: "Show big", onclick: () => showCodeView(c, code) }),
-        el("button", { textContent: "Stop", onclick: () => stopCode(c.id, kind) })));
+      row.append(el("span", { className: "codebox" }, `${KIND_WORDS[kind].button}:`, el("b", { textContent: code.code }),
+        el("span", { className: "muted", textContent: `until ${clock(code.expiresAt)}` }),
+        el("button", { className: "small", textContent: "Show big", onclick: () => showCodeView(c, code) }),
+        el("button", { className: "small quiet", textContent: "Stop", onclick: () => stopCode(c.id, kind) })));
     } else {
-      row.append(el("button", { textContent: (kind === "devices" ? "💻 " : "🎓 ") + "New " + KIND_WORDS[kind].button.toLowerCase(),
+      row.append(el("button", { className: "small", textContent: "New " + KIND_WORDS[kind].button.toLowerCase(),
         title: KIND_WORDS[kind].note, onclick: () => newCode(c, kind) }));
     }
   }
@@ -630,6 +757,7 @@ async function newCode(c, kind) {
   try {
     const code = await api("POST", `/api/classes/${c.id}/join-code`, { kind });
     showErr();
+    if (editing) editing.node = null;
     await loadClasses();
     showCodeView(c, code);
   } catch (e) { showErr(e); }
@@ -637,12 +765,13 @@ async function newCode(c, kind) {
 async function stopCode(classId, kind) {
   try { await api("DELETE", `/api/classes/${classId}/join-code/${kind}`); } catch (e) { showErr(e); }
   if (codeView && codeView.classId === classId && codeView.kind === kind) closeCodeView();
+  if (editing) editing.node = null;
   await loadClasses();
 }
 let codeView = null; // { classId, kind, code, expiresAt, joined: [] }
 function showCodeView(c, code) {
   codeView = { classId: c.id, kind: code.kind, code: code.code, expiresAt: code.expiresAt, joined: [] };
-  $("cvclass").textContent = (c.period ? `Period ${c.period} — ` : "") + c.name;
+  $("cvclass").textContent = classTitle(c);
   $("cvkind").textContent = KIND_WORDS[code.kind].title;
   $("cvcode").textContent = code.code;
   $("cvnote").textContent = KIND_WORDS[code.kind].note;
@@ -665,71 +794,225 @@ setInterval(renderCodeView, 15_000);
 // A student or Chromebook joined one of this teacher's classes with a code.
 function onJoined(m) {
   if (codeView && codeView.classId === m.classId && codeView.kind === m.kind) {
-    codeView.joined.push(m.kind === "devices" ? `💻 ${m.device}` : shortName(m.email));
+    codeView.joined.push(m.kind === "devices" ? m.device : shortName(m.email));
     renderCodeView();
   }
   loadClasses().catch(() => {});
 }
 
-$("newclass").onsubmit = async (e) => {
+// ---------- student picker (inside a class's editor) ----------
+function buildPicker(ta) {
+  const box = el("div", { className: "picker" });
+  const search = el("input", { placeholder: "Search students by name or email", size: 30 });
+  const ouSel = el("select", {}, el("option", { value: "", textContent: "All groups" }));
+  const results = el("div", { className: "results muted", textContent: "Click the search box to list students, or pick a group." });
+  const addSel = el("button", { type: "button", className: "small", textContent: "Add checked", disabled: true });
+  const addAll = el("button", { type: "button", className: "small", textContent: "Add all shown", disabled: true });
+  // Import a class list: any CSV or text file; every email address in it is added (names and other columns are ignored).
+  const file = el("input", { type: "file", accept: ".csv,.txt,text/csv,text/plain", hidden: true });
+  const importBtn = el("button", { type: "button", className: "small quiet", textContent: "Import CSV…", title: "Add every email address found in a CSV or text file", onclick: () => file.click() });
+  const addEmails = (emails) => {
+    const cur = new Set(ta.value.split(/[\s,;]+/).filter(Boolean).map((s) => s.toLowerCase()));
+    for (const e of emails) cur.add(e);
+    ta.value = [...cur].sort().join("\n");
+    if (editing) editing.dirty = true;
+  };
+  file.onchange = async () => {
+    const f = file.files[0];
+    file.value = "";
+    if (!f) return;
+    if (f.size > 2_000_000) return showErr(new Error("That file is too big for a class list."));
+    const found = [...new Set(((await f.text()).match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) || []).map((x) => x.toLowerCase()))];
+    if (!found.length) return showErr(new Error(`No email addresses found in ${f.name}.`));
+    showErr();
+    addEmails(found);
+    results.className = "results muted";
+    results.textContent = `Added ${found.length} email address(es) from ${f.name} to the box below. Click Save to keep them.`;
+  };
+  let shown = [];
+  // Groups are the labels set in the extension policy plus any Google org units that were imported.
+  api("GET", "/api/students/groups").then((rows) => {
+    for (const r of rows) ouSel.append(el("option", { value: r.group, textContent: `${r.group} (${r.count})` }));
+  }).catch(() => {});
+  let timer = null;
+  const run = async () => {
+    const qs = new URLSearchParams({ q: search.value, group: ouSel.value });
+    try { shown = await api("GET", "/api/students?" + qs); } catch (e) { return showErr(e); }
+    results.className = "results";
+    results.replaceChildren(...(shown.length ? shown.map((s) => {
+      const cb = el("input", { type: "checkbox", value: s.email });
+      return el("label", {}, cb, ` ${s.name || s.email}  `,
+        el("span", { className: "muted", textContent: [s.name ? s.email : "", ...s.groups].filter(Boolean).join(" · ") }));
+    }) : [el("span", { className: "muted", textContent: "No students found yet. Students appear here after they sign in to a Chromebook with the extension (or after a Google directory sync)." })]));
+    addSel.disabled = addAll.disabled = !shown.length;
+  };
+  search.oninput = () => { clearTimeout(timer); timer = setTimeout(run, 250); };
+  ouSel.onchange = run;
+  addSel.onclick = () => addEmails([...results.querySelectorAll("input:checked")].map((c) => c.value));
+  addAll.onclick = () => addEmails(shown.map((s) => s.email));
+  search.addEventListener("focus", run, { once: true }); // list everyone (up to 500) on first use; narrow with search or a group
+  box.append(el("div", { className: "row", style: "margin:0" }, search, ouSel, addSel, addAll, importBtn, file), results,
+    el("div", { className: "muted", textContent: "Added students show in the box below. Click Save to keep them." }));
+  return box;
+}
+
+// ---------- screen 5: modes ----------
+let modeEdit = null; // { id: number|null, copyOf?: id } while the editor is open
+let modeSites = [];
+const modeKind = () => document.querySelector('input[name="modekind"]:checked').value;
+function setModeKind(v) {
+  for (const r of document.querySelectorAll('input[name="modekind"]')) r.checked = r.value === v;
+  $("modesitesbox").classList.toggle("hidden", v === "open");
+}
+for (const r of document.querySelectorAll('input[name="modekind"]')) r.onchange = () => setModeKind(modeKind());
+function renderModeChips() {
+  $("modechips").replaceChildren(...modeSites.map((s, i) => el("span", { className: "chip" }, s,
+    el("button", { type: "button", textContent: "✕", title: "Remove", onclick: () => { modeSites.splice(i, 1); renderModeChips(); } }))));
+  if (!modeSites.length) $("modechips").append(el("span", { className: "muted", textContent: "No websites yet." }));
+}
+function addModeSites() {
+  const add = $("modesiteinput").value.split(/[\s,;]+/).map((s) => s.trim().replace(/^https?:\/\//, "").replace(/\/$/, "")).filter(Boolean);
+  for (const s of add) if (!modeSites.includes(s)) modeSites.push(s);
+  $("modesiteinput").value = "";
+  renderModeChips();
+}
+$("modesiteadd").onclick = addModeSites;
+$("modesiteinput").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addModeSites(); } });
+
+function openModeEditor(r, copy) {
+  modeEdit = { id: r && !copy ? r.id : null, anchor: r ? r.id : null, copy: !!copy };
+  $("modeformtitle").textContent = !r ? "New mode" : copy ? `New mode (copy of ${r.name})` : `Editing: ${r.name}`;
+  $("modename").value = !r ? "" : copy ? `Copy of ${r.name}`.slice(0, 60) : r.name;
+  setModeKind(r ? r.mode : "allow");
+  modeSites = r ? [...r.sites] : [];
+  renderModeChips();
+  $("modeonetab").checked = !!(r && r.options.oneTab); $("modemute").checked = !!(r && r.options.mute);
+  $("modeshare").checked = !!(r && !copy && r.shared);
+  $("modemsg").textContent = "";
+  renderModes();
+  $("modename").focus();
+}
+function closeModeEditor() { modeEdit = null; renderModes(); }
+const modeFormEl = $("modeform"); // moved next to the card being edited, so keep hold of it
+function renderModes() {
+  const form = modeFormEl;
+  const card = (r) => {
+    const mine = me.role === "admin" || !r.shared;
+    const isOpen = modeEdit && modeEdit.anchor === r.id;
+    const c = el("div", { className: "modecard" + (isOpen ? " open" : "") },
+      el("div", {}, el("b", { textContent: r.name }), " ", el("span", { className: "tag", textContent: r.shared ? "shared" : "yours" })),
+      el("div", { className: "muted", textContent: modeSummary(r) }),
+      r.sites.length ? el("div", { className: "sites", textContent: r.sites.slice(0, 8).join(", ") + (r.sites.length > 8 ? ` … +${r.sites.length - 8} more` : "") }) : null);
+    const row = el("div", { className: "row" });
+    if (mine) row.append(el("button", { type: "button", className: "small", textContent: "Edit", onclick: () => openModeEditor(r, false) }));
+    row.append(el("button", { type: "button", className: "small quiet", textContent: "Make my own copy", onclick: () => openModeEditor(r, true) }));
+    if (mine) row.append(el("button", { type: "button", className: "small ghost", textContent: "Delete", onclick: async () => {
+      if (!confirm(`Delete the mode "${r.name}"?`)) return;
+      try { await api("DELETE", `/api/rule-sets/${r.id}`); if (modeEdit && modeEdit.anchor === r.id) modeEdit = null; await loadModes(); } catch (e) { showErr(e); }
+    } }));
+    c.append(row);
+    return c;
+  };
+  const fill = (root, list, empty) => {
+    root.replaceChildren();
+    for (const r of list) {
+      root.append(card(r));
+      if (modeEdit && modeEdit.anchor === r.id) root.append(form);
+    }
+    if (!list.length) root.append(el("p", { className: "muted", textContent: empty }));
+  };
+  fill($("modeshared"), ruleSets.filter((r) => r.shared), "No shared modes yet." + (me.role === "admin" ? " Switch on “Shared with all teachers” when you make one." : ""));
+  fill($("modelist"), ruleSets.filter((r) => !r.shared), "No modes of your own yet. Click + New mode.");
+  if (modeEdit && modeEdit.anchor === null) $("modelist").prepend(form);
+  if (!form.isConnected) $("modespanel").append(form); // parked, hidden, until the next Edit
+  form.classList.toggle("hidden", !modeEdit);
+}
+async function loadModes() { await loadRuleSets(); renderModes(); }
+$("modenew").onclick = () => openModeEditor(null, false);
+$("modecancel").onclick = closeModeEditor;
+$("modeform").onsubmit = async (e) => {
   e.preventDefault();
+  if ($("modesiteinput").value.trim()) addModeSites();
+  const body = { name: $("modename").value, mode: modeKind(), sites: modeSites.join("\n"),
+    options: { oneTab: $("modeonetab").checked, mute: $("modemute").checked } };
+  const shared = me.role === "admin" && $("modeshare").checked;
   try {
-    await api("POST", "/api/classes", { name: $("cname").value, period: $("cperiod").value, ownerEmail: $("cowner").value });
-    $("cname").value = ""; $("cperiod").value = ""; showErr(); await loadClasses();
-  } catch (err) { showErr(err); }
+    if (modeEdit.id) await api("PUT", `/api/rule-sets/${modeEdit.id}`, { ...body, ...(me.role === "admin" ? { shared } : {}) });
+    else await api("POST", "/api/rule-sets", { ...body, shared });
+    modeEdit = null;
+    await loadModes();
+  } catch (err) { $("modemsg").className = "err"; $("modemsg").textContent = err.message; }
 };
 
-// ---------- users (admin) ----------
-let allUsers = [];
+// ---------- screen 6: users (admin) ----------
+let allUsers = [], ufilter = "", openStrip = null;
 async function loadUsers() {
   allUsers = await api("GET", "/api/users");
-  allUsers.sort((a, b) => (a.name || a.email).localeCompare(b.name || b.email, undefined, { numeric: true, sensitivity: "base" }));
+  allUsers.sort((a, b) => byText(a.name || a.email, b.name || b.email));
   renderUsers();
 }
 function renderUsers() {
-  const q = $("usearch").value.trim().toLowerCase(), f = $("urole").value;
+  const q = $("usearch").value.trim().toLowerCase();
   const admins = allUsers.filter((u) => u.role === "admin").length;
-  $("usercount").textContent = `${plural(allUsers.length, "account")}: ${plural(admins, "admin")}, ${plural(allUsers.length - admins, "teacher")}.`;
-  const list = allUsers.filter((u) =>
-    (!f || (f === "mustChange" ? u.mustChange : u.role === f)) &&
+  $("usercount").textContent = `${plural(allUsers.length, "account")}: ${plural(admins, "admin")}, ${plural(allUsers.length - admins, "teacher")}`;
+  const list = allUsers.filter((u) => (!ufilter || u.role === ufilter) &&
     (!q || `${u.name || ""} ${u.email} ${u.username || ""} ${u.googleEmail || ""}`.toLowerCase().includes(q)));
   $("ushown").textContent = list.length === allUsers.length ? "" : `showing ${list.length}`;
-  $("users").replaceChildren(...list.map(userRow));
+  $("users").replaceChildren(...list.flatMap((u) => userRows(u, admins)));
   if (!list.length) $("users").append(el("tr", {}, el("td", { colSpan: 5, className: "muted", textContent: "No accounts match." })));
 }
 $("usearch").oninput = renderUsers;
-$("urole").onchange = renderUsers;
-function userRow(u) {
+for (const b of document.querySelectorAll("#ufilters button")) b.onclick = () => {
+  ufilter = b.dataset.f;
+  for (const x of document.querySelectorAll("#ufilters button")) x.classList.toggle("on", x === b);
+  renderUsers();
+};
+function userRows(u, admins) {
   const act = (fn) => async () => { try { await fn(); showErr(); loadUsers(); } catch (e) { showErr(e); } };
   const enc = encodeURIComponent(u.email);
   const how = [u.hasPassword ? "password" : "", u.googleEmail ? `Google (${u.googleEmail})` : ""].filter(Boolean).join(" + ");
-
-  // Inline "set password" form: the admin types the password, and chooses whether they must change it.
-  const pw = el("input", { placeholder: "New password (8+)", size: 14, autocomplete: "off" });
-  const force = el("input", { type: "checkbox", checked: true });
-  const save = el("button", { textContent: "Save", onclick: act(() =>
-    api("POST", `/api/users/${enc}/password`, { password: pw.value, mustChange: force.checked })) });
-  const form = el("div", { className: "row hidden", style: "margin:.3rem 0 0" }, pw, el("label", {}, force, " must change"), save);
-
   const mine = u.email === me.email;
-  return el("tr", {},
-    el("td", { textContent: u.name || "" }),
-    el("td", { textContent: u.username || u.email }),
-    el("td", { textContent: u.role + (mine ? " (you)" : "") }),
-    el("td", {}, how || "—", u.mustChange ? el("div", { className: "muted", textContent: "must change password" }) : ""),
-    el("td", { className: "actions" },
-      el("button", { textContent: "Set password", onclick: () => form.classList.toggle("hidden") }), " ",
-      el("button", { textContent: u.googleEmail ? "Google link" : "Link Google", onclick: act(async () => {
+  const lastAdmin = u.role === "admin" && admins <= 1; // the last admin can't be removed or demoted
+
+  // "Set password": the admin types the password, and chooses whether they must change it.
+  const pw = el("input", { placeholder: "New password (8+)", size: 16, autocomplete: "off" });
+  const force = el("input", { type: "checkbox", checked: true });
+  const pwrow = el("div", { className: "row hidden", style: "margin:.5rem 0 0" }, pw, el("label", { className: "switch" }, force, " must change"),
+    el("button", { className: "small primary", textContent: "Save password", onclick: act(() => api("POST", `/api/users/${enc}/password`, { password: pw.value, mustChange: force.checked })) }));
+  const strip = el("tr", { className: "strip" + (openStrip === u.email ? "" : " hidden") }, el("td", { colSpan: 5 },
+    el("div", { className: "row", style: "margin:0" },
+      el("button", { className: "small", textContent: "Set password", onclick: () => pwrow.classList.toggle("hidden") }),
+      el("button", { className: "small", textContent: u.googleEmail ? "Change Google email" : "Link Google email", onclick: act(async () => {
         const g = prompt("Google email for this account (leave empty to unlink):", u.googleEmail || "");
         if (g !== null) await api("PATCH", `/api/users/${enc}`, { googleEmail: g });
-      }) }), " ",
-      mine ? "" : el("button", { textContent: u.role === "admin" ? "Make teacher" : "Make admin",
-        onclick: act(() => api("PATCH", `/api/users/${enc}`, { role: u.role === "admin" ? "teacher" : "admin" })) }), " ",
-      mine ? "" : el("button", { textContent: "Remove", onclick: act(async () => {
+      }) }),
+      mine || lastAdmin ? null : el("button", { className: "small", textContent: u.role === "admin" ? "Make teacher" : "Make admin",
+        onclick: act(() => api("PATCH", `/api/users/${enc}`, { role: u.role === "admin" ? "teacher" : "admin" })) }),
+      mine || lastAdmin ? null : el("button", { className: "small quiet", textContent: "Remove account", onclick: act(async () => {
         if (confirm(`Remove the account ${u.username || u.email}?`)) await api("DELETE", `/api/users/${enc}`);
       }) }),
-      form));
+      lastAdmin ? el("span", { className: "muted", textContent: "The only admin can't be removed or made a teacher." }) : null),
+    pwrow));
+  const row = el("tr", {},
+    el("td", {}, el("b", { textContent: u.name || "" })),
+    el("td", { textContent: u.username || u.email }),
+    el("td", {}, el("span", { className: "tag" + (u.role === "admin" ? " strong" : ""), textContent: u.role }), mine ? " (you)" : ""),
+    el("td", {}, how || "—", u.mustChange ? el("div", { className: "muted", textContent: "must change password" }) : null),
+    el("td", { className: "actions" }, el("button", { className: "ghost small", textContent: "•••", title: "More", onclick: () => {
+      openStrip = openStrip === u.email ? null : u.email;
+      strip.classList.toggle("hidden", openStrip !== u.email);
+      for (const s of document.querySelectorAll("#users tr.strip")) if (s !== strip) s.classList.add("hidden");
+    } })));
+  return [row, strip];
 }
+$("adduserbtn").onclick = () => $("adduser").classList.toggle("hidden");
+for (const b of document.querySelectorAll(".adduserclose")) b.onclick = () => $("adduser").classList.add("hidden");
+function addTab(local) {
+  $("addtablocal").classList.toggle("on", local); $("addtabgoogle").classList.toggle("on", !local);
+  $("newlocal").classList.toggle("hidden", !local); $("newteacher").classList.toggle("hidden", local);
+}
+$("addtablocal").onclick = () => addTab(true);
+$("addtabgoogle").onclick = () => addTab(false);
 $("newlocal").onsubmit = async (e) => {
   e.preventDefault();
   try {
@@ -737,31 +1020,177 @@ $("newlocal").onsubmit = async (e) => {
       email: $("nuser").value, name: $("nname").value, password: $("npass").value,
       role: $("nrole").value, mustChange: $("nforce").checked,
     });
-    $("nuser").value = $("nname").value = $("npass").value = ""; showErr(); loadUsers();
+    $("nuser").value = $("nname").value = $("npass").value = ""; showErr(); $("adduser").classList.add("hidden"); loadUsers();
   } catch (err) { showErr(err); }
 };
+$("newteacher").onsubmit = async (e) => {
+  e.preventDefault();
+  try { await api("POST", "/api/users", { emails: $("temails").value }); $("temails").value = ""; showErr(); $("adduser").classList.add("hidden"); loadUsers(); }
+  catch (err) { showErr(err); }
+};
+
+// ---------- screen 7: settings ----------
+// A left menu with one section on the right. Each section with settings has its own Save; leaving a section with
+// unsaved changes asks first. A dot in the menu shows whether that part is set up.
+let section = "sec-school", dirty = false;
+const SECTIONS = ["sec-school", "sec-server", "extsection", "sec-google", "sec-directory", "sec-security", "sec-concerning", "sec-backups", "sec-activity"];
+const leaveOk = () => !dirty || confirm("You have unsaved changes in this section. Leave without saving?");
+function showSection(id, force) {
+  if (!force && id !== section && !leaveOk()) return;
+  section = id; dirty = false;
+  for (const s of SECTIONS) $(s).classList.toggle("hidden", s !== id);
+  for (const b of document.querySelectorAll("#setnav button")) b.classList.toggle("on", b.dataset.sec === id);
+  const load = { "sec-school": loadServerSettings, "sec-server": loadServerSettings, extsection: loadChromebooks, "sec-google": loadGoogleSettings,
+    "sec-directory": loadDirSettings, "sec-security": loadSecurity, "sec-concerning": loadConcerningSettings, "sec-backups": loadBackups,
+    "sec-activity": () => loadActivity(false) }[id];
+  if (load) load().catch(showErr);
+}
+for (const b of document.querySelectorAll("#setnav button")) b.onclick = () => showSection(b.dataset.sec);
+for (const id of ["sec-school", "sec-server", "sec-google", "sec-security", "sec-concerning"]) {
+  $(id).addEventListener("input", (e) => { if (e.target.type !== "file") dirty = true; });
+  $(id).addEventListener("change", (e) => { if (e.target.type !== "file") dirty = true; });
+}
+window.addEventListener("beforeunload", (e) => { if (dirty && view === "settings") e.preventDefault(); });
+const setDot = (id, on) => { const d = document.querySelector(`#setnav button[data-sec="${id}"] .sdot`); if (d) d.classList.toggle("set", !!on); };
+// Optional features that aren't set up show a dashed card with a Set up button instead of the empty form.
+function setupState(id, isSetUp) {
+  const sec = $(id), body = sec.querySelector(".setupbody"), card = sec.querySelector(".setupcard");
+  if (!body) return;
+  const show = isSetUp || sec.dataset.reveal === "1";
+  body.classList.toggle("hidden", !show);
+  card.classList.toggle("hidden", show);
+}
+for (const b of document.querySelectorAll(".setupgo")) b.onclick = () => { const s = b.closest(".setsec"); s.dataset.reveal = "1"; setupState(s.id, true); };
+const saved = (id, text = "Saved.") => { $(id).className = "muted ok"; $(id).textContent = text; dirty = false; setTimeout(() => ($(id).textContent = ""), 3000); };
+const failed = (id, err) => { $(id).className = "err"; $(id).textContent = err.message; };
+// All the dots at once, when Settings opens.
+async function loadSettingsDots() {
+  const [s, x, g, d, sec, c, b] = await Promise.all(["/api/settings/server", "/api/settings/extension", "/api/settings/google", "/api/directory/settings",
+    "/api/settings/security", "/api/settings/concerning", "/api/settings/backups"].map((u) => api("GET", u).catch(() => null)));
+  if (s) { setDot("sec-school", s.schoolName); setDot("sec-server", s.publicUrl); }
+  if (x) setDot("extsection", x.studentsSeen > 0);
+  if (g) { setDot("sec-google", g.clientId); setupState("sec-google", g.clientId); }
+  if (d) { setDot("sec-directory", d.configured); setupState("sec-directory", d.configured); }
+  if (sec) setDot("sec-security", sec.verifyMode !== "off" || sec.deviceKeys);
+  if (c) { setDot("sec-concerning", c.enabled); setupState("sec-concerning", c.enabled); }
+  if (b) setDot("sec-backups", b.enabled);
+}
+
+// ---- School and Server ----
+let curKey = "", keyShown = false;
+const renderKey = () => { $("skey").textContent = keyShown ? curKey : "••••••••"; $("skeyshow").textContent = keyShown ? "Hide" : "Show"; };
+async function loadServerSettings() {
+  const s = await api("GET", "/api/settings/server");
+  $("sschool").value = s.schoolName; $("snotice").value = s.signinNotice || ""; $("slook").value = s.defaultLook || "light";
+  $("surl").value = s.publicUrl; curKey = s.studentKey; renderKey();
+  $("sschool").disabled = s.lockedByEnvironment.schoolName;
+  $("surl").disabled = s.lockedByEnvironment.publicUrl;
+  $("surl").title = s.lockedByEnvironment.publicUrl ? "Set in the server's .env / Docker settings; change it there." : "";
+  $("skeyrotate").disabled = s.lockedByEnvironment.studentKey;
+  $("skeyrotate").title = s.lockedByEnvironment.studentKey ? "The key is set in the server's .env / Docker settings; change it there." : "";
+  setDot("sec-school", s.schoolName); setDot("sec-server", s.publicUrl);
+  dirty = false;
+}
+$("schoolsave").onclick = async () => {
+  try {
+    const s = await api("PUT", "/api/settings/server", { ...($("sschool").disabled ? {} : { schoolName: $("sschool").value }),
+      signinNotice: $("snotice").value, defaultLook: $("slook").value });
+    localStorage.setItem("schoolLook", s.defaultLook); applyLook();
+    setDot("sec-school", s.schoolName); saved("schoolmsg");
+  } catch (err) { failed("schoolmsg", err); }
+};
+$("serverform").onsubmit = (e) => { e.preventDefault(); $("serversave").click(); };
+$("serversave").onclick = async () => {
+  if ($("surl").disabled) return saved("smsg", "Nothing to save: the address is set in the server's environment.");
+  try { const s = await api("PUT", "/api/settings/server", { publicUrl: $("surl").value }); setDot("sec-server", s.publicUrl); saved("smsg"); }
+  catch (err) { failed("smsg", err); }
+};
+$("skeyshow").onclick = () => { keyShown = !keyShown; renderKey(); };
+$("skeyrotate").onclick = async () => {
+  if (!confirm("Make a new student key?\n\nEvery Chromebook will stop connecting until you put the new key into the extension's policy in Google Admin. Only do this if the key may have leaked, or when you are ready to update the policy.")) return;
+  try {
+    const s = await api("POST", "/api/settings/student-key/rotate", {});
+    curKey = s.studentKey; keyShown = true; renderKey(); $("smsg").className = "muted"; $("smsg").textContent = "New key created. Update the Google Admin policy with it."; showErr();
+  } catch (e) { showErr(e); }
+};
+
+// ---- Chromebooks: install help and health ----
+async function loadExtensionSettings(forBanner) {
+  const x = await api("GET", "/api/settings/extension");
+  if (forBanner) {
+    const gone = localStorage.getItem("bannerDismissed:" + me.email) === "1";
+    $("extbanner").classList.toggle("hidden", x.studentsSeen > 0 || gone);
+    return;
+  }
+  setDot("extsection", x.studentsSeen > 0);
+  $("extdetails").classList.add("hidden");
+  if (!x.configured) {
+    $("extstate").textContent = "This server doesn't know where the extension is published yet. Set EXTENSION_ID and EXTENSION_UPDATE_URL in the server's .env, or see deploy/EXTENSION.md to host your own copy.";
+  } else if (!x.policy) {
+    $("extstate").textContent = "Enter your server's https address under Server and save it; then the exact policy to paste appears here.";
+  } else {
+    $("extstate").textContent = "Install the extension from Google Admin, then check each Chromebook is connected.";
+    $("extid").textContent = x.id; $("exturl").textContent = x.updateUrl;
+    $("extpolicy").value = JSON.stringify(x.policy, null, 2);
+    $("extdetails").classList.remove("hidden");
+  }
+  $("extconnected").textContent = x.connected.length
+    ? x.connected.map((c) => `${c.count} on ${c.version}`).join(", ")
+    : "none connected right now";
+}
+async function loadChromebooks() { await loadExtensionSettings(); await loadHealth(); }
+document.querySelectorAll(".copy").forEach((b) => b.onclick = async () => {
+  const src = $(b.dataset.from);
+  await navigator.clipboard.writeText(src.value ?? src.textContent);
+  b.textContent = "Copied"; setTimeout(() => (b.textContent = "Copy"), 1500);
+});
+$("extbannerbtn").onclick = () => { showView("settings"); showSection("extsection", true); };
+$("extbannerx").onclick = () => { localStorage.setItem("bannerDismissed:" + me.email, "1"); $("extbanner").classList.add("hidden"); };
+const gb = (n) => (n >= 1e9 ? Math.round(n / 1e8) / 10 + " GB" : Math.round(n / 1e6) + " MB");
+async function loadHealth() {
+  const box = $("hlthbox");
+  box.textContent = "Loading…";
+  try {
+    const rows = await api("GET", "/api/settings/chromebooks");
+    if (!rows.length) return void (box.textContent = "No Chromebooks are connected right now.");
+    const mins = (s) => (s >= 3600 ? Math.round(s / 360) / 10 + " h" : Math.max(1, Math.round(s / 60)) + " min");
+    const t = el("table", { className: "hlth" },
+      el("tr", {}, ...["Student", "Extension", "Sign-in", "Connected", "Status", "Battery", "Hardware", "Recent errors"].map((h) => el("th", {}, h))));
+    for (const r of rows) {
+      const h = r.health;
+      const bits = !h ? ["(no report yet)"] : [r.idle === "active" ? "active" : r.idle, h.locked && "locked", h.rules && "rules: " + h.rules, h.oneTab && "one tab", h.muted && "muted"].filter(Boolean);
+      const errs = h && h.errors.length ? h.errors.map((e) => `${clock(e.at)} ${e.what}`).join(" • ") : "";
+      const b = h && h.battery ? `${Math.round(h.battery.level * 100)}%${h.battery.charging ? " ⚡" : ""}` : "";
+      const hardware = h ? [h.model, h.cpu && `${h.cpu.cores} cores`, h.mem && `${gb(h.mem.free)} / ${gb(h.mem.total)} memory free`, h.storage && `${gb(h.storage.free)} / ${gb(h.storage.total)} storage free`].filter(Boolean).join(", ") : "";
+      t.append(el("tr", {}, el("td", {}, r.email), el("td", {}, r.version), el("td", {}, r.verified ? "verified" : "—"), el("td", {}, mins((Date.now() - r.connectedAt) / 1000)),
+        el("td", {}, bits.join(", ")), el("td", { className: h && h.battery && !h.battery.charging && h.battery.level <= 0.2 ? "bad" : "" }, b), el("td", {}, hardware),
+        el("td", { className: errs ? "bad" : "" }, errs || "none")));
+    }
+    box.replaceChildren(t);
+  } catch (e) { box.textContent = e.message; }
+}
+$("hlthbtn").onclick = () => loadChromebooks().catch(showErr);
+
+// ---- Sign-in (Google) ----
 async function loadGoogleSettings() {
   const g = await api("GET", "/api/settings/google");
   $("gclient").value = g.clientId; $("gdomain").value = g.domain;
   const locked = g.lockedByEnvironment.clientId || g.lockedByEnvironment.domain;
   $("gclient").disabled = $("gdomain").disabled = locked;
+  $("gmsg").className = "muted";
   $("gmsg").textContent = locked ? "Set in the server's environment (.env / Docker); change it there." : (g.clientId ? "Google sign-in is on." : "Google sign-in is off.");
+  setDot("sec-google", g.clientId); setupState("sec-google", g.clientId);
+  dirty = false;
 }
-$("googleform").onsubmit = async (e) => {
-  e.preventDefault();
-  try { await api("PUT", "/api/settings/google", { clientId: $("gclient").value, domain: $("gdomain").value }); showErr(); loadGoogleSettings(); }
-  catch (err) { showErr(err); }
-};
-$("newteacher").onsubmit = async (e) => {
-  e.preventDefault();
-  try { await api("POST", "/api/users", { emails: $("temails").value }); $("temails").value = ""; showErr(); loadUsers(); }
-  catch (err) { showErr(err); }
+$("googleform").onsubmit = (e) => { e.preventDefault(); $("googlesave").click(); };
+$("googlesave").onclick = async () => {
+  try { await api("PUT", "/api/settings/google", { clientId: $("gclient").value, domain: $("gdomain").value }); showErr(); await loadGoogleSettings(); saved("gmsg", $("gclient").value ? "Saved. Google sign-in is on." : "Saved. Google sign-in is off."); }
+  catch (err) { failed("gmsg", err); }
 };
 
-// ---------- directory sync (admin) ----------
+// ---- Google directory sync ----
 let dirOus = [], dirSel = { studentOus: new Set(), teacherOus: new Set() };
 const fmtTime = (t) => new Date(t).toLocaleString();
-
 function renderOuList(root, key) {
   root.replaceChildren();
   if (!dirOus.length) { root.append(el("span", { className: "muted", textContent: "Click “Load OUs from Google”." })); return; }
@@ -781,7 +1210,6 @@ function renderOuList(root, key) {
 }
 function renderDirState(d) {
   const st = d.status, k = d.key;
-  // ---- setup: key + admin email ----
   const locked = k.lockedByEnvironment;
   $("dirkeystate").textContent = k.error ? k.error
     : k.present ? `Key uploaded for ${k.clientEmail}.` + (locked ? " (Set by the server's environment; change it there.)" : "")
@@ -794,11 +1222,11 @@ function renderDirState(d) {
   $("diradmin").disabled = d.adminEmailLockedByEnvironment;
   $("dirsetupstate").textContent = d.configured ? "(connected)" : "(not set up yet)";
   if (!d.configured) $("dirsetup").open = true;
-  // ---- sync state ----
   $("dirstate").textContent = !d.configured
-    ? "Not set up yet: open “Connect to Google” above."
+    ? "Not set up yet: open “Connection” above."
     : st ? `Last sync ${fmtTime(st.at)}: ${st.ok ? `${st.students} students, ${st.teachers} teachers` : "FAILED — " + st.message}` : "Never synced.";
   $("dirload").disabled = !d.configured;
+  setDot("sec-directory", d.configured); setupState("sec-directory", d.configured);
 }
 $("dirkeyup").onclick = async () => {
   const f = $("dirkeyfile").files[0];
@@ -833,9 +1261,7 @@ $("dirload").onclick = async () => {
     renderOuList($("stuous"), "studentOus"); renderOuList($("teaous"), "teacherOus");
   } catch (e) { $("dirmsg").textContent = ""; showErr(e); }
 };
-const saveDir = () => api("PUT", "/api/directory/settings", {
-  studentOus: [...dirSel.studentOus], teacherOus: [...dirSel.teacherOus],
-});
+const saveDir = () => api("PUT", "/api/directory/settings", { studentOus: [...dirSel.studentOus], teacherOus: [...dirSel.teacherOus] });
 $("dirsave").onclick = async () => {
   try { await saveDir(); showErr(); $("dirmsg").textContent = "Selection saved."; } catch (e) { showErr(e); }
 };
@@ -845,75 +1271,150 @@ $("dirsync").onclick = async () => {
     await saveDir();
     const r = await api("POST", "/api/directory/sync", {});
     showErr(); $("dirmsg").textContent = `Done: ${r.students} students, ${r.teachers} teachers.`;
-    loadUsers(); loadDirSettings();
+    loadDirSettings();
   } catch (e) { $("dirmsg").textContent = ""; showErr(e); }
   $("dirsync").disabled = false;
 };
 
-// ---------- student picker (inside each class) ----------
-function buildPicker(ta) {
-  const box = el("div", { className: "picker" });
-  const search = el("input", { placeholder: "Search students by name or email", size: 32 });
-  const ouSel = el("select", {}, el("option", { value: "", textContent: "All groups" }));
-  const results = el("div", { className: "results muted", textContent: "Click the search box to list students, or pick a group." });
-  const addSel = el("button", { type: "button", textContent: "Add checked", disabled: true });
-  const addAll = el("button", { type: "button", textContent: "Add all shown", disabled: true });
-  // Import a class list: any CSV or text file; every email address in it is added (names and other columns are ignored).
-  const file = el("input", { type: "file", accept: ".csv,.txt,text/csv,text/plain", hidden: true });
-  const importBtn = el("button", { type: "button", textContent: "Import CSV…", title: "Add every email address found in a CSV or text file", onclick: () => file.click() });
-  file.onchange = async () => {
-    const f = file.files[0];
-    file.value = "";
-    if (!f) return;
-    if (f.size > 2_000_000) return showErr(new Error("That file is too big for a class list."));
-    const found = [...new Set(((await f.text()).match(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g) || []).map((x) => x.toLowerCase()))];
-    if (!found.length) return showErr(new Error(`No email addresses found in ${f.name}.`));
-    showErr();
-    addEmails(found);
-    results.className = "results muted";
-    results.textContent = `Added ${found.length} email address(es) from ${f.name} to the box below. Click Save to keep them.`;
-  };
-  let shown = [];
-  // Groups are the labels set in the extension policy plus any Google org units that were imported.
-  api("GET", "/api/students/groups").then((rows) => {
-    for (const r of rows) ouSel.append(el("option", { value: r.group, textContent: `${r.group} (${r.count})` }));
-  }).catch(() => {});
-  const addEmails = (emails) => {
-    const cur = new Set(ta.value.split(/[\s,;]+/).filter(Boolean).map((s) => s.toLowerCase()));
-    for (const e of emails) cur.add(e);
-    ta.value = [...cur].sort().join("\n");
-  };
-  let timer = null;
-  const run = async () => {
-    const qs = new URLSearchParams({ q: search.value, group: ouSel.value });
-    try { shown = await api("GET", "/api/students?" + qs); } catch (e) { return showErr(e); }
-    results.className = "results";
-    results.replaceChildren(...(shown.length ? shown.map((s) => {
-      const cb = el("input", { type: "checkbox", value: s.email });
-      return el("label", {}, cb, ` ${s.name || s.email}  `,
-        el("span", { className: "muted", textContent: [s.name ? s.email : "", ...s.groups].filter(Boolean).join(" · ") }));
-    }) : [el("span", { className: "muted", textContent: "No students found yet. Students appear here after they sign in to a Chromebook with the extension (or after a Google directory sync)." })]));
-    addSel.disabled = addAll.disabled = !shown.length;
-  };
-  search.oninput = () => { clearTimeout(timer); timer = setTimeout(run, 250); };
-  ouSel.onchange = run;
-  addSel.onclick = () => addEmails([...results.querySelectorAll("input:checked")].map((c) => c.value));
-  addAll.onclick = () => addEmails(shown.map((s) => s.email));
-  search.addEventListener("focus", run, { once: true }); // list everyone (up to 500) on first use; narrow with search or a group
-  box.append(el("div", { className: "row" }, search, ouSel, addSel, addAll, importBtn, file), results,
-    el("div", { className: "muted", textContent: "Added students show in the box below — click Save to keep them." }));
-  return box;
+// ---- Security: verified sign-in and device keys ----
+async function loadSecurity() {
+  const s = await api("GET", "/api/settings/security");
+  $("secredirect").textContent = s.extensionId ? `https://${s.extensionId}.chromiumapp.org/` : "(set the server address first, then reload this page)";
+  $("secmode").value = s.verifyMode; $("secclient").value = s.verifyClientId;
+  $("devkeys").checked = s.deviceKeys; $("devenroll").checked = s.enrollmentOpen;
+  setDot("sec-security", s.verifyMode !== "off" || s.deviceKeys);
+  await loadDeviceKeys();
+  dirty = false;
 }
+$("secform").onsubmit = (e) => { e.preventDefault(); $("secsave").click(); };
+$("secsave").onclick = async () => {
+  try {
+    await api("PUT", "/api/settings/security", { verifyMode: $("secmode").value, verifyClientId: $("secclient").value });
+    await api("PUT", "/api/settings/security", { deviceKeys: $("devkeys").checked, enrollmentOpen: $("devenroll").checked });
+    setDot("sec-security", $("secmode").value !== "off" || $("devkeys").checked);
+    await loadDeviceKeys();
+    saved("secmsg");
+  } catch (err) { failed("secmsg", err); }
+};
+async function loadDeviceKeys() {
+  const rows = await api("GET", "/api/settings/device-keys");
+  const when = (t) => new Date(t).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+  $("devlist").replaceChildren(...(rows.length ? rows.map((r) => el("tr", {},
+    el("td", {}, r.email + (r.revoked ? "  (blocked)" : "")), el("td", {}, (r.hw || r.deviceId).slice(0, 16)), el("td", {}, when(r.createdAt)), el("td", {}, when(r.lastSeen)),
+    el("td", { className: "actions" },
+      ...(r.revoked ? [] : [el("button", { type: "button", className: "small", onclick: async () => { try { await api("POST", `/api/settings/device-keys/${r.id}/revoke`); await loadDeviceKeys(); } catch (e) { showErr(e); } } }, "Block")]),
+      el("button", { type: "button", className: "small quiet", title: "Forget this registration; that Chromebook registers again next time (if registration is open)",
+        onclick: async () => { try { await api("DELETE", `/api/settings/device-keys/${r.id}`); await loadDeviceKeys(); } catch (e) { showErr(e); } } }, "Remove"))))
+    : [el("tr", {}, el("td", { colSpan: 5, className: "muted" }, "No Chromebooks registered."))]));
+}
+
+// ---- Safety alerts (concerning content) ----
+const termsToText = (t) => Object.entries(t).map(([cat, words]) => `[${cat}]\n${words.join("\n")}`).join("\n\n");
+function textToTerms(text) {
+  const out = {}; let cat = null;
+  for (const line of text.split("\n")) {
+    const m = line.match(/^\s*\[(.+)\]\s*$/);
+    if (m) { cat = m[1].trim(); out[cat] = out[cat] || []; }
+    else if (cat && line.trim()) out[cat].push(line.trim());
+  }
+  return out;
+}
+async function loadConcerningSettings() {
+  const c = await api("GET", "/api/settings/concerning");
+  $("conon").checked = c.enabled; $("contitles").checked = c.includeTitles; $("condays").value = c.retentionDays;
+  $("conterms").value = termsToText(c.terms);
+  setDot("sec-concerning", c.enabled); setupState("sec-concerning", c.enabled);
+  dirty = false;
+}
+$("consave").onclick = async () => {
+  try {
+    await api("PUT", "/api/settings/concerning", { enabled: $("conon").checked, includeTitles: $("contitles").checked,
+      retentionDays: Number($("condays").value) || 90, terms: textToTerms($("conterms").value) });
+    setDot("sec-concerning", $("conon").checked);
+    saved("conmsg", "Saved. Chromebooks pick up the new lists within moments.");
+  } catch (err) { failed("conmsg", err); }
+};
+$("conlog").onclick = async () => {
+  try {
+    const rows = await api("GET", "/api/concerning?limit=200");
+    $("conlist").replaceChildren(...(rows.length ? rows.map((r) => el("tr", {},
+      el("td", {}, new Date(r.at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })),
+      el("td", {}, r.email), el("td", {}, r.className || ""), el("td", {}, r.category), el("td", {}, `${r.term} (${r.source})`),
+      el("td", { title: r.url }, (r.title || r.url).slice(0, 70)))) : [el("tr", {}, el("td", { colSpan: 6 }, "Nothing has been flagged."))]));
+  } catch (e) { showErr(e); }
+};
+
+// ---- Backups ----
+function renderBackups(b) {
+  $("bknow").disabled = !b.enabled;
+  $("bkstate").textContent = b.enabled
+    ? `The server saves a copy of its database once a day in ${b.folder} and keeps two weeks of copies. Download one now and then to keep it somewhere else too.`
+    : "Automatic backups are turned off on this server (BACKUPS=off).";
+  setDot("sec-backups", b.enabled);
+  const list = $("bklist"); list.replaceChildren();
+  for (const f of b.backups.slice(0, 15)) {
+    list.append(el("li", {}, el("a", { href: "/api/settings/backups/" + encodeURIComponent(f.name), textContent: f.name }),
+      ` (${Math.max(1, Math.round(f.size / 1024))} KB, ${new Date(f.at).toLocaleString()})`));
+  }
+  if (b.enabled && !b.backups.length) list.append(el("li", { textContent: "No backups yet. The first one is made about a minute after the server starts." }));
+}
+async function loadBackups() { renderBackups(await api("GET", "/api/settings/backups")); }
+$("bknow").onclick = async () => {
+  $("bknow").disabled = true; $("bkmsg").textContent = "Backing up…";
+  try { renderBackups(await api("POST", "/api/settings/backups", {})); $("bkmsg").textContent = "Done."; showErr(); }
+  catch (e) { $("bkmsg").textContent = ""; showErr(e); $("bknow").disabled = false; }
+};
+
+// ---- Activity log ----
+const ACT_KINDS = {
+  class: "lock,unlock,mute,unmute,rules,rules-off,ruleset-save,ruleset-delete,open-url,announce,close-tabs,end-class",
+  blocked: "blocked-site",
+  admin: "class-create,class-edit,class-delete,join-code,joined,device-remove,device-rename,user-create,user-remove,user-role,user-password,user-google,settings",
+};
+const ACT_WORDS = {
+  lock: "Locked screens", unlock: "Unlocked screens", rules: "Started a mode", "rules-off": "Stopped a mode", mute: "Muted audio", unmute: "Unmuted audio", "ruleset-save": "Saved a mode", "ruleset-delete": "Deleted a mode",
+  "open-url": "Opened a page", announce: "Sent a message", "close-tabs": "Closed tabs", "end-class": "Ended class",
+  "blocked-site": "Tried a blocked site", "class-create": "Created a class", "class-edit": "Changed a class",
+  "class-delete": "Deleted a class", "join-code": "Put up a join code", joined: "Joined with a code",
+  "device-remove": "Removed a Chromebook", "device-rename": "Renamed a Chromebook", "user-create": "Added an account", "user-remove": "Removed an account",
+  "user-role": "Changed a role", "user-password": "Set a password", "user-google": "Changed a Google link",
+  settings: "Changed settings",
+};
+let actOldest = null;
+async function loadActivity(more) {
+  const qs = new URLSearchParams({ limit: 100 });
+  const kind = ACT_KINDS[$("actkind").value];
+  if (kind) qs.set("action", kind);
+  if (more && actOldest) qs.set("before", actOldest);
+  const r = await api("GET", "/api/activity?" + qs);
+  $("actdays").textContent = r.keepDays;
+  const rows = r.entries.map((e) => el("tr", {},
+    el("td", { textContent: new Date(e.at).toLocaleString(), style: "white-space:nowrap" }),
+    el("td", { textContent: e.actor }),
+    el("td", { textContent: ACT_WORDS[e.action] || e.action }),
+    el("td", { textContent: e.className || "" }),
+    el("td", { textContent: [e.target, e.detail].filter(Boolean).join(" — ") })));
+  if (more) $("actlist").append(...rows);
+  else {
+    $("actlist").replaceChildren(...rows);
+    if (!rows.length) $("actlist").append(el("tr", {}, el("td", { colSpan: 5, className: "muted", textContent: "Nothing logged yet." })));
+  }
+  if (r.entries.length) actOldest = r.entries[r.entries.length - 1].id;
+  $("actmore").classList.toggle("hidden", r.entries.length < 100);
+}
+$("actkind").onchange = () => loadActivity(false).catch(showErr);
+$("actreload").onclick = () => loadActivity(false).catch(showErr);
+$("actmore").onclick = () => loadActivity(true).catch(showErr);
 
 // ---------- first-run setup wizard ----------
 let setupStep = 1;
 const teacherRows = [];
 function addTeacherRow() {
-  const email = el("input", { type: "email", placeholder: "Email", size: 22 });
-  const name = el("input", { placeholder: "Full name", size: 18 });
-  const pass = el("input", { placeholder: "Password (8+)", size: 14, autocomplete: "off" });
+  const email = el("input", { type: "email", placeholder: "Email", size: 20 });
+  const name = el("input", { placeholder: "Name", size: 16 });
+  const pass = el("input", { placeholder: "Password (8+)", size: 13, autocomplete: "off" });
   const force = el("input", { type: "checkbox", checked: true });
-  const row = el("div", { className: "row" }, email, name, pass, el("label", {}, force, " must change"));
+  const row = el("div", { className: "row" }, email, name, pass, el("label", { className: "switch" }, force, " must change"));
   teacherRows.push({ email, name, pass, force });
   $("trows").append(row);
 }
@@ -927,7 +1428,7 @@ function gotoStep(n) {
 }
 function showSetup() {
   for (const id of ["app", "login", "pwbox"]) $(id).classList.add("hidden");
-  $("setup").classList.remove("hidden");
+  $("setupwrap").classList.remove("hidden");
   if (!teacherRows.length) addTeacherRow();
   gotoStep(1);
 }
@@ -963,7 +1464,7 @@ $("snext").onclick = async () => {
       publicUrl: $("wurl").value, schoolName: $("wschool").value, teachers,
       security: { verifyMode: $("wverify").value, verifyClientId: $("wclient").value.trim(), deviceKeys: $("wdevkeys").checked, concerning: $("wconcern").checked },
     });
-    $("setup").classList.add("hidden");
+    $("setupwrap").classList.add("hidden");
     start();
   } catch (e) {
     if (/setup code/i.test(e.message)) { gotoStep(1); err(e.message); }
@@ -974,268 +1475,35 @@ $("snext").onclick = async () => {
   }
 };
 
-// ---------- switching between Classes, Users and Settings ----------
-let view = "classes", curKey = "", keyShown = false;
+// ---------- switching between Classes, Modes, Users and Settings ----------
+let view = "classes";
 function showView(v) {
+  if (view === "settings" && v !== "settings" && !leaveOk()) return;
+  if (view === "settings") dirty = false;
   view = v;
-  const admin = !!me && me.role === "admin";
-  $("classessec").classList.toggle("hidden", v !== "classes");
+  $("classessec").classList.toggle("hidden", v !== "classes" || !!watching);
+  $("live").classList.toggle("hidden", v !== "classes" || !watching);
   $("modespanel").classList.toggle("hidden", v !== "modes");
-  $("modesbtn").classList.toggle("hidden", v === "modes");
   $("userspanel").classList.toggle("hidden", v !== "users");
   $("adminpanel").classList.toggle("hidden", v !== "settings");
-  $("live").classList.toggle("hidden", v !== "classes" || !watching);
-  $("usersbtn").classList.toggle("hidden", !admin || v === "users");
-  $("settingsbtn").classList.toggle("hidden", !admin || v === "settings");
+  for (const [id, name] of [["classesbtn", "classes"], ["modesbtn", "modes"], ["usersbtn", "users"], ["settingsbtn", "settings"]]) $(id).classList.toggle("on", v === name);
   // Screens are only captured while the live view is actually on screen.
   if (watching && screensOn) {
     if (v !== "classes") closeZoom(false);
     wsSend({ type: "watch", classId: v === "classes" ? watching.id : null });
   }
-  if (v === "modes") { clearModeForm(); loadModes().catch(showErr); }
+  if (v === "modes") { modeEdit = null; loadModes().catch(showErr); }
   if (v === "classes" && watching) loadRuleSets().catch(showErr);
   if (v === "users") loadUsers().catch(showErr);
-  if (v === "settings") {
-    loadServerSettings().catch(showErr);
-    loadExtensionSettings().catch(showErr);
-    loadBackups().catch(showErr);
-    loadGoogleSettings().catch(showErr);
-    loadDirSettings().catch(showErr);
-    loadSecurity().catch(showErr);
-    loadConcerningSettings().catch(showErr);
-    loadActivity(false).catch(showErr);
-  }
+  if (v === "settings") { loadSettingsDots().catch(() => {}); showSection(section, true); }
   window.scrollTo(0, 0);
 }
+$("classesbtn").onclick = () => { if (view === "classes" && watching) stopWatching(); showView("classes"); };
+$("modesbtn").onclick = () => showView("modes");
 $("usersbtn").onclick = () => showView("users");
 $("settingsbtn").onclick = () => showView("settings");
-$("usersback").onclick = () => showView("classes");
-$("settingsback").onclick = () => showView("classes");
 
-// ---- activity log ----
-const ACT_KINDS = {
-  class: "lock,unlock,mute,unmute,rules,rules-off,ruleset-save,ruleset-delete,open-url,announce,close-tabs,end-class",
-  blocked: "blocked-site",
-  admin: "class-create,class-edit,class-delete,join-code,joined,device-remove,device-rename,user-create,user-remove,user-role,user-password,user-google,settings",
-};
-const ACT_WORDS = {
-  lock: "Locked screens", unlock: "Unlocked screens", rules: "Set website rules", "rules-off": "Removed website rules", mute: "Muted audio", unmute: "Unmuted audio", "ruleset-save": "Saved a rule set", "ruleset-delete": "Deleted a rule set",
-  "open-url": "Opened a page", announce: "Sent a message", "close-tabs": "Closed tabs", "end-class": "Ended class",
-  "blocked-site": "Tried a blocked site", "class-create": "Created a class", "class-edit": "Changed a class",
-  "class-delete": "Deleted a class", "join-code": "Put up a join code", joined: "Joined with a code",
-  "device-remove": "Removed a Chromebook", "device-rename": "Renamed a Chromebook", "user-create": "Added an account", "user-remove": "Removed an account",
-  "user-role": "Changed a role", "user-password": "Set a password", "user-google": "Changed a Google link",
-  settings: "Changed settings",
-};
-let actOldest = null;
-async function loadActivity(more) {
-  const qs = new URLSearchParams({ limit: 100 });
-  const kind = ACT_KINDS[$("actkind").value];
-  if (kind) qs.set("action", kind);
-  if (more && actOldest) qs.set("before", actOldest);
-  const r = await api("GET", "/api/activity?" + qs);
-  $("actdays").textContent = r.keepDays;
-  const rows = r.entries.map((e) => el("tr", {},
-    el("td", { textContent: new Date(e.at).toLocaleString(), style: "white-space:nowrap" }),
-    el("td", { textContent: e.actor }),
-    el("td", { textContent: ACT_WORDS[e.action] || e.action }),
-    el("td", { textContent: e.className || "" }),
-    el("td", { textContent: [e.target, e.detail].filter(Boolean).join(" — ") })));
-  if (more) $("actlist").append(...rows);
-  else {
-    $("actlist").replaceChildren(...rows);
-    if (!rows.length) $("actlist").append(el("tr", {}, el("td", { colSpan: 5, className: "muted", textContent: "Nothing logged yet." })));
-  }
-  if (r.entries.length) actOldest = r.entries[r.entries.length - 1].id;
-  $("actmore").classList.toggle("hidden", r.entries.length < 100);
-}
-$("actkind").onchange = () => loadActivity(false).catch(showErr);
-$("actreload").onclick = () => loadActivity(false).catch(showErr);
-$("actmore").onclick = () => loadActivity(true).catch(showErr);
-
-const renderKey = () => { $("skey").textContent = keyShown ? curKey : "••••••••"; $("skeyshow").textContent = keyShown ? "Hide" : "Show"; };
-async function loadServerSettings() {
-  const s = await api("GET", "/api/settings/server");
-  $("sschool").value = s.schoolName; $("surl").value = s.publicUrl; curKey = s.studentKey; renderKey();
-  $("sschool").disabled = s.lockedByEnvironment.schoolName;
-  $("surl").disabled = s.lockedByEnvironment.publicUrl;
-  $("skeyrotate").disabled = s.lockedByEnvironment.studentKey;
-  $("skeyrotate").title = s.lockedByEnvironment.studentKey ? "The key is set in the server's .env / Docker settings; change it there." : "";
-}
-// ---- Chromebook extension install help ----
-async function loadExtensionSettings(forBanner) {
-  const x = await api("GET", "/api/settings/extension");
-  if (forBanner) { $("extbanner").classList.toggle("hidden", x.studentsSeen > 0); return; }
-  $("extdetails").classList.add("hidden");
-  if (!x.configured) {
-    $("extstate").textContent = "This server doesn't know where the extension is published yet. Set EXTENSION_ID and EXTENSION_UPDATE_URL in the server's .env, or see deploy/EXTENSION.md to host your own copy.";
-  } else if (!x.policy) {
-    $("extstate").textContent = "Enter your server's https address above and save it; then the exact policy to paste appears here.";
-  } else {
-    $("extstate").textContent = "Follow these steps in Google Admin.";
-    $("extid").textContent = x.id; $("exturl").textContent = x.updateUrl;
-    $("extpolicy").value = JSON.stringify(x.policy, null, 2);
-    $("extdetails").classList.remove("hidden");
-  }
-  $("extconnected").textContent = x.connected.length
-    ? "Connected Chromebooks right now: " + x.connected.map((c) => `${c.count} on version ${c.version}`).join(", ") + "."
-    : "No Chromebooks are connected right now.";
-}
-document.querySelectorAll(".copy").forEach((b) => b.onclick = async () => {
-  const src = $(b.dataset.from);
-  await navigator.clipboard.writeText(src.value ?? src.textContent);
-  b.textContent = "Copied"; setTimeout(() => (b.textContent = "Copy"), 1500);
-});
-$("extbannerbtn").onclick = () => { showView("settings"); $("extsection").scrollIntoView(); };
-
-// ---- Backups ----
-function renderBackups(b) {
-  $("bknow").disabled = !b.enabled;
-  $("bkstate").textContent = b.enabled
-    ? `The server saves a copy of its database once a day in ${b.folder} and keeps two weeks of copies. Download one now and then to keep it somewhere else too.`
-    : "Automatic backups are turned off on this server (BACKUPS=off).";
-  const list = $("bklist"); list.replaceChildren();
-  for (const f of b.backups.slice(0, 15)) {
-    const li = document.createElement("li");
-    const a = document.createElement("a");
-    a.href = "/api/settings/backups/" + encodeURIComponent(f.name); a.textContent = f.name;
-    li.append(a, ` (${Math.max(1, Math.round(f.size / 1024))} KB, ${new Date(f.at).toLocaleString()})`);
-    list.append(li);
-  }
-  if (b.enabled && !b.backups.length) list.innerHTML = "<li>No backups yet. The first one is made about a minute after the server starts.</li>";
-}
-async function loadBackups() { renderBackups(await api("GET", "/api/settings/backups")); }
-$("bknow").onclick = async () => {
-  $("bknow").disabled = true; $("bkmsg").textContent = "Backing up…";
-  try { renderBackups(await api("POST", "/api/settings/backups", {})); $("bkmsg").textContent = "Done."; showErr(); }
-  catch (e) { $("bkmsg").textContent = ""; showErr(e); $("bknow").disabled = false; }
-};
-
-$("skeyshow").onclick = () => { keyShown = !keyShown; renderKey(); };
-$("skeyrotate").onclick = async () => {
-  if (!confirm("Make a new student key?\n\nEvery Chromebook will stop connecting until you put the new key into the extension's policy in Google Admin. Only do this if the key may have leaked, or when you are ready to update the policy.")) return;
-  try {
-    const s = await api("POST", "/api/settings/student-key/rotate", {});
-    curKey = s.studentKey; keyShown = true; renderKey(); $("smsg").textContent = "New key created. Update the Google Admin policy with it."; showErr();
-  } catch (e) { showErr(e); }
-};
-$("serverform").onsubmit = async (e) => {
-  e.preventDefault();
-  try { await api("PUT", "/api/settings/server", { publicUrl: $("surl").value, schoolName: $("sschool").value }); $("smsg").textContent = "Saved."; showErr(); }
-  catch (err) { $("smsg").textContent = ""; showErr(err); }
-};
-
-// ---------- boot ----------
-async function start() {
-  try { if ((await api("GET", "/api/setup/status")).needsSetup) return showSetup(); } catch {}
-  try { me = await api("GET", "/api/me"); } catch { return showLogin(); }
-  $("login").classList.add("hidden");
-  if (me.mustChange) return showPasswordBox(true); // nothing else works until they choose a password
-  $("pwbox").classList.add("hidden");
-  $("app").classList.remove("hidden");
-  $("who").textContent = `${me.name || me.email} (${me.role})`;
-  showView("classes"); // also shows the Users and Settings buttons to admins
-  if (me.role === "admin") {
-    loadExtensionSettings(true).catch(() => {}); // "install the extension" reminder until a student connects
-    document.querySelectorAll(".admin-only").forEach((n) => n.classList.remove("hidden"));
-  }
-  await loadClasses();
-  connectWs();
-}
-start();
-  
-
-// ---- Chromebook health (Settings, admins) ----
-const gb = (n) => (n >= 1e9 ? Math.round(n / 1e8) / 10 + " GB" : Math.round(n / 1e6) + " MB");
-$("hlthbtn").onclick = async () => {
-  const box = $("hlthbox");
-  box.textContent = "Loading…";
-  try {
-    const rows = await api("GET", "/api/settings/chromebooks");
-    if (!rows.length) return void (box.textContent = "No Chromebooks are connected right now.");
-    const mins = (s) => (s >= 3600 ? Math.round(s / 360) / 10 + " h" : Math.max(1, Math.round(s / 60)) + " min");
-    const t = el("table", { className: "hlth" },
-      el("tr", {}, ...["Student", "Extension", "Sign-in", "Connected", "Status", "Battery", "Hardware", "Recent errors"].map((h) => el("th", {}, h))));
-    for (const r of rows) {
-      const h = r.health;
-      const bits = !h ? ["(no report yet)"] : [r.idle === "active" ? "active" : r.idle, h.locked && "locked", h.rules && "rules: " + h.rules, h.oneTab && "one tab", h.muted && "muted"].filter(Boolean);
-      const errs = h && h.errors.length ? h.errors.map((e) => `${clock(e.at)} ${e.what}`).join(" • ") : "";
-      const b = h && h.battery ? `${Math.round(h.battery.level * 100)}%${h.battery.charging ? " ⚡" : ""}` : "";
-      const hardware = h ? [h.model, h.cpu && `${h.cpu.cores} cores`, h.mem && `${gb(h.mem.free)} / ${gb(h.mem.total)} memory free`, h.storage && `${gb(h.storage.free)} / ${gb(h.storage.total)} storage free`].filter(Boolean).join(", ") : "";
-      t.append(el("tr", {}, el("td", {}, r.email), el("td", {}, r.version), el("td", {}, r.verified ? "verified" : "—"), el("td", {}, mins((Date.now() - r.connectedAt) / 1000)),
-        el("td", {}, bits.join(", ")), el("td", { className: h && h.battery && !h.battery.charging && h.battery.level <= 0.2 ? "bad" : "" }, b), el("td", {}, hardware),
-        el("td", { className: errs ? "bad" : "" }, errs || "none")));
-    }
-    box.replaceChildren(t);
-  } catch (e) { box.textContent = e.message; }
-};
-
-// ---- Chromebook security (Settings) ----
-async function loadSecurity() {
-  const s = await api("GET", "/api/settings/security");
-  $("secredirect").textContent = s.extensionId ? `https://${s.extensionId}.chromiumapp.org/` : "(set the server address first, then reload this page)";
-  $("secmode").value = s.verifyMode; $("secclient").value = s.verifyClientId;
-  $("devkeys").checked = s.deviceKeys; $("devenroll").checked = s.enrollmentOpen;
-  await loadDeviceKeys();
-}
-$("secform").onsubmit = async (e) => {
-  e.preventDefault();
-  $("secmsg").className = "muted"; $("secmsg").textContent = "";
-  try { await api("PUT", "/api/settings/security", { verifyMode: $("secmode").value, verifyClientId: $("secclient").value });
-    $("secmsg").textContent = "Saved."; }
-  catch (err) { $("secmsg").className = "err"; $("secmsg").textContent = err.message; }
-};
-$("devsave").onclick = async () => {
-  $("devmsg").className = "muted"; $("devmsg").textContent = "";
-  try { await api("PUT", "/api/settings/security", { deviceKeys: $("devkeys").checked, enrollmentOpen: $("devenroll").checked }); $("devmsg").textContent = "Saved."; await loadDeviceKeys(); }
-  catch (err) { $("devmsg").className = "err"; $("devmsg").textContent = err.message; }
-};
-async function loadDeviceKeys() {
-  const rows = await api("GET", "/api/settings/device-keys");
-  const when = (t) => new Date(t).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
-  $("devlist").replaceChildren(...rows.map((r) => el("tr", {},
-    el("td", {}, r.email + (r.revoked ? "  (blocked)" : "")), el("td", {}, (r.hw || r.deviceId).slice(0, 16)), el("td", {}, when(r.createdAt)), el("td", {}, when(r.lastSeen)),
-    el("td", {},
-      ...(r.revoked ? [] : [el("button", { type: "button", onclick: async () => { try { await api("POST", `/api/settings/device-keys/${r.id}/revoke`); await loadDeviceKeys(); } catch (e) { showErr(e); } } }, "Block")]),
-      el("button", { type: "button", title: "Forget this registration; that Chromebook registers again next time (if registration is open)",
-        onclick: async () => { try { await api("DELETE", `/api/settings/device-keys/${r.id}`); await loadDeviceKeys(); } catch (e) { showErr(e); } } }, "Remove")))));
-}
-
-// ---- Concerning content (Settings) ----
-const termsToText = (t) => Object.entries(t).map(([cat, words]) => `[${cat}]\n${words.join("\n")}`).join("\n\n");
-function textToTerms(text) {
-  const out = {}; let cat = null;
-  for (const line of text.split("\n")) {
-    const m = line.match(/^\s*\[(.+)\]\s*$/);
-    if (m) { cat = m[1].trim(); out[cat] = out[cat] || []; }
-    else if (cat && line.trim()) out[cat].push(line.trim());
-  }
-  return out;
-}
-async function loadConcerningSettings() {
-  const c = await api("GET", "/api/settings/concerning");
-  $("conon").checked = c.enabled; $("contitles").checked = c.includeTitles; $("condays").value = c.retentionDays;
-  $("conterms").value = termsToText(c.terms);
-}
-$("consave").onclick = async () => {
-  $("conmsg").className = "muted"; $("conmsg").textContent = "";
-  try {
-    await api("PUT", "/api/settings/concerning", { enabled: $("conon").checked, includeTitles: $("contitles").checked,
-      retentionDays: Number($("condays").value) || 90, terms: textToTerms($("conterms").value) });
-    $("conmsg").textContent = "Saved. Chromebooks pick up the new lists within moments.";
-  } catch (err) { $("conmsg").className = "err"; $("conmsg").textContent = err.message; }
-};
-$("conlog").onclick = async () => {
-  try {
-    const rows = await api("GET", "/api/concerning?limit=200");
-    $("conlist").replaceChildren(...(rows.length ? rows.map((r) => el("tr", {},
-      el("td", {}, new Date(r.at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })),
-      el("td", {}, r.email), el("td", {}, r.className || ""), el("td", {}, r.category), el("td", {}, `${r.term} (${r.source})`),
-      el("td", { title: r.url }, (r.title || r.url).slice(0, 70)))) : [el("tr", {}, el("td", { colSpan: 6 }, "Nothing has been flagged."))]));
-  } catch (e) { showErr(e); }
-};
-
-// ---- page history, red flags and low battery in the class view ----
+// ---------- page history, red flags and low battery in the class view ----------
 let flagged = new Map(); // email -> time of the last concerning-content mark (shown 30 minutes)
 let lowBattery = new Set();
 $("historybtn").onclick = () => {
@@ -1254,3 +1522,24 @@ function showHistory(m) {
       el("span", {}, "  " + x.url.replace(/^https?:\/\//, "").slice(0, 70))))))));
   $("historybox").classList.remove("hidden");
 }
+
+// ---------- boot ----------
+async function start() {
+  try { if ((await api("GET", "/api/setup/status")).needsSetup) return showSetup(); } catch {}
+  try { me = await api("GET", "/api/me"); } catch { return showLogin(); }
+  $("login").classList.add("hidden");
+  if (me.mustChange) return showPasswordBox(true); // nothing else works until they choose a password
+  $("pwbox").classList.add("hidden");
+  $("app").classList.remove("hidden");
+  $("who").textContent = `${me.name || me.email}${me.role === "admin" ? " (admin)" : ""}`;
+  const admin = me.role === "admin";
+  $("usersbtn").classList.toggle("hidden", !admin);
+  $("settingsbtn").classList.toggle("hidden", !admin);
+  document.querySelectorAll(".admin-only").forEach((n) => n.classList.toggle("hidden", !admin));
+  api("GET", "/api/config").then((cfg) => { if (cfg.defaultLook) { localStorage.setItem("schoolLook", cfg.defaultLook); applyLook(); } }).catch(() => {});
+  showView("classes");
+  if (admin) loadExtensionSettings(true).catch(() => {}); // "install the extension" reminder until a student connects
+  await loadClasses();
+  connectWs();
+}
+start();

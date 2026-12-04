@@ -1,0 +1,23 @@
+/* Shared look for the pages students see (same palette as the teacher dashboard). Red only for the lock icon, the
+   blocked icon and the one main button on a page. */
+:root { --nav: #2A0F55; --accent: #5B2BB5; --main: #E8183C; --page: #F4EFFB; --ink: #1E1530; --muted: #6B6480; --line: #E2DAF0; }
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { font-family: system-ui, "Segoe UI", sans-serif; color: var(--ink); background: var(--page); }
+button { font: inherit; cursor: pointer; border-radius: 8px; border: 1px solid var(--line); background: #fff; color: var(--ink);
+         padding: .5rem 1.1rem; }
+button:hover { border-color: var(--accent); }
+button.main { background: var(--main); border-color: var(--main); color: #fff; font-weight: 600; }
+button.main:hover { filter: brightness(1.07); }
+button:disabled { opacity: .55; cursor: default; }
+input { font: inherit; border: 1px solid var(--line); border-radius: 8px; padding: .5rem .65rem; background: #fff; color: var(--ink); }
+input:focus, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.muted { color: var(--muted); }
+.center { min-height: 100%; display: flex; align-items: center; justify-content: center; padding: 1.5rem; }
+.card { background: #fff; border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 6px 24px rgba(42, 15, 85, .08);
+        width: 100%; max-width: 30rem; overflow: hidden; }
+.card .body { padding: 1.5rem; }
+.titlebar { background: var(--nav); color: #fff; padding: .7rem 1.1rem; font-weight: 600; display: flex; gap: .5rem; align-items: center; }
+.icon { display: inline-flex; width: 3.5rem; height: 3.5rem; border-radius: 50%; align-items: center; justify-content: center; }
+.icon.red { background: rgba(232, 24, 60, .12); color: var(--main); }
+.icon svg { width: 1.8rem; height: 1.8rem; }

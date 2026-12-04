@@ -70,6 +70,9 @@ signed off. Nothing here has changed the app.
    - **Which-student page** (only when Chrome has no signed-in account): same card style, email box, red Save.
 
 ## Later to-dos noted during the design
+- **Setup help pages linked from Settings.** Each Settings section (Google sign-in, directory sync, Chromebooks /
+  extension) gets a "How do I set this up?" link to a static help page with step-by-step directions and screenshots
+  of where each setting is in Google Admin and Google Cloud. Tracked in ROADMAP.md, Phase 6.
 - **Student replies to teacher messages: back end.** The reply buttons and box are designed (screen 8) and built with
   the redesign; the server, the teacher's view of replies and the activity log still need doing.
 - **Teacher import from Google OUs should be reviewed.** After an import, an admin sees each person and approves or

@@ -1,15 +1,24 @@
 <!doctype html>
+<html lang="en">
 <meta charset="utf-8">
 <title>Screen locked</title>
+<link rel="stylesheet" href="student.css">
 <style>
-  html, body { height: 100%; margin: 0; }
-  body { display: flex; flex-direction: column; align-items: center; justify-content: center;
-         background: #111; color: #fff; font-family: system-ui, sans-serif; text-align: center; padding: 2rem; }
-  h1 { font-size: 3rem; margin: 0 0 1rem; }
-  p { font-size: 1.5rem; max-width: 40ch; margin: .25rem 0; }
-  .small { font-size: 1rem; color: #999; margin-top: 2rem; }
+  /* Always dark, whatever look the school picked. */
+  body { background: #17092F; color: #fff; text-align: center; }
+  .center { flex-direction: column; gap: 1rem; }
+  .icon { width: 5rem; height: 5rem; background: rgba(255, 45, 85, .16); color: #FF2D55; }
+  .icon svg { width: 2.5rem; height: 2.5rem; }
+  #msg { font-size: 2.6rem; font-weight: 600; max-width: 24ch; margin: .5rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.2; }
+  #sub { font-size: 1.25rem; color: #CFC4E8; margin: 0; }
+  #who { font-size: 1rem; color: #9C8FBD; margin-top: 2rem; }
 </style>
-<h1>🔒 Screen locked</h1>
-<p id="msg"></p>
-<p id="by" class="small"></p>
+<div class="center">
+  <span class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
+    stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></span>
+  <p id="msg">Your screen is locked</p>
+  <p id="sub" hidden>Your screen is locked</p>
+  <p id="who"></p>
+</div>
 <script src="lock.js"></script>
+</html>

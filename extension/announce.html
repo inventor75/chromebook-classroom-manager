@@ -1,17 +1,36 @@
 <!doctype html>
+<html lang="en">
 <meta charset="utf-8">
 <title>Message from your teacher</title>
+<link rel="stylesheet" href="student.css">
 <style>
-  html, body { height: 100%; margin: 0; }
-  body { display: flex; flex-direction: column; justify-content: center; align-items: center; box-sizing: border-box;
-         padding: 1.25rem 1.5rem; font-family: system-ui, sans-serif; background: #fff; color: #222; text-align: center; }
-  h1 { font-size: 1.1rem; color: #1a5fb4; margin: 0 0 .75rem; }
-  #msg { font-size: 1.35rem; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0 0 .75rem; max-height: 12rem; overflow: auto; }
-  #by { color: #666; font-size: .9rem; margin: 0 0 1rem; }
-  button { font: inherit; padding: .45rem 1.5rem; cursor: pointer; }
+  body { background: #fff; display: flex; flex-direction: column; }
+  .titlebar { flex: none; }
+  main { flex: 1; display: flex; flex-direction: column; padding: 1rem 1.25rem; gap: .6rem; min-height: 0; }
+  #msg { font-size: 1.3rem; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; overflow: auto; flex: 1; min-height: 2.5rem; }
+  #meta { font-size: .85rem; margin: 0; }
+  .row { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
+  .row.reply input { flex: 1; min-width: 8rem; }
+  .row.end { justify-content: space-between; }
+  #sent { color: #1e6b31; font-size: .9rem; }
+  button.quick { padding: .35rem .8rem; font-size: .9rem; }
 </style>
-<h1>📣 Message from your teacher</h1>
-<p id="msg"></p>
-<p id="by"></p>
-<button id="ok" autofocus>OK</button>
+<div class="titlebar"><span id="title">Message from your teacher</span></div>
+<main>
+  <p id="msg"></p>
+  <p id="meta" class="muted"></p>
+  <div class="row">
+    <button class="quick" data-reply="Got it">Got it</button>
+    <button class="quick" data-reply="I need help">I need help</button>
+  </div>
+  <form class="row reply" id="replyform">
+    <input id="replytext" maxlength="140" placeholder="Or type a short reply" autocomplete="off">
+    <button>Send</button>
+  </form>
+  <div class="row end">
+    <span id="sent" hidden></span><span></span>
+    <button id="ok" class="main" autofocus>OK</button>
+  </div>
+</main>
 <script src="announce.js"></script>
+</html>

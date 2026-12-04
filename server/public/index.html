@@ -1,318 +1,271 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-theme="light">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Classroom Manager</title>
-  <style>
-    body { font-family: system-ui, sans-serif; margin: 0; color: #222; background: #f6f7f9; }
-    header { display: flex; justify-content: space-between; align-items: center; padding: .75rem 1.5rem; background: #fff; border-bottom: 1px solid #ddd; }
-    main { max-width: 960px; margin: 1.5rem auto; padding: 0 1rem; }
-    section { background: #fff; border: 1px solid #ddd; border-radius: 8px; padding: 1rem 1.25rem; margin-bottom: 1.25rem; }
-    h2 { margin-top: 0; font-size: 1.1rem; }
-    input, textarea, button { font: inherit; padding: .4rem .6rem; }
-    textarea { width: 100%; box-sizing: border-box; min-height: 7rem; }
-    button { cursor: pointer; }
-    .row { display: flex; gap: .5rem; flex-wrap: wrap; align-items: center; margin-bottom: .5rem; }
-    .class { border: 1px solid #ddd; border-radius: 6px; padding: .5rem .75rem; margin-bottom: .5rem; }
-    .class summary { cursor: pointer; font-weight: 600; }
-    .dot { display: inline-block; width: .6rem; height: .6rem; border-radius: 50%; background: #bbb; margin-right: .35rem; }
-    .dot.on { background: #1a9d4b; }
-    .ous { max-height: 18rem; overflow: auto; border: 1px solid #ddd; border-radius: 6px; padding: .4rem .6rem; min-width: 18rem; }
-    .ous label { display: block; font-size: .9rem; white-space: nowrap; }
-    .picker { border: 1px solid #ddd; border-radius: 6px; padding: .4rem; margin: .4rem 0; }
-    .picker .results { max-height: 12rem; overflow: auto; margin-top: .3rem; }
-    .picker .results label { display: block; font-size: .9rem; }
-    .chips { display: flex; flex-wrap: wrap; gap: .35rem; margin: .5rem 0; }
-    .chip { border: 1px solid #ddd; border-radius: 99px; padding: .15rem .6rem; font-size: .85rem; }
-    .muted { color: #666; font-size: .9rem; }
-    .err { color: #b00020; }
-    .hidden { display: none; }
-    #login { max-width: 360px; margin: 6rem auto; text-align: center; }
-    #grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: .75rem; }
-    .tile { border: 1px solid #ddd; border-radius: 8px; overflow: hidden; cursor: pointer; background: #fafafa; }
-    .tile.offline { opacity: .45; cursor: default; }
-    .linkbtn { border: 0; background: none; color: #1a5fb4; text-decoration: underline; cursor: pointer; }
-    .modecard { border: 1px solid #ddd; border-radius: 6px; padding: .5rem .75rem; margin: .4rem 0; }
-    .modecard .tag { font-size: .75rem; background: #eef6ff; border: 1px solid #b9d7f5; border-radius: 99px; padding: 0 .5rem; margin-left: .4rem; }
-    .tile.flagged { outline: 3px solid #d93025; background: #fde7e9; }
-    .tile.flagged::before { content: "Concerning content"; position: absolute; top: 4px; left: 4px; background: #d93025; color: #fff; font-size: .7rem; padding: 0 .4rem; border-radius: 99px; z-index: 1; }
-    .tile.low .cap b::after { content: " 🔋 low"; color: #b3261e; font-weight: normal; }
-    .hist h4 { margin: .6rem 0 .2rem; } .hist ul { margin: 0; padding-left: 1.2rem; font-size: .85rem; } .hist li span { color: #666; }
-    .tile.away { outline: 2px dashed #e8a200; }
-    .tile.away::after { content: attr(data-away); position: absolute; top: 4px; right: 4px; background: #e8a200; color: #fff; font-size: .7rem; padding: 0 .4rem; border-radius: 99px; }
-    .tile { position: relative; }
-    .hlth { border-collapse: collapse; font-size: .85rem; } .hlth td, .hlth th { border-bottom: 1px solid #eee; padding: .2rem .6rem; text-align: left; } .hlth .bad { color: #b3261e; }
-    .tile .shot { aspect-ratio: 16/10; background: #222; display: flex; align-items: center; justify-content: center; color: #aaa; font-size: .85rem; }
-    .tile img[hidden], .tile span[hidden] { display: none; }
-    .tile img { width: 100%; height: 100%; object-fit: contain; display: block; }
-    .tile .cap { padding: .35rem .5rem; font-size: .8rem; }
-    .tile .cap b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    .tile .cap span { display: block; color: #666; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    #zoom { position: fixed; inset: 0; background: rgba(0,0,0,.8); z-index: 10; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 1rem; color: #fff; }
-    #zoom.hidden { display: none; }
-    #zoom .zbody { display: flex; gap: 1rem; align-items: flex-start; max-width: 98vw; }
-    #zoom img { max-width: calc(95vw - 22rem); max-height: 80vh; background: #222; }
-    #ztabs { width: 20rem; max-height: 80vh; overflow: auto; background: #fff; color: #222; border-radius: 6px; padding: .5rem; font-size: .85rem; }
-    #ztabs .tabrow { display: flex; gap: .4rem; align-items: center; padding: .2rem 0; border-bottom: 1px solid #eee; }
-    #ztabs .tabrow div { flex: 1; min-width: 0; }
-    #ztabs .tabrow b, #ztabs .tabrow span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-    #ztabs .tabrow span { color: #666; font-size: .78rem; }
-    #ztabs .tabrow.active b::before { content: "▶ "; color: #1a9d4b; }
-    .tile { position: relative; }
-    .tile.selected { outline: 3px solid #1a5fb4; outline-offset: -1px; }
-    .tile.alert { box-shadow: 0 0 0 3px #d93025; }
-    .tile .pick { position: absolute; top: .35rem; left: .35rem; width: 1.15rem; height: 1.15rem; margin: 0; cursor: pointer; z-index: 1; }
-    .tile .badges { position: absolute; top: .3rem; right: .35rem; display: flex; gap: .25rem; z-index: 1; }
-    .tile .badges span { background: rgba(0,0,0,.7); color: #fff; border-radius: 4px; padding: 0 .35rem; font-size: .75rem; }
-    #grid.noshots .shot { display: none; }
-    #grid.noshots { grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); }
-    #grid.noshots .cap { padding-left: 2rem; }
-    .scope { background: #eef6ff; border: 1px solid #b9d7f5; border-radius: 6px; padding: .35rem .6rem; }
-    #alerts { border: 1px solid #f3c1bd; background: #fff5f4; border-radius: 6px; padding: .4rem .6rem; margin-bottom: .5rem; }
-    #alerts ul { margin: .25rem 0 0; padding-left: 1.2rem; max-height: 8rem; overflow: auto; font-size: .9rem; }
-    table.list { border-collapse: collapse; width: 100%; font-size: .9rem; }
-    table.list th, table.list td { text-align: left; padding: .3rem .4rem; border-bottom: 1px solid #eee; vertical-align: top; }
-    table.list th { background: #f6f7f9; position: sticky; top: 0; }
-    table.list td.actions { white-space: nowrap; }
-    table.list td.actions button { font-size: .8rem; padding: .2rem .45rem; }
-    .scrollbox { max-height: 32rem; overflow: auto; border: 1px solid #ddd; border-radius: 6px; }
-    .toc a { margin-right: .75rem; }
-    h2.sub { margin-top: 1.5rem; }
-    .chip button { border: 0; background: none; cursor: pointer; padding: 0 .15rem; font-size: .8rem; color: #555; }
-    .members h4 { margin: .6rem 0 .1rem; font-size: .9rem; }
-    .codes { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: .4rem 0; }
-    .codebox { border: 1px dashed #1a5fb4; border-radius: 6px; padding: .2rem .5rem; background: #f3f8ff; }
-    .codebox b { font-family: ui-monospace, monospace; font-size: 1.1rem; letter-spacing: .06em; }
-    .tile.empty .shot span { font-size: .8rem; }
-    #codeview { position: fixed; inset: 0; background: #fff; z-index: 11; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; padding: 1rem; overflow: auto; }
-    #codeview.hidden { display: none; }
-    #cvclass { font-size: 2rem; font-weight: 600; margin: 0; }
-    #cvkind { font-size: 1.3rem; color: #444; margin: .25rem 0 0; }
-    #cvcode { font: 700 min(16vw, 9rem)/1.1 ui-monospace, monospace; letter-spacing: .08em; margin: 1.5rem 0; color: #1a5fb4; }
-    #cvcode.expired { color: #aaa; text-decoration: line-through; }
-    #cvsteps { font-size: 1.25rem; text-align: left; line-height: 1.6; }
-    #cvjoined { max-width: 60rem; color: #1e6b31; }
-    #cvclose { position: absolute; top: 1rem; right: 1rem; }
-  </style>
+  <script src="/theme.js?v=8"></script>
+  <link rel="stylesheet" href="/app.css?v=8">
 </head>
 <body>
-  <div id="login" class="hidden">
-    <h1>Classroom Manager</h1>
-    <form id="localform" style="display:flex;flex-direction:column;gap:.5rem">
-      <input id="luser" type="email" placeholder="Email" autocomplete="username" required>
-      <input id="lpass" type="password" placeholder="Password" autocomplete="current-password" required>
-      <button>Sign in</button>
-    </form>
-    <div id="gwrap" class="hidden">
-      <p class="muted">or</p>
-      <div id="gbtn" style="display:flex;justify-content:center"></div>
-    </div>
-    <form id="devform" class="hidden">
-      <p class="muted">Development login (DEV_LOGIN=true, never use on a real server)</p>
-      <input id="devemail" placeholder="account id" required>
-      <button>Sign in</button>
-    </form>
-    <p id="loginerr" class="err"></p>
-  </div>
-
-  <div id="setup" class="hidden" style="max-width:520px;margin:3rem auto">
-    <h1>Welcome to Classroom Manager</h1>
-    <p class="muted">Let's set up your server. This takes about a minute. Step <span id="setupstep">1</span> of 5.</p>
-
-    <div id="s1">
-      <h2>1. Prove you run this server</h2>
-      <p>Open the server's log (for Docker: <code>docker compose logs classroom</code>) and find the setup code, then type it here.</p>
-      <input id="scode" placeholder="XXXX-XXXX" size="12" autocomplete="off">
-    </div>
-
-    <div id="s2" class="hidden">
-      <h2>2. Create the administrator account</h2>
-      <p class="muted">You sign in with your email address and a password. The email isn't verified and nothing is ever sent to it.</p>
-      <div style="display:flex;flex-direction:column;gap:.5rem">
-        <input id="aemail" type="email" placeholder="Your email" autocomplete="username">
-        <input id="aname" placeholder="Your full name" autocomplete="name">
-        <input id="apass" type="password" placeholder="Password (8+ characters)" autocomplete="new-password">
-        <input id="apass2" type="password" placeholder="Password again" autocomplete="new-password">
+  <!-- ===== Screen 1: sign-in ===== -->
+  <div id="login" class="hidden center">
+    <div class="card signcard">
+      <div><span class="logo big"></span></div>
+      <div id="lschool" class="school"></div>
+      <h1>Classroom Manager</h1>
+      <div id="gwrap" class="hidden">
+        <div id="gbtn"></div>
+        <div class="or" style="margin-top:.75rem">or</div>
       </div>
-    </div>
-
-    <div id="s3" class="hidden">
-      <h2>3. About this server (optional)</h2>
-      <p class="muted">The https address your Chromebooks will use to reach this server. You can fill this in later under Settings.</p>
-      <div style="display:flex;flex-direction:column;gap:.5rem">
-        <input id="wschool" placeholder="School name">
-        <input id="wurl" placeholder="https://classroom.yourschool.org">
-      </div>
-    </div>
-
-    <div id="s4" class="hidden">
-      <h2>4. Student security (optional)</h2>
-      <p class="muted">Everything here is optional. Skip it and the system still works; you can turn any of it on later under Settings.</p>
-      <div style="display:flex;flex-direction:column;gap:.6rem">
-        <label><b>Verified Google sign-in</b> (proves each student really is that account)<br>
-          <select id="wverify"><option value="off">Skip for now</option><option value="warn">Set up: check and mark (recommended first)</option><option value="required">Set up: turn away unverified students</option></select></label>
-        <input id="wclient" class="hidden" placeholder="Google client ID (…apps.googleusercontent.com)" size="46">
-        <label><input type="checkbox" id="wdevkeys"> Give each Chromebook its own key (you can close registration later in Settings)</label>
-        <label><input type="checkbox" id="wconcern"> Check searches for concerning content (admins see the log; you can edit the word lists in Settings)</label>
-      </div>
-    </div>
-
-    <div id="s5" class="hidden">
-      <h2>5. Add teachers (optional)</h2>
-      <p class="muted">Create their accounts now, or skip and add them later under Settings. Tick “must change” if they should choose their own password at first sign-in; leave it off if you are typing it in for them.</p>
-      <div id="trows"></div>
-      <button type="button" id="taddrow">+ Add another teacher</button>
-    </div>
-
-    <p id="seterr" class="err"></p>
-    <div class="row">
-      <button type="button" id="sback" class="hidden">Back</button>
-      <button type="button" id="snext">Next</button>
+      <form id="localform">
+        <input id="luser" type="email" placeholder="Email" autocomplete="username" required>
+        <input id="lpass" type="password" placeholder="Password" autocomplete="current-password" required>
+        <button class="primary">Sign in</button>
+      </form>
+      <form id="devform" class="hidden">
+        <p class="muted">Development login (DEV_LOGIN=true, never use on a real server)</p>
+        <input id="devemail" placeholder="account id" required>
+        <button>Sign in</button>
+      </form>
+      <p id="loginerr" class="err"></p>
+      <p id="lnotice" class="notice hidden"></p>
     </div>
   </div>
 
-  <div id="pwbox" class="hidden" style="max-width:360px;margin:6rem auto;text-align:center">
-    <h1>Choose a new password</h1>
-    <p id="pwwhy" class="muted"></p>
-    <form id="pwform" style="display:flex;flex-direction:column;gap:.5rem">
-      <input id="pwcur" type="password" placeholder="Current password" autocomplete="current-password" required>
-      <input id="pwnew" type="password" placeholder="New password (8+ characters)" autocomplete="new-password" required>
-      <input id="pwnew2" type="password" placeholder="New password again" autocomplete="new-password" required>
-      <button>Change password</button>
-      <button type="button" id="pwcancel" class="hidden">Cancel</button>
-    </form>
-    <p id="pwerr" class="err"></p>
+  <!-- ===== First-run setup wizard ===== -->
+  <div id="setupwrap" class="hidden center">
+    <div id="setup" class="card">
+      <div class="row"><span class="logo"></span><h1>Welcome to Classroom Manager</h1></div>
+      <p class="muted">Let's set up your server. This takes about a minute. Step <span id="setupstep">1</span> of 5.</p>
+
+      <div id="s1">
+        <h2>1. Prove you run this server</h2>
+        <p>Open the server's log (for Docker: <code>docker compose logs classroom</code>) and find the setup code, then type it here.</p>
+        <input id="scode" placeholder="XXXX-XXXX" size="12" autocomplete="off">
+      </div>
+
+      <div id="s2" class="hidden">
+        <h2>2. Create the administrator account</h2>
+        <p class="muted">You sign in with your email address and a password. The email isn't verified and nothing is ever sent to it.</p>
+        <div class="stack">
+          <input id="aemail" type="email" placeholder="Your email" autocomplete="username">
+          <input id="aname" placeholder="Your name" autocomplete="name">
+          <input id="apass" type="password" placeholder="Password (8+ characters)" autocomplete="new-password">
+          <input id="apass2" type="password" placeholder="Password again" autocomplete="new-password">
+        </div>
+      </div>
+
+      <div id="s3" class="hidden">
+        <h2>3. About this server (optional)</h2>
+        <p class="muted">The https address your Chromebooks will use to reach this server. You can fill this in later under Settings.</p>
+        <div class="stack">
+          <input id="wschool" placeholder="School name">
+          <input id="wurl" placeholder="https://classroom.yourschool.org">
+        </div>
+      </div>
+
+      <div id="s4" class="hidden">
+        <h2>4. Student security (optional)</h2>
+        <p class="muted">Everything here is optional. Skip it and the system still works; you can turn any of it on later under Settings.</p>
+        <div class="stack">
+          <label class="field">Verified Google sign-in <span class="muted">Proves each student really is that account.</span>
+            <select id="wverify"><option value="off">Skip for now</option><option value="warn">Set up: check and mark (recommended first)</option><option value="required">Set up: turn away unverified students</option></select></label>
+          <input id="wclient" class="hidden" placeholder="Google client ID (…apps.googleusercontent.com)">
+          <label class="switch"><input type="checkbox" id="wdevkeys"> Give each Chromebook its own key</label>
+          <label class="switch"><input type="checkbox" id="wconcern"> Check searches for concerning content</label>
+        </div>
+      </div>
+
+      <div id="s5" class="hidden">
+        <h2>5. Add teachers (optional)</h2>
+        <p class="muted">Create their accounts now, or skip and add them later under Users. Tick “must change” if they should choose their own password at first sign-in.</p>
+        <div id="trows"></div>
+        <button type="button" id="taddrow" class="quiet">+ Add another teacher</button>
+      </div>
+
+      <p id="seterr" class="err"></p>
+      <div class="row" style="justify-content:flex-end">
+        <button type="button" id="sback" class="hidden quiet">Back</button>
+        <button type="button" id="snext" class="primary">Next</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== Change password ===== -->
+  <div id="pwbox" class="hidden center">
+    <div class="card signcard">
+      <div><span class="logo big"></span></div>
+      <h1>Choose a new password</h1>
+      <p id="pwwhy" class="muted"></p>
+      <form id="pwform">
+        <input id="pwcur" type="password" placeholder="Current password" autocomplete="current-password" required>
+        <input id="pwnew" type="password" placeholder="New password (8+ characters)" autocomplete="new-password" required>
+        <input id="pwnew2" type="password" placeholder="New password again" autocomplete="new-password" required>
+        <button class="primary">Change password</button>
+        <button type="button" id="pwcancel" class="hidden quiet">Cancel</button>
+      </form>
+      <p id="pwerr" class="err"></p>
+    </div>
   </div>
 
   <div id="app" class="hidden">
-    <header>
-      <strong>Classroom Manager</strong>
-      <span><span id="who" class="muted"></span> <button id="modesbtn">Modes</button> <button id="usersbtn" class="hidden">Users</button> <button id="settingsbtn" class="hidden">Settings</button> <button id="chpw">Change password</button> <button id="logout">Sign out</button></span>
+    <header class="top">
+      <div class="brand"><span class="logo"></span><span>Classroom Manager</span></div>
+      <nav class="tabs">
+        <button id="classesbtn" class="on">Classes</button>
+        <button id="modesbtn">Modes</button>
+        <button id="usersbtn" class="hidden">Users</button>
+        <button id="settingsbtn" class="hidden">Settings</button>
+      </nav>
+      <div class="hright">
+        <div class="look" id="look" title="Look: match the computer, light or dark">
+          <button type="button" data-look="auto" aria-label="Match the computer">Auto</button>
+          <button type="button" data-look="light" aria-label="Light">☀</button>
+          <button type="button" data-look="dark" aria-label="Dark">☾</button>
+        </div>
+        <div class="menuwrap">
+          <button type="button" id="whobtn"><span id="who"></span> ▾</button>
+          <div id="usermenu" class="menu hidden">
+            <button type="button" id="chpw">Change password</button>
+            <button type="button" id="logout">Sign out</button>
+          </div>
+        </div>
+      </div>
     </header>
     <main>
+      <!-- ===== Screen 2: class list ===== -->
       <section id="classessec">
-        <div id="extbanner" class="hidden" style="background:#eef6ff;border:1px solid #b9d7f5;border-radius:6px;padding:.5rem .75rem;margin-bottom:.75rem">
-          <b>Next step:</b> no Chromebooks have connected yet. Install the extension on your Chromebooks.
-          <button type="button" id="extbannerbtn">Show me how</button>
+        <div id="extbanner" class="banner hidden">
+          <span><b>Next step:</b> no Chromebooks have connected yet. Install the extension on your Chromebooks.</span>
+          <button type="button" id="extbannerbtn" class="small">Show me how</button>
+          <button type="button" id="extbannerx" class="ghost small x" aria-label="Dismiss">✕</button>
         </div>
-        <h2>My classes</h2>
-        <form id="newclass" class="row">
-          <input id="cname" placeholder="Class name (e.g. Algebra 2)" required>
-          <input id="cperiod" placeholder="Period" size="6">
-          <input id="cowner" class="admin-only hidden" placeholder="Teacher username or email (blank = me)">
-          <button>Add class</button>
-        </form>
+        <div class="pagehead">
+          <h1 id="classestitle">Your classes</h1>
+          <span class="sp"></span>
+        </div>
         <div id="classes"></div>
       </section>
 
+      <!-- ===== Screen 3: live class view ===== -->
       <section id="live" class="hidden">
-        <h2>Class controls: <span id="livetitle"></span>
-          <button id="endclass" title="Unlock every screen and remove the website rules for this class, then close this view">⏹ End class</button>
-          <button id="stopwatch">Close</button></h2>
-        <div class="row scope">
-          <span>Acting on: <strong id="scopelabel">the whole class</strong></span>
-          <button id="selall" type="button">Select all online</button>
-          <button id="selnone" type="button" class="hidden">Clear selection</button>
-          <span class="muted">Tick students' tiles to act on just them.</span>
+        <div class="livehead">
+          <button id="stopwatch" class="ghost">← Classes</button>
+          <h1 id="livetitle"></h1>
+          <span id="rulestatus" class="tag active hidden"></span>
+          <span id="lockstatus"></span>
+          <span class="sp"></span>
+          <button id="endclass" title="Unlock every screen and remove the website rules for this class, then close this view">End class</button>
         </div>
-        <div class="row">
-          <input id="lockmsg" placeholder="Lock message (optional)" size="36">
-          <button id="lockbtn">🔒 Lock</button>
-          <button id="unlockbtn">🔓 Unlock</button>
-          <strong id="lockstatus"></strong>
+        <div id="scopebar" class="scope">
+          <span>Acting on <strong id="scopelabel">the whole class</strong></span>
+          <button id="selall" type="button" class="small">Select all online</button>
+          <button id="selnone" type="button" class="small hidden">Clear selection</button>
+          <span class="muted" style="color:inherit;opacity:.8">Tick students' tiles to act on just them.</span>
         </div>
-        <div class="row">
-          <input id="annmsg" placeholder="Message to pop up on screens" size="48" maxlength="500">
-          <button id="annbtn">📣 Send message</button>
+        <div class="groups">
+          <div class="grp"><div class="glabel">Screens</div>
+            <div class="btns"><button id="lockbtn" class="primary">Lock class</button><button id="unlockbtn">Unlock</button>
+              <button id="lockmsgbtn" class="ghost small" title="Show a message on the lock screen">+ lock message</button></div></div>
+          <div class="grp"><div class="glabel">Tell students</div>
+            <div class="btns"><button id="annopen">Message</button><button id="pushopen">Open a page</button></div></div>
+          <div class="grp"><div class="glabel">Tabs and sound</div>
+            <div class="btns"><button id="closetabsbtn">Close tabs</button><button id="mutebtn">Mute</button><button id="unmutebtn">Unmute</button>
+              <button id="historybtn" class="quiet" title="Pages students opened since class started. Deleted when you end class.">Page history</button></div></div>
         </div>
-        <div class="row">
-          <input id="pushurl" placeholder="Web address to open, e.g. khanacademy.org" size="48">
-          <button id="pushbtn">Open</button>
-        </div>
-        <div class="row">
-          <button id="closetabsbtn">✖ Close all web tabs</button>
-          <button id="mutebtn">🔇 Mute all</button>
-          <button id="unmutebtn">🔊 Unmute</button>
-          <button id="historybtn" title="Pages students opened since class started. Deleted when you end class.">🕘 Page history</button>
-          <span class="muted">To close single tabs, click a student's screen.</span>
-        </div>
-        <div class="row">
-          <label for="rulesetsel"><strong>Mode:</strong></label>
+        <div id="lockbox" class="popbox hidden"><span class="what">Lock screen message</span>
+          <input id="lockmsg" placeholder="Optional, e.g. Eyes up front" maxlength="200"><button type="button" class="ghost boxclose">Done</button></div>
+        <div id="annbox" class="popbox hidden"><span class="what">Message</span>
+          <input id="annmsg" placeholder="Message to pop up on screens" maxlength="500"><button id="annbtn" class="solid">Send</button><button type="button" class="ghost boxclose">Cancel</button></div>
+        <div id="pushbox" class="popbox hidden"><span class="what">Open a page</span>
+          <input id="pushurl" placeholder="Web address, e.g. khanacademy.org"><button id="pushbtn" class="solid">Open</button><button type="button" class="ghost boxclose">Cancel</button></div>
+        <div class="moderow">
+          <label for="rulesetsel"><b>Mode</b></label>
           <select id="rulesetsel"></select>
-          <button id="rsapply" title="Start this mode for the whole class">▶ Start mode</button>
-          <button id="rsstop" title="Remove the website rules and options this class is under">■ Stop mode</button>
-          <strong id="rulestatus"></strong>
-          <button id="editmodes" type="button" class="linkbtn">Make or edit modes…</button>
+          <button id="rsapply" class="solid">Start</button>
+          <button id="rsstop">Stop</button>
+          <button id="editmodes" type="button" class="linkbtn">Make or edit modes</button>
         </div>
         <p id="livestatus" class="muted"></p>
-        <div id="historybox" class="hidden">
-          <strong>🕘 Pages opened this class</strong> <button id="historyclose" type="button">Hide</button>
-          <p class="muted">Kept only in memory and deleted when you end class. Click a student's tile first to see just them.</p>
+        <div id="historybox" class="panel hidden">
+          <div class="row" style="margin:0"><strong>Pages opened this class</strong><span class="sp" style="flex:1"></span><button id="historyclose" type="button" class="ghost small">Hide</button></div>
+          <p class="muted">Kept only in memory and deleted when you end class. Tick students first to see just them.</p>
           <div id="historylist"></div>
         </div>
-        <div id="alerts" class="hidden">
-          <strong>🚫 Alerts</strong> <button id="alertsclear" type="button">Clear</button>
+        <div id="alerts" class="panel hidden">
+          <div class="row" style="margin:0"><strong>Alerts</strong><span style="flex:1"></span><button id="alertsclear" type="button" class="ghost small">Clear</button></div>
           <ul id="alertlist"></ul>
         </div>
-        <div class="row">
-          <button id="screens">Hide screens</button>
-          <span class="muted">Students see a notice on their screen while screens are shown. Never recorded. Click a screen to zoom in and see all of that student's tabs.</span>
-        </div>
+        <div class="sechead"><h2>Active now <span id="activecount" class="tag"></span></h2><span class="sp"></span>
+          <span class="muted">Students see that their screen is viewed. Never recorded.</span>
+          <button id="screens" class="quiet small">Hide screens</button></div>
         <div id="grid"></div>
+        <div class="sechead"><h2>Not active <span id="idlecount" class="tag"></span></h2></div>
+        <div id="bars"></div>
       </section>
 
+      <!-- ===== Screen 5: modes ===== -->
       <section id="modespanel" class="hidden">
-        <h2>Modes <button id="modesback">← Back to classes</button></h2>
-        <p class="muted">A mode is a saved set of rules: which websites are allowed or blocked, plus options like <b>one tab only</b> or <b>mute audio</b>.
-          Make your own here (for a test, research day, essay writing and so on). Later, open a class and pick the mode from the <b>Mode</b> list to start it with one click.</p>
-        <div id="modelist"></div>
-        <h3 id="modeformtitle" class="sub">New mode</h3>
-        <form id="modeform">
-          <div class="row"><input id="modename" placeholder="Name, e.g. Unit 3 test" size="30" maxlength="60" required>
-            <select id="modekind">
-              <option value="allow">Only allow these websites</option>
-              <option value="block">Block these websites</option>
-              <option value="open">No website limits (only the options below)</option>
-            </select></div>
-          <div class="row"><textarea id="modesites" style="min-height:6rem;width:28rem" placeholder="One website or page per line, e.g.&#10;khanacademy.org&#10;docs.google.com/forms"></textarea></div>
-          <div class="row">
-            <label title="Closes every other tab and window and blocks opening new ones. Good for tests."><input type="checkbox" id="modeonetab"> One tab only</label>
-            <label title="Keeps audio muted on every tab."><input type="checkbox" id="modemute"> Mute audio</label>
-            <label class="admin-only hidden"><input type="checkbox" id="modeshare"> Share with all teachers</label>
+        <div class="pagehead"><h1>Modes</h1><span class="sp"></span><button id="modenew" class="solid">+ New mode</button></div>
+        <p class="muted" style="max-width:60rem">A mode is a saved set of rules: which websites are allowed or blocked, plus options like
+          <b>one tab only</b> or <b>mute audio</b>. Open a class and pick a mode to start it with one click.</p>
+        <h2>Shared by your admin</h2>
+        <div id="modeshared" class="cards"></div>
+        <h2>Yours</h2>
+        <div id="modelist" class="cards"></div>
+        <form id="modeform" class="hidden">
+          <h3 id="modeformtitle" style="margin-top:0">New mode</h3>
+          <div class="stack">
+            <input id="modename" placeholder="Name, e.g. Unit 3 test" maxlength="60" required style="max-width:26rem">
+            <div class="seg" id="modekind">
+              <label><input type="radio" name="modekind" value="allow" checked>Only allow</label>
+              <label><input type="radio" name="modekind" value="block">Block</label>
+              <label><input type="radio" name="modekind" value="open">No limits</label>
+            </div>
+            <div id="modesitesbox">
+              <div class="row" style="margin:0"><input id="modesiteinput" placeholder="Add a website, e.g. khanacademy.org (or paste several)" style="flex:1;max-width:30rem"><button type="button" id="modesiteadd">Add</button></div>
+              <div id="modechips" class="chips"></div>
+            </div>
+            <div class="row">
+              <label class="switch" title="Closes every other tab and window and blocks opening new ones. Good for tests."><input type="checkbox" id="modeonetab"> One tab only</label>
+              <label class="switch" title="Keeps audio muted on every tab."><input type="checkbox" id="modemute"> Mute audio</label>
+              <label class="switch admin-only hidden"><input type="checkbox" id="modeshare"> Shared with all teachers</label>
+            </div>
           </div>
-          <div class="row"><button id="modesave">Save mode</button> <button type="button" id="modecancel">Clear form</button> <span id="modemsg" class="err"></span></div>
+          <div class="row" style="margin-top:.6rem"><button id="modesave" class="primary">Save mode</button> <button type="button" id="modecancel" class="quiet">Cancel</button> <span id="modemsg" class="err"></span></div>
         </form>
       </section>
 
+      <!-- ===== Screen 6: users ===== -->
       <section id="userspanel" class="hidden">
-        <h2>Users <button id="usersback">← Back to classes</button></h2>
-        <p id="usercount" class="muted"></p>
-        <details id="adduser">
-          <summary><b>Add an account</b></summary>
-          <p class="muted">Create an account for a teacher (or another admin). They sign in with their email address and the password you set here (the email is not verified and nothing is ever sent to it). Tick “must change” if they should choose their own password at first sign-in; leave it off if you are typing it in for them.</p>
-          <form id="newlocal" class="row">
-            <input id="nuser" type="email" placeholder="Email (their sign-in name)" size="26" required>
-            <input id="nname" placeholder="Full name" size="18" required>
-            <input id="npass" type="text" placeholder="Password (8+ characters)" size="18" autocomplete="off" required>
-            <select id="nrole"><option value="teacher">Teacher</option><option value="admin">Admin</option></select>
-            <label><input id="nforce" type="checkbox" checked> must change at first sign-in</label>
-            <button>Create account</button>
+        <div class="pagehead"><h1>Users</h1><span id="usercount" class="muted"></span><span class="sp"></span><button id="adduserbtn" class="solid">+ Add account</button></div>
+        <div id="adduser" class="card hidden" style="margin-bottom:1rem">
+          <div class="tabsbar"><button type="button" id="addtablocal" class="on">Username and password</button><button type="button" id="addtabgoogle">Google sign-in only</button></div>
+          <form id="newlocal" class="stack">
+            <p class="muted" style="margin:0">They sign in with their email address and the password you set here (nothing is ever sent to the email).</p>
+            <div class="row" style="margin:0">
+              <input id="nname" placeholder="Name" size="20" required>
+              <input id="nuser" type="email" placeholder="Email (their sign-in name)" size="26" required>
+              <input id="npass" type="text" placeholder="Password (8+ characters)" size="20" autocomplete="off" required>
+              <select id="nrole"><option value="teacher">Teacher</option><option value="admin">Admin</option></select>
+            </div>
+            <div class="row" style="margin:0"><label class="switch"><input id="nforce" type="checkbox" checked> Must change it at first sign-in</label>
+              <span style="flex:1"></span><button type="button" class="quiet adduserclose">Cancel</button><button class="primary">Create account</button></div>
           </form>
-          <p class="muted">Teachers who only sign in with Google (Google sign-in must be connected under Settings):</p>
-          <form id="newteacher" class="row">
-            <input id="temails" placeholder="teacher emails, comma or space separated" size="48" required>
-            <button>Add teachers</button>
+          <form id="newteacher" class="stack hidden">
+            <p class="muted" style="margin:0">For teachers who only sign in with Google (Google sign-in must be set up under Settings → Sign-in).</p>
+            <input id="temails" placeholder="Teacher emails, comma or space separated" required>
+            <div class="row" style="margin:0"><span style="flex:1"></span><button type="button" class="quiet adduserclose">Cancel</button><button class="primary">Add teachers</button></div>
           </form>
-        </details>
-        <div class="row" style="margin-top:.75rem">
-          <input id="usearch" type="search" placeholder="Search by name or email" size="30">
-          <select id="urole">
-            <option value="">Everyone</option>
-            <option value="admin">Admins</option>
-            <option value="teacher">Teachers</option>
-            <option value="mustChange">Must change password</option>
-          </select>
+        </div>
+        <div class="row">
+          <input id="usearch" type="search" placeholder="Search by name or email" size="28">
+          <div class="filters" id="ufilters">
+            <button type="button" data-f="" class="small on">Everyone</button>
+            <button type="button" data-f="admin" class="small">Admins</button>
+            <button type="button" data-f="teacher" class="small">Teachers only</button>
+          </div>
           <span id="ushown" class="muted"></span>
         </div>
         <div class="scrollbox">
@@ -323,182 +276,248 @@
         </div>
       </section>
 
+      <!-- ===== Screen 7: settings ===== -->
       <section id="adminpanel" class="hidden">
-        <h2>Settings <button id="settingsback">← Back to classes</button></h2>
-        <p class="toc muted">Jump to: <a href="#sec-server">Server</a> <a href="#extsection">Chromebook extension</a>
-          <a href="#sec-backups">Backups</a> <a href="#sec-google">Google sign-in</a> <a href="#sec-directory">Google directory sync</a>
-          <a href="#sec-security">Chromebook security</a> <a href="#sec-concerning">Concerning content</a>
-          <a href="#sec-activity">Activity log</a></p>
-
-        <h2 id="sec-server" class="sub">Server</h2>
-        <p class="muted">The address your Chromebooks and teachers use to reach this server, and the shared key that proves a Chromebook is yours. The key goes into the extension's Google Admin policy.</p>
-        <form id="serverform" class="row">
-          <input id="sschool" placeholder="School name (optional)" size="26">
-          <input id="surl" placeholder="https://classroom.yourschool.org" size="36">
-          <button>Save</button>
-          <span id="smsg" class="muted"></span>
-        </form>
-        <div class="row">
-          <strong>Student key:</strong>
-          <code id="skey" class="muted">••••••••</code>
-          <button id="skeyshow" type="button">Show</button>
-          <button id="skeyrotate" type="button">Make a new key…</button>
-        </div>
-
-        <h2 id="extsection" class="sub">Chromebook extension</h2>
-        <p id="extstate" class="muted"></p>
-        <div id="extdetails" class="hidden">
-          <ol class="muted" style="line-height:1.5">
-            <li>Google Admin console → Devices → Chrome → Apps &amp; extensions → <b>Users &amp; browsers</b>. Pick an organizational unit (try one test OU first).</li>
-            <li>Click the yellow <b>+</b> → <b>Add Chrome app or extension by ID</b> → choose <b>From a custom URL</b>. Paste the ID and the update address below.</li>
-            <li>Set the installation policy to <b>Force install</b>.</li>
-            <li>Open the extension's settings → <b>Policy for extensions</b> and paste the policy below. Optionally add <code>"group": {"Value": "Grade 7"}</code> inside the braces, with a label for that OU, so teachers can add a whole group to a class.</li>
-            <li>On a Chromebook signed in as a student in that OU, open <code>chrome://policy</code> → Reload policies. When it connects, the student appears in the class picker.</li>
-          </ol>
-          <div class="row"><strong>Extension ID:</strong> <code id="extid"></code> <button type="button" class="copy" data-from="extid">Copy</button></div>
-          <div class="row"><strong>Update address:</strong> <code id="exturl"></code> <button type="button" class="copy" data-from="exturl">Copy</button></div>
-          <div class="row" style="align-items:flex-start">
-            <strong>Policy:</strong>
-            <textarea id="extpolicy" readonly rows="6" cols="60" style="font-family:monospace"></textarea>
-            <button type="button" class="copy" data-from="extpolicy">Copy</button>
+        <div class="pagehead"><h1>Settings</h1></div>
+        <div class="settings">
+          <div class="setnav" id="setnav">
+            <button type="button" data-sec="sec-school"><span class="sdot"></span>School</button>
+            <button type="button" data-sec="sec-server"><span class="sdot"></span>Server</button>
+            <button type="button" data-sec="extsection"><span class="sdot"></span>Chromebooks</button>
+            <button type="button" data-sec="sec-google"><span class="sdot"></span>Sign-in</button>
+            <button type="button" data-sec="sec-directory"><span class="sdot"></span>Google directory</button>
+            <button type="button" data-sec="sec-security"><span class="sdot"></span>Security</button>
+            <button type="button" data-sec="sec-concerning"><span class="sdot"></span>Safety alerts</button>
+            <button type="button" data-sec="sec-backups"><span class="sdot"></span>Backups</button>
+            <div class="grouplabel">Records</div>
+            <button type="button" data-sec="sec-activity"><span class="sdot none"></span>Activity log</button>
+            <div class="legend"><span><span class="sdot set"></span>set up</span><span><span class="sdot"></span>not set up</span></div>
           </div>
-          <p class="muted">The policy contains your student key. Treat it like a password and don't post it anywhere public.</p>
-        </div>
-        <p id="extconnected" class="muted"></p>
-        <div class="row"><button id="hlthbtn" type="button">Show Chromebook health</button> <span class="muted">Version, connection and recent errors for each connected Chromebook (extension 0.9.0 and newer).</span></div>
-        <div id="hlthbox"></div>
+          <div>
+            <!-- School -->
+            <div id="sec-school" class="setsec">
+              <h2>School</h2>
+              <div class="stack" style="max-width:34rem">
+                <label class="field">School name <span class="muted">Shown on the sign-in page above the app name.</span><input id="sschool" placeholder="School name (optional)"></label>
+                <label class="field">Sign-in notice <span class="muted">Optional text under the sign-in box, for example who to contact for help. Up to 300 characters.</span>
+                  <textarea id="snotice" maxlength="300" style="min-height:4.5rem"></textarea></label>
+                <label class="field">Default look <span class="muted">For browsers where nobody picked a look with the toggle in the header.</span>
+                  <select id="slook" style="max-width:14rem"><option value="light">Light</option><option value="dark">Dark</option><option value="auto">Match the computer</option></select></label>
+              </div>
+              <div class="savebar"><button id="schoolsave" class="primary">Save</button><span id="schoolmsg" class="muted"></span></div>
+            </div>
 
-        <h2 id="sec-backups" class="sub">Backups</h2>
-        <p id="bkstate" class="muted"></p>
-        <div class="row"><button id="bknow" type="button">Back up now</button> <span id="bkmsg" class="muted"></span></div>
-        <ul id="bklist" class="muted"></ul>
+            <!-- Server -->
+            <div id="sec-server" class="setsec hidden">
+              <h2>Server</h2>
+              <p class="muted">The address your Chromebooks and teachers use to reach this server, and the shared key that proves a Chromebook is yours. The key goes into the extension's Google Admin policy.</p>
+              <form id="serverform" class="stack" style="max-width:34rem">
+                <label class="field">Public address<input id="surl" placeholder="https://classroom.yourschool.org"></label>
+              </form>
+              <div class="part">
+                <h3>Student key</h3>
+                <div class="row" style="margin:0"><code id="skey">••••••••</code>
+                  <button id="skeyshow" type="button" class="small">Show</button>
+                  <button id="skeyrotate" type="button" class="small quiet">Make a new key…</button></div>
+              </div>
+              <div class="savebar"><button id="serversave" class="primary">Save</button><span id="smsg" class="muted"></span></div>
+            </div>
 
-        <h2 id="sec-google" class="sub">Google sign-in (optional)</h2>
-        <p class="muted">Lets people sign in with their school Google account in addition to a password. Needs an OAuth client ID from Google Cloud and your school's domain. Leave both empty to turn it off.</p>
-        <form id="googleform" class="row">
-          <input id="gclient" placeholder="Client ID (…apps.googleusercontent.com)" size="52">
-          <input id="gdomain" placeholder="School domain, e.g. yourschool.org" size="26">
-          <button>Save</button>
-          <span id="gmsg" class="muted"></span>
-        </form>
+            <!-- Chromebooks -->
+            <div id="extsection" class="setsec hidden">
+              <h2>Chromebooks</h2>
+              <p id="extstate" class="muted"></p>
+              <div id="extdetails" class="part hidden">
+                <h3>Install in Google Admin</h3>
+                <details>
+                  <summary class="muted" style="font-weight:500">Show the steps</summary>
+                  <ol class="muted" style="line-height:1.55">
+                    <li>Google Admin console → Devices → Chrome → Apps &amp; extensions → <b>Users &amp; browsers</b>. Pick an organizational unit (try one test OU first).</li>
+                    <li>Click the yellow <b>+</b> → <b>Add Chrome app or extension by ID</b> → choose <b>From a custom URL</b>. Paste the ID and the update address below.</li>
+                    <li>Set the installation policy to <b>Force install</b>, and turn on <b>Pin to browser toolbar</b> so students can type join codes.</li>
+                    <li>Open the extension's settings → <b>Policy for extensions</b> and paste the policy below. Optionally add <code>"group": {"Value": "Grade 7"}</code> inside the braces, with a label for that OU.</li>
+                  </ol>
+                </details>
+                <div class="row" style="margin-top:.6rem"><b>Extension ID</b> <code id="extid"></code> <button type="button" class="copy small" data-from="extid">Copy</button></div>
+                <div class="row"><b>Update address</b> <code id="exturl"></code> <button type="button" class="copy small" data-from="exturl">Copy</button></div>
+                <div class="row" style="align-items:flex-start"><b>Policy</b>
+                  <textarea id="extpolicy" readonly rows="6" style="font-family:monospace;flex:1;min-height:7rem"></textarea>
+                  <button type="button" class="copy small" data-from="extpolicy">Copy</button></div>
+                <p class="muted">The policy contains your student key. Treat it like a password.</p>
+              </div>
+              <div class="part">
+                <div class="row" style="margin:0"><h3 style="margin:0">Connected Chromebooks</h3><span id="extconnected" class="muted"></span><span style="flex:1"></span><button id="hlthbtn" type="button" class="small">Refresh</button></div>
+                <div id="hlthbox" style="margin-top:.5rem;overflow:auto"></div>
+              </div>
+              <div class="dashed" style="margin-top:.8rem"><span><b>Names and rooms from Google Admin</b><br>Optional. Import asset IDs and locations for every Chromebook.</span><span class="tag">Coming later</span></div>
+            </div>
 
-        <h2 id="sec-directory" class="sub">Google directory sync (optional)</h2>
-        <p class="muted">Pick the org units to import. Checking a parent OU includes everything under it. Students become available in the class picker; teachers get teacher accounts (nobody is ever removed automatically).</p>
-        <details id="dirsetup">
-          <summary>Connect to Google <span id="dirsetupstate" class="muted"></span></summary>
-          <p class="muted">Create a service account in Google Cloud and allow it in Google Admin first (step by step in deploy/DIRECTORY.md). Then:</p>
-          <div class="row">
-            <strong>1. Key file</strong>
-            <input id="dirkeyfile" type="file" accept=".json,application/json">
-            <button id="dirkeyup" type="button">Upload key</button>
-            <button id="dirkeyrm" type="button">Remove key</button>
+            <!-- Sign-in -->
+            <div id="sec-google" class="setsec hidden">
+              <h2>Sign-in</h2>
+              <div class="dashed setupcard"><span><b>Google sign-in</b><br>Let people sign in with their school Google account as well as a password. Needs an OAuth client ID from Google Cloud.</span><button type="button" class="solid setupgo">Set up</button></div>
+              <div class="setupbody">
+                <p class="muted">Lets people sign in with their school Google account in addition to a password. Leave both empty to turn it off.</p>
+                <form id="googleform" class="stack" style="max-width:34rem">
+                  <label class="field">Client ID<input id="gclient" placeholder="…apps.googleusercontent.com"></label>
+                  <label class="field">School domain<input id="gdomain" placeholder="yourschool.org"></label>
+                </form>
+                <div class="savebar"><button id="googlesave" class="primary">Save</button><span id="gmsg" class="muted"></span></div>
+              </div>
+            </div>
+
+            <!-- Google directory -->
+            <div id="sec-directory" class="setsec hidden">
+              <h2>Google directory</h2>
+              <div class="dashed setupcard"><span><b>Google directory sync</b><br>Import students and teachers from your Google org units. Needs a Google Cloud service account (see deploy/DIRECTORY.md).</span><button type="button" class="solid setupgo">Set up</button></div>
+              <div class="setupbody">
+                <p class="muted">Pick the org units to import. Checking a parent OU includes everything under it. Students become available in the class picker; teachers get teacher accounts (nobody is ever removed automatically).</p>
+                <details id="dirsetup" class="part">
+                  <summary>Connection <span id="dirsetupstate" class="muted"></span></summary>
+                  <p class="muted">Create a service account in Google Cloud and allow it in Google Admin first (step by step in deploy/DIRECTORY.md). Then:</p>
+                  <div class="row"><strong>1. Key file</strong>
+                    <input id="dirkeyfile" type="file" accept=".json,application/json">
+                    <button id="dirkeyup" type="button" class="small">Upload key</button>
+                    <button id="dirkeyrm" type="button" class="small quiet">Remove key</button></div>
+                  <p id="dirkeystate" class="muted"></p>
+                  <div id="dirclientrow" class="row hidden">Client ID for Google Admin → Security → API controls → Domain-wide delegation:
+                    <code id="dirclientid"></code> <button type="button" class="copy small" data-from="dirclientid">Copy</button></div>
+                  <form id="diradminform" class="row"><strong>2. Google admin it acts as</strong>
+                    <input id="diradmin" type="email" placeholder="admin@yourschool.org" size="28">
+                    <button class="small">Save</button></form>
+                </details>
+                <p id="dirstate" class="muted"></p>
+                <div class="row" id="dirbtns">
+                  <button id="dirload">Load OUs from Google</button>
+                  <button id="dirsync" class="primary" disabled>Save and sync now</button>
+                  <button id="dirsave" class="quiet" disabled>Save selection</button>
+                </div>
+                <div class="row" style="align-items:flex-start;gap:2rem">
+                  <div><b>Import students from</b><div id="stuous" class="ous"></div></div>
+                  <div><b>Import teachers from</b><div id="teaous" class="ous"></div></div>
+                </div>
+                <p id="dirmsg" class="muted"></p>
+              </div>
+            </div>
+
+            <!-- Security -->
+            <div id="sec-security" class="setsec hidden">
+              <h2>Security</h2>
+              <p class="muted">Two optional ways to make sure a Chromebook and student are who they say. Both are off by default. Steps for the Google part are in <code>deploy/VERIFIED-SIGNIN.md</code>.</p>
+              <div class="part">
+                <h3>Verified Google sign-in</h3>
+                <p class="muted"><b>Warn</b> checks and marks students but lets everyone in. <b>Required</b> turns away students who can't be verified. Use Warn first and check the Chromebooks table.</p>
+                <details>
+                  <summary class="muted" style="font-weight:500">Show the steps</summary>
+                  <ol class="muted" style="line-height:1.55">
+                    <li>Google Cloud → Credentials → <b>Create credentials → OAuth client ID</b> → <b>Web application</b>. Under <b>Authorized redirect URIs</b> add:
+                      <code id="secredirect"></code> <button type="button" class="copy small" data-from="secredirect">Copy</button></li>
+                    <li>Copy the client ID it shows you (it ends in <code>.apps.googleusercontent.com</code>).</li>
+                    <li>Google Admin → Security → API controls → <b>Manage third-party app access</b> → add that client ID as <b>Trusted</b> for your student organizational units.</li>
+                    <li>Paste the client ID below, choose <b>Warn</b>, and Save.</li>
+                  </ol>
+                </details>
+                <form id="secform" class="row" style="margin-top:.5rem">
+                  <select id="secmode"><option value="off">Off</option><option value="warn">Warn (check and mark, let everyone in)</option><option value="required">Required (turn away unverified students)</option></select>
+                  <input id="secclient" placeholder="123-abc.apps.googleusercontent.com" size="40">
+                </form>
+              </div>
+              <div class="part">
+                <h3>Device keys</h3>
+                <p class="muted">Each Chromebook gets its own private key the first time it connects. After all your Chromebooks have registered, close registration: then the shared student key alone can no longer add a new Chromebook, and you can block a single Chromebook.</p>
+                <div class="row">
+                  <label class="switch"><input type="checkbox" id="devkeys"> Give each Chromebook its own key</label>
+                  <label class="switch"><input type="checkbox" id="devenroll"> Registration is open</label>
+                </div>
+                <div class="scrollbox"><table class="list"><thead><tr><th>Student (first registered as)</th><th>Chromebook ID</th><th>Registered</th><th>Last seen</th><th></th></tr></thead>
+                  <tbody id="devlist"></tbody></table></div>
+              </div>
+              <div class="savebar"><button id="secsave" class="primary">Save</button><span id="secmsg" class="muted"></span></div>
+            </div>
+
+            <!-- Safety alerts -->
+            <div id="sec-concerning" class="setsec hidden">
+              <h2>Safety alerts</h2>
+              <div class="dashed setupcard"><span><b>Concerning content</b><br>Flag searches that match word lists (self-harm, violence and so on). Teachers only see a red mark; details stay here for admins.</span><button type="button" class="solid setupgo">Set up</button></div>
+              <div class="setupbody">
+                <p class="muted">The extension checks what a student <b>searches for</b> (and, if you allow it, page titles) against the word lists below. Nothing is blocked. The teacher only sees a red mark on that student's tile. It never reads page text or what students type. Have a counselor review the lists.</p>
+                <div class="row">
+                  <label class="switch"><input type="checkbox" id="conon"> Check for concerning content</label>
+                  <label class="switch"><input type="checkbox" id="contitles"> Also check page titles</label>
+                  <label>Keep the log <input id="condays" type="number" min="7" max="730" style="width:5rem"> days</label>
+                </div>
+                <textarea id="conterms" style="min-height:11rem;font-family:monospace" spellcheck="false"></textarea>
+                <p class="muted">One list per heading in [brackets], one word or phrase per line.</p>
+                <div class="savebar"><button id="consave" class="primary">Save</button><span id="conmsg" class="muted"></span></div>
+                <div class="part">
+                  <div class="row" style="margin:0"><h3 style="margin:0">Log</h3><span style="flex:1"></span><button id="conlog" type="button" class="small">Show the log</button></div>
+                  <div class="scrollbox" style="margin-top:.5rem"><table class="list"><thead><tr><th>When</th><th>Student</th><th>Class</th><th>List</th><th>Matched</th><th>Page</th></tr></thead>
+                    <tbody id="conlist"></tbody></table></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Backups -->
+            <div id="sec-backups" class="setsec hidden">
+              <h2>Backups</h2>
+              <p id="bkstate" class="muted"></p>
+              <div class="row"><button id="bknow" type="button">Back up now</button> <span id="bkmsg" class="muted"></span></div>
+              <ul id="bklist" class="muted"></ul>
+            </div>
+
+            <!-- Activity log -->
+            <div id="sec-activity" class="setsec hidden">
+              <h2>Activity log</h2>
+              <p class="muted">Who locked screens, set website rules, opened pages, sent messages, closed tabs or ended a class, which students tried a blocked site, and changes to accounts and settings. Kept for <span id="actdays">180</span> days.</p>
+              <div class="row">
+                <select id="actkind">
+                  <option value="">Everything</option>
+                  <option value="class">Classroom actions</option>
+                  <option value="blocked">Blocked sites</option>
+                  <option value="admin">Accounts, classes and settings</option>
+                </select>
+                <button id="actreload" type="button" class="small">Refresh</button>
+              </div>
+              <div class="scrollbox">
+                <table class="list">
+                  <thead><tr><th>When</th><th>Who</th><th>What</th><th>Class</th><th>Details</th></tr></thead>
+                  <tbody id="actlist"></tbody>
+                </table>
+              </div>
+              <div class="row" style="margin-top:.5rem"><button id="actmore" type="button" class="hidden small">Show older</button></div>
+            </div>
           </div>
-          <p id="dirkeystate" class="muted"></p>
-          <div id="dirclientrow" class="row hidden">
-            Client ID for Google Admin → Security → API controls → Domain-wide delegation:
-            <code id="dirclientid"></code> <button type="button" class="copy" data-from="dirclientid">Copy</button>
-          </div>
-          <form id="diradminform" class="row">
-            <strong>2. Google admin it acts as</strong>
-            <input id="diradmin" type="email" placeholder="admin@yourschool.org" size="28">
-            <button>Save</button>
-            <span class="muted">(an admin allowed to read users and org units)</span>
-          </form>
-        </details>
-        <p id="dirstate" class="muted"></p>
-        <div class="row" id="dirbtns">
-          <button id="dirload">Load OUs from Google</button>
-          <button id="dirsave" disabled>Save selection</button>
-          <button id="dirsync" disabled>Save &amp; sync now</button>
         </div>
-        <div class="row" style="align-items:flex-start;gap:2rem">
-          <div><b>Import STUDENTS from</b><div id="stuous" class="ous"></div></div>
-          <div><b>Import TEACHERS from</b><div id="teaous" class="ous"></div></div>
-        </div>
-        <p id="dirmsg" class="muted"></p>
-
-        <h2 id="sec-security" class="sub">Chromebook security (optional)</h2>
-        <p class="muted">Two optional ways to make sure a Chromebook and student are who they say. Both are off by default and the
-          system works without them. Steps for the Google part are in <code>deploy/VERIFIED-SIGNIN.md</code>.</p>
-        <h3 class="sub">Verified Google sign-in</h3>
-        <p class="muted">The extension sends a Google sign-in token and the server confirms the student really is that account.
-          <b>Warn</b> checks and marks students but lets everyone in. <b>Required</b> turns away students who can't be verified. Switch to Warn first and check the health table below.</p>
-        <ol class="muted" style="line-height:1.5">
-          <li>Google Cloud (the same project as the teacher sign-in) → Credentials → <b>Create credentials → OAuth client ID</b> → type <b>Web application</b>. Under <b>Authorized redirect URIs</b> add:
-            <code id="secredirect"></code> <button type="button" class="copy" data-from="secredirect">Copy</button></li>
-          <li>Copy the client ID it shows you (it ends in <code>.apps.googleusercontent.com</code>).</li>
-          <li>Google Admin → Security → API controls → <b>Manage third-party app access</b> → add that client ID as <b>Trusted</b> for your student organizational units, so students are never asked for permission.</li>
-          <li>Paste the client ID below, choose <b>Warn</b>, and Save. There is nothing to rebuild: Chromebooks get the client ID from this server.</li>
-        </ol>
-        <form id="secform" class="row">
-          <select id="secmode"><option value="off">Off</option><option value="warn">Warn (check and mark, let everyone in)</option><option value="required">Required (turn away unverified students)</option></select>
-          <input id="secclient" placeholder="123-abc.apps.googleusercontent.com" size="46">
-          <button>Save</button> <span id="secmsg" class="muted"></span>
-        </form>
-        <h3 class="sub">Device keys</h3>
-        <p class="muted">Each Chromebook gets its own private key the first time it connects. After all your Chromebooks have registered, close registration:
-          then the shared student key alone can no longer add a new Chromebook, and you can block a single Chromebook without touching the others.
-          (A Chromebook whose extension is reinstalled must register again, so open registration briefly when that happens.)</p>
-        <div class="row">
-          <label><input type="checkbox" id="devkeys"> Give each Chromebook its own key</label>
-          <label><input type="checkbox" id="devenroll"> Registration is open</label>
-          <button id="devsave" type="button">Save</button> <span id="devmsg" class="muted"></span>
-        </div>
-        <div class="scrollbox"><table class="list"><thead><tr><th>Student (first registered as)</th><th>Chromebook ID</th><th>Registered</th><th>Last seen</th><th></th></tr></thead>
-          <tbody id="devlist"></tbody></table></div>
-
-        <h2 id="sec-concerning" class="sub">Concerning content (optional)</h2>
-        <p class="muted">The extension checks what a student <b>searches for</b> (and, if you allow it, page titles) against the word lists below. Nothing is blocked.
-          The teacher only sees a red mark on that student's tile, with no words or addresses. The details are kept here, only for admins, for the number of days you set.
-          It never reads page text or what students type. Please have a counselor review the starting lists: they will catch some harmless searches (a health or English class) and miss others.</p>
-        <div class="row">
-          <label><input type="checkbox" id="conon"> Check for concerning content</label>
-          <label><input type="checkbox" id="contitles"> Also check page titles (more alerts, more false alarms)</label>
-          <label>Keep the log <input id="condays" type="number" min="7" max="730" style="width:4.5rem"> days</label>
-        </div>
-        <div class="row"><textarea id="conterms" style="min-height:11rem;width:34rem;font-family:monospace" spellcheck="false"></textarea></div>
-        <p class="muted">One list per heading in [brackets], one word or phrase per line.</p>
-        <div class="row"><button id="consave" type="button">Save</button> <span id="conmsg" class="muted"></span></div>
-        <div class="row"><button id="conlog" type="button">Show the log</button></div>
-        <div class="scrollbox"><table class="list"><thead><tr><th>When</th><th>Student</th><th>Class</th><th>List</th><th>Matched</th><th>Page</th></tr></thead>
-          <tbody id="conlist"></tbody></table></div>
-
-        <h2 id="sec-activity" class="sub">Activity log</h2>
-        <p class="muted">Who locked screens, set website rules, opened pages, sent messages, closed tabs or ended a class, which
-          students tried a blocked site, and changes to accounts and settings. Kept for <span id="actdays">180</span> days.</p>
-        <div class="row">
-          <select id="actkind">
-            <option value="">Everything</option>
-            <option value="class">Classroom actions</option>
-            <option value="blocked">Blocked sites</option>
-            <option value="admin">Accounts, classes and settings</option>
-          </select>
-          <button id="actreload" type="button">Refresh</button>
-        </div>
-        <div class="scrollbox">
-          <table class="list">
-            <thead><tr><th>When</th><th>Who</th><th>What</th><th>Class</th><th>Details</th></tr></thead>
-            <tbody id="actlist"></tbody>
-          </table>
-        </div>
-        <div class="row" style="margin-top:.5rem"><button id="actmore" type="button" class="hidden">Show older</button></div>
       </section>
-      <p id="msg" class="err"></p>
+      <p id="msg"></p>
     </main>
   </div>
 
+  <!-- ===== Screen 4: zoomed student ===== -->
   <div id="zoom" class="hidden">
-    <div class="row"><b id="zname"></b> <span id="zurl" class="muted" style="color:#ccc"></span>
-      <button id="zlock">🔒 Lock</button> <button id="zclosetabs">✖ Close all web tabs</button> <button id="zclose">Close</button></div>
-    <div class="zbody">
-      <img id="zimg" alt="">
-      <div id="ztabs"></div>
+    <div class="zpanel">
+      <div class="zleft">
+        <div class="row" style="margin:0"><span id="zname" class="zname"></span><span id="zdev" class="tag"></span></div>
+        <div id="zurl"></div>
+        <img id="zimg" alt="">
+      </div>
+      <div class="zright">
+        <div class="row" style="margin:0"><b style="flex:1">Open tabs</b><button id="zclose" class="quiet small">Close ✕</button></div>
+        <div id="ztabs"></div>
+        <div class="row" style="margin:.3rem 0 0"><button id="zclosetabs" class="small">Close all web tabs</button></div>
+        <h3>Just this student</h3>
+        <div class="row" style="margin:0"><button id="zlock" class="primary small">Lock</button><button id="zmute" class="small">Mute</button></div>
+        <div class="row" style="margin:0"><input id="zmsg" placeholder="Message to just this student" maxlength="500" style="flex:1"><button id="zmsgbtn" class="small solid">Send</button></div>
+        <div class="row" style="margin:0"><input id="zurlin" placeholder="Open a page for them" style="flex:1"><button id="zopenbtn" class="small">Open</button></div>
+        <h3>Recent blocked-site tries</h3>
+        <ul id="zblocked" class="muted"></ul>
+      </div>
     </div>
   </div>
 
   <!-- A join code, big enough to put on the projector. -->
   <div id="codeview" class="hidden">
-    <button id="cvclose">Close</button>
+    <button id="cvclose" class="quiet">Close</button>
     <p id="cvclass"></p>
     <p id="cvkind"></p>
     <div id="cvcode"></div>
@@ -509,9 +528,8 @@
     <p id="cvnote" class="muted"></p>
     <p id="cvuntil" class="muted"></p>
     <p id="cvjoined"></p>
-    <p><button id="cvstop">Stop this code</button></p>
+    <p><button id="cvstop" class="quiet">Stop this code</button></p>
   </div>
-
-  <script src="/app.js?v=7"></script>
+  <script src="/app.js?v=8"></script>
 </body>
 </html>

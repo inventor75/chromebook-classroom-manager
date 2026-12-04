@@ -39,3 +39,14 @@ test("sites are tidied", () => {
 test("a page inside a site can be listed on its own", () => {
   assert.deepEqual(r.normSites("https://www.Docs.Google.com/forms/*?x=1#top\nkhanacademy.org/math/"), ["docs.google.com/forms", "khanacademy.org/math"]);
 });
+
+test("an admin can unshare and reshare a mode", async () => {
+  const { saveRuleSet, getRuleSet } = await import("./rulesets.js");
+  const id = saveRuleSet(null, null, "Shared one", "block", ["youtube.com"], { oneTab: false, mute: false });
+  assert.equal(getRuleSet(id)!.shared, true);
+  saveRuleSet(id, "admin@school.test", "Shared one", "block", ["youtube.com"], { oneTab: false, mute: false });
+  assert.equal(getRuleSet(id)!.shared, false);
+  assert.equal(getRuleSet(id)!.owner, "admin@school.test");
+  saveRuleSet(id, null, "Shared one", "block", ["youtube.com"], { oneTab: false, mute: false });
+  assert.equal(getRuleSet(id)!.shared, true);
+});

@@ -18,7 +18,7 @@ import {
   verifyGoogleCredential,
 } from "./auth.js";
 import { AccountError, adminCount, adminSetPassword, attemptLocalLogin, changeOwnPassword, createLocalAccount } from "./accounts.js";
-import { getConfig, setConfig } from "./config.js";
+import { getConfig, getSetting, setConfig, setSetting } from "./config.js";
 import { listGroups, searchStudents } from "./students.js";
 import { cleanPublicUrl, completeSetup, needsSetup, verifySetupCode } from "./setup.js";
 import { rotateStudentKey, studentKey, studentKeyLockedByEnvironment } from "./secrets.js";
@@ -91,6 +91,10 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
     googleClientId: googleClientId(),
     allowedDomain: allowedDomain(),
     devLogin: devLoginEnabled(),
+    // Shown on the sign-in card (all optional): school name, an admin-written notice, the school's default look.
+    schoolName: getConfig("SCHOOL_NAME"),
+    signinNotice: getSetting("ui.signinNotice") ?? "",
+    defaultLook: getSetting("ui.defaultLook") ?? "light",
   }));
 
   // Starts a session for an existing account id and returns who they are.
@@ -300,8 +304,11 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
     if (!cur || !canChangeRuleSet(cur, u)) return reply.code(404).send({ error: "rule set not found" });
     const b = ruleBody(req.body);
     if (typeof b === "string") return reply.code(400).send({ error: b });
-    saveRuleSet(cur.id, cur.owner, b.name, b.mode, b.sites, b.options);
-    logActivity({ actor: u.email, action: "ruleset-save", target: b.name, detail: cur.shared ? "shared" : "" });
+    // An admin can share a mode with every teacher, or take a shared one back (it then belongs to that admin).
+    const want = (req.body as any)?.shared;
+    const owner = u.role === "admin" && typeof want === "boolean" ? (want ? null : cur.owner ?? u.email) : cur.owner;
+    saveRuleSet(cur.id, owner, b.name, b.mode, b.sites, b.options);
+    logActivity({ actor: u.email, action: "ruleset-save", target: b.name, detail: owner === null ? "shared" : "" });
     return getRuleSet(cur.id);
   });
   app.delete("/api/rule-sets/:id", { preHandler: requireUser }, async (req, reply) => {
@@ -550,6 +557,8 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
   const serverSettings = () => ({
     publicUrl: getConfig("PUBLIC_URL"),
     schoolName: getConfig("SCHOOL_NAME"),
+    signinNotice: getSetting("ui.signinNotice") ?? "",
+    defaultLook: getSetting("ui.defaultLook") ?? "light",
     studentKey: studentKey(),
     lockedByEnvironment: {
       publicUrl: !!process.env.PUBLIC_URL,
@@ -561,13 +570,31 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
 
   app.put("/api/settings/server", { preHandler: requireAdmin }, async (req, reply) => {
     const b = (req.body ?? {}) as any;
+    // Each field is optional, so the School and Server sections of Settings can save separately.
+    const locked = "is set by the server's environment (.env or Docker) and can't be changed here.";
     try {
-      const url = cleanPublicUrl(b.publicUrl);
-      if (process.env.PUBLIC_URL || process.env.SCHOOL_NAME)
-        return reply.code(409).send({ error: "These are set by the server's environment (.env or Docker) and can't be changed here." });
-      setConfig("PUBLIC_URL", url);
-      setConfig("SCHOOL_NAME", clean(b.schoolName, 100));
-      logActivity({ actor: req.user!.email, action: "settings", target: "server address", detail: url || "(cleared)" });
+      if (b.publicUrl !== undefined) {
+        const url = cleanPublicUrl(b.publicUrl);
+        if (process.env.PUBLIC_URL) {
+          if (url !== getConfig("PUBLIC_URL")) return reply.code(409).send({ error: "The server address " + locked });
+        } else {
+          setConfig("PUBLIC_URL", url);
+          logActivity({ actor: req.user!.email, action: "settings", target: "server address", detail: url || "(cleared)" });
+        }
+      }
+      if (b.schoolName !== undefined) {
+        const name = clean(b.schoolName, 100);
+        if (process.env.SCHOOL_NAME) {
+          if (name !== getConfig("SCHOOL_NAME")) return reply.code(409).send({ error: "The school name " + locked });
+        } else setConfig("SCHOOL_NAME", name);
+      }
+      if (b.signinNotice !== undefined) setSetting("ui.signinNotice", String(b.signinNotice ?? "").trim().slice(0, 300));
+      if (b.defaultLook !== undefined) {
+        if (!["light", "dark", "auto"].includes(b.defaultLook)) return reply.code(400).send({ error: "choose light, dark or auto" });
+        setSetting("ui.defaultLook", b.defaultLook);
+      }
+      if (b.schoolName !== undefined || b.signinNotice !== undefined || b.defaultLook !== undefined)
+        logActivity({ actor: req.user!.email, action: "settings", target: "school" });
       return serverSettings();
     } catch (e) {
       return accountFailure(e, reply);
