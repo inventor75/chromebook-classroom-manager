@@ -1,7 +1,7 @@
-# UI redesign: agreed design (screens 1 to 7)
+# UI redesign: agreed design (screens 1 to 8)
 
-Status: **designed, not built yet.** The screens were agreed one at a time with inline mockups. Screen 7 (Settings) was
-shown but is not signed off; screen 8 (student-facing pages) is still to design. Nothing here has changed the app.
+Status: **designed, not built yet.** The screens were agreed one at a time with inline mockups. Screens 1 to 8 are
+signed off. Nothing here has changed the app.
 
 ## Look
 | Role | Light | Dark |
@@ -39,12 +39,39 @@ shown but is not signed off; screen 8 (student-facing pages) is still to design.
 6. **Users page.** "+ Add account" opens in place with two tabs (Username and password / Google sign-in only). The
    field is labelled **Name**. Filters: Everyone, Admins, Teachers only. A "..." strip per row: Set password, Link Google
    email, Make admin or teacher, Remove account (the last admin can't be removed or demoted).
-7. **Settings** (proposed, not signed off). A left menu with one section on the right: School, Server, Chromebooks,
-   Sign-in, Google directory, Identity check, Backups, Activity log. A dot beside each shows set up or not set up.
-   Optional features that aren't set up show a dashed card with a **Set up** button, so they can be skipped in the setup
-   wizard and enabled later.
+7. **Settings.** A left menu with one section on the right. A dot beside each shows set up or not set up. Optional
+   features that aren't set up show a dashed card with a **Set up** button, so they can be skipped in the setup wizard
+   and enabled later. Each section has its own red **Save** at the bottom ("Saved" after; leaving with unsaved changes
+   asks first). Sections:
+   - **School:** school name, sign-in notice, default look.
+   - **Server:** public address, student key (show / make a new one).
+   - **Chromebooks:** install steps for Google Admin (ID, update address, policy, each with Copy), connected
+     Chromebooks and their health, optional "names and rooms from Google Admin" card.
+   - **Sign-in:** Google sign-in (client ID, domain).
+   - **Google directory:** connect, OU picker, sync.
+   - **Security:** verified Google sign-in (Off / Warn / Required) and device keys (own key per Chromebook,
+     registration open or closed, registered list).
+   - **Safety alerts:** concerning-content switch, page titles option, word lists, days kept, and its admin-only log.
+   - **Backups.**
+   - Under a **Records** heading at the bottom: **Activity log** (stays in Settings, admin only).
+8. **Student-facing pages** (in the extension), same palette. Red only for the lock icon, the blocked icon and the one
+   main button on a page.
+   - **Lock screen:** always dark (midnight `#17092F`), whatever the look setting. Lock icon, the teacher's message as
+     the big text ("Your screen is locked" under it, or as the main line when there is no message), then the teacher
+     and class in small text ("Ms. Rivera · Algebra, Period 2").
+   - **Teacher message pop-up:** white card with a purple title bar "Message from <teacher>", the message, class and
+     time, and **OK**. Students can **reply**: quick buttons ("Got it", "I need help") and an optional short typed
+     reply. *Front end only for now:* the reply controls are built with the redesign, the server side (teacher sees
+     replies on the tile, logging) comes later.
+   - **Blocked site:** "<site> isn't allowed right now", the name of the mode the class is in, "your teacher can see
+     which sites were tried", and **Go back**. No "ask to allow" button.
+   - **Toolbar pop-up:** connected-as line, Join a class (code box, red Join), then everything that is on right now:
+     screen being viewed, current mode, whether pages are recorded this class, and the classes the student is in.
+   - **Which-student page** (only when Chrome has no signed-in account): same card style, email box, red Save.
 
 ## Later to-dos noted during the design
+- **Student replies to teacher messages: back end.** The reply buttons and box are designed (screen 8) and built with
+  the redesign; the server, the teacher's view of replies and the activity log still need doing.
 - **Teacher import from Google OUs should be reviewed.** After an import, an admin sees each person and approves or
   rejects them before they become users. Student OUs stay automatic. Today the directory sync adds teachers on its own.
 - Admin share/unshare of modes (screen 5).
