@@ -139,6 +139,13 @@ With Docker, set these in `.env` next to `docker-compose.yml` (see `.env.example
 
 ## Deploying
 
+Start here if you're the school's IT person:
+
+- [docs/INSTALL.md](docs/INSTALL.md): install the server with Docker and run the setup wizard, step by step.
+- [docs/GOOGLE-ADMIN.md](docs/GOOGLE-ADMIN.md): force-install the extension from Google Admin, on a test group first.
+
+Reference:
+
 - `deploy/DOCKER.md`: install, HTTPS (Cloudflare Tunnel or Caddy), upgrades, backups and restore.
 - `deploy/EXTENSION.md`: get the extension onto Chromebooks with Google Admin.
 - `deploy/DIRECTORY.md`: set up the read-only Google directory sync.
