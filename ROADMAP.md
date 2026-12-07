@@ -139,5 +139,28 @@ Docker:
 - [ ] Privacy policy page; optional Chrome Web Store listing.
 - [ ] Verified student identity (Google token) and per-device tokens; CSV class-list import.
 
+### Phase 9: School web filter (asked for 2026-12-07)
+Plan agreed with the project owner. Meant to replace the school's current filter after a few weeks of running
+alongside it, so filtering starts OFF and an admin switches it on.
+- [x] Policies in layers: school default → org units from Google directory sync (a sub-OU inherits) → Looser groups →
+      per-student exceptions; Stricter groups and stricter exceptions beat any Looser allow. End dates on memberships
+      and exceptions.
+- [x] Teachers stay in charge of their class: a class mode's allowed sites open even if the filter blocks them. The
+      school's **Always blocked** list (starts with the bypass-tools list) is the one thing nobody can open.
+- [x] Filter admin role: an account that only reaches the Filters page.
+- [x] Filters page: Overview with a Google Admin hardening checklist, Always blocked, school/OU policies, groups,
+      student lookup with "where each rule comes from", test a site, site lists (built-in starters + the school's own).
+- [x] Records: blocked tries per student and school-wide, bypass attempts, school-wide sites visited (no names) and
+      student searches (both off until switched on), change log.
+- [x] Teachers see a "Stricter filter" mark on restricted students (no reasons or group names).
+- [x] Extension 0.13.0: persistent rules (survive restarts and the worker stopping, work offline), SafeSearch and
+      YouTube restricted mode, blocks for IP-address sites, typed-in data: pages, Translate proxy and page caches,
+      closes incognito tabs it can see, switches off VPN/proxy extensions, reports proxy takeovers.
+- [ ] Test at school alongside the current filter, then retire the old one.
+- [ ] Policy labels as an OU source (for schools without directory sync).
+- [ ] A school default packed into the extension, for a Chromebook that has never reached the server.
+- [ ] Keyword blocks; time windows (school hours vs after hours); off-campus rules for schools that send Chromebooks home.
+- [ ] Students request a blocked site (see Phase 8) should cover filter blocks too.
+
 ## Out of scope for now
 Recording or storing screens, keystroke logging, anything that runs outside school-managed accounts.

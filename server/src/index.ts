@@ -18,6 +18,8 @@ import {
   type User,
 } from "./db.js";
 import { registerRoutes } from "./routes.js";
+import { registerFilterRoutes } from "./filter-routes.js";
+import { compileFor, logFilterEvent, pruneFilterEvents, recordSearch, recordVisit, EVENT_KINDS, type EventKind } from "./filtering.js";
 import { startDirectoryScheduler } from "./directory.js";
 import { getConfig } from "./config.js";
 import { screenForExtension } from "./screen.js";
@@ -80,6 +82,12 @@ interface Student {
   chatTimes: number[]; // when this student last wrote to a teacher (rate limit)
   lowBattery: boolean;
   classesKey?: string; // the class names last sent to this Chromebook
+  filterKey: string; // version of the school web filter last sent ("off" = filtering off, "?" = not told yet)
+  filterV: string; // version the extension says it has installed ("" = none / older extension)
+  incognitoAccess: boolean | null; // can the extension see incognito windows? (null = didn't say)
+  filterEventTimes: number[]; // recent filter reports, to cap them per minute
+  filterSeen: Map<string, number>; // "kind|host" -> last time it was logged (stops repeats)
+  visitTimes: number[]; // recent visit reports, to cap them per minute
 }
 
 /** What an extension reports about itself every 30 seconds or so (cleaned in cleanHealth). */
@@ -729,6 +737,60 @@ function cleanTabs(raw: unknown) {
   );
 }
 
+// ---------- school web filter ----------
+/** Send this student's extension its web filter, if it changed since the last time (or "off"). */
+function sendFilter(s: Student, cache?: Map<string, ReturnType<typeof compileFor>>) {
+  let p = cache?.get(s.email);
+  if (p === undefined) {
+    try {
+      p = compileFor(s.email);
+    } catch (e) {
+      app.log.error(e, "building the web filter failed");
+      return;
+    }
+    cache?.set(s.email, p);
+  }
+  const key = p ? p.v : "off";
+  if (key === s.filterKey) return;
+  s.filterKey = key;
+  send(s.socket, p ? { type: "filter", ...p } : { type: "filter", off: true });
+}
+/** Re-check every connected Chromebook (after a change on the Filters page, and every minute for end dates and OU moves). */
+function recomputeFilters() {
+  const cache = new Map<string, ReturnType<typeof compileFor>>();
+  for (const s of students.values()) sendFilter(s, cache);
+}
+setInterval(recomputeFilters, 60_000).unref();
+setInterval(() => { try { pruneFilterEvents(); } catch { /* not important */ } }, 6 * 3600_000).unref();
+
+/**
+ * The extension reports a blocked try or a bypass attempt (incognito window, another extension changing the proxy,
+ * a VPN extension it switched off...). Logged for the Filters page, with limits so one Chromebook can't flood it.
+ */
+function onFilterEvent(s: Student, m: any) {
+  const kind = String(m.kind ?? "") as EventKind;
+  if (!EVENT_KINDS.includes(kind)) return;
+  let url = "", host = "";
+  if (m.url) {
+    try {
+      const u = new URL(String(m.url));
+      url = u.toString().slice(0, 400);
+      host = u.protocol === "data:" ? "data:" : u.hostname;
+    } catch {
+      /* keep empty */
+    }
+  }
+  const now = Date.now();
+  const k = `${kind}|${host}|${String(m.detail ?? "").slice(0, 60)}`;
+  if (now - (s.filterSeen.get(k) ?? 0) < 60_000) return;
+  s.filterEventTimes = s.filterEventTimes.filter((x) => now - x < 60_000);
+  if (s.filterEventTimes.length >= 20) return;
+  s.filterEventTimes.push(now);
+  s.filterSeen.set(k, now);
+  if (s.filterSeen.size > 300) s.filterSeen.clear();
+  logFilterEvent(s.email, kind, url, String(m.detail ?? ""), now);
+}
+
 /** A student's Chromebook reached a site the class's website rules don't allow: log it and tell their teachers. */
 function onBlocked(s: Student, rawUrl: unknown) {
   if (!s.rulesKey || s.rulesKey === "?") return; // only while the server has rules in force for this student
@@ -851,6 +913,17 @@ if (extDist) {
   app.log.info(`serving the self-hosted extension from ${extDist} at /ext/`);
 }
 
+registerFilterRoutes(app, {
+  changed: recomputeFilters,
+  status: () => {
+    const cache = new Map<string, string>();
+    return [...students.values()].map((s) => {
+      if (!cache.has(s.email)) cache.set(s.email, compileFor(s.email)?.v ?? "");
+      return { email: s.email, version: s.version, filterV: s.filterV, expectedV: cache.get(s.email)!, incognitoAccess: s.incognitoAccess };
+    }).sort((a, b) => a.email.localeCompare(b.email));
+  },
+});
+
 registerRoutes(app, onRosterChange, {
   onStudentKeyChange: () => {
     // The student key was rotated: drop every Chromebook. They reconnect only once their policy has the new key.
@@ -948,6 +1021,12 @@ app.get("/ws/student", { websocket: true }, (socket, req) => {
     concernSeen: new Map(),
     chatTimes: [],
     lowBattery: false,
+    filterKey: "?",
+    filterV: "",
+    incognitoAccess: null,
+    filterEventTimes: [],
+    filterSeen: new Map(),
+    visitTimes: [],
   };
   students.set(deviceId, student);
   send(socket, { type: "hello", protocol: SERVER_PROTOCOL }); // lets a newer extension adapt to an older server
@@ -961,6 +1040,7 @@ app.get("/ws/student", { websocket: true }, (socket, req) => {
   recomputeRules(); // ...and gets its website rules back
   sendTimer(student); // ...and a running timer
   sendClassNames(student);
+  sendFilter(student); // the school web filter, which applies all the time
 
   socket.on("message", (data) => {
     let m: any;
@@ -970,6 +1050,21 @@ app.get("/ws/student", { websocket: true }, (socket, req) => {
       return;
     }
     if (m.type === "blocked") return onBlocked(student, m.url);
+    if (m.type === "filterApplied") {
+      student.filterV = String(m.v ?? "").slice(0, 20);
+      if (typeof m.incognitoAccess === "boolean") student.incognitoAccess = m.incognitoAccess;
+      return;
+    }
+    if (m.type === "filterEvent") return onFilterEvent(student, m);
+    if (m.type === "visit") {
+      // School-wide records for the Filters page (only while switched on there; see filtering.ts).
+      student.visitTimes = student.visitTimes.filter((x) => Date.now() - x < 60_000);
+      if (student.visitTimes.length >= 60) return;
+      student.visitTimes.push(Date.now());
+      recordVisit(m.host);
+      if (m.search) recordSearch(student.email, m.host, m.search);
+      return;
+    }
     if (m.type === "join") return onJoin(student, m);
     if (m.type === "idle") {
       const st = m.state === "idle" || m.state === "locked" ? m.state : "active";
@@ -1080,6 +1175,10 @@ app.get("/ws/teacher", { websocket: true }, (socket, req) => {
   const user = userFromToken(token);
   if (!user || user.mustChange || (origin && originHost(origin) !== req.headers.host)) {
     socket.close(4401, "unauthorized");
+    return;
+  }
+  if (user.role === "filter") {
+    socket.close(4403, "filter admins have no live view"); // their account only reaches the Filters page
     return;
   }
   const t: TeacherConn = { user, token: token!, watchClassId: null, watching: new Set(), focus: null };

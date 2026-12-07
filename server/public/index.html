@@ -117,6 +117,7 @@
         <button id="modesbtn">Modes</button>
         <button id="usersbtn" class="hidden">Users</button>
         <button id="settingsbtn" class="hidden">Settings</button>
+        <button id="filtersbtn" class="hidden">Filters</button>
       </nav>
       <div class="hright">
         <div class="look" id="look" title="Look: match the computer, light or dark">
@@ -254,7 +255,7 @@
               <input id="nname" placeholder="Name" size="20" required>
               <input id="nuser" type="email" placeholder="Email (their sign-in name)" size="26" required>
               <input id="npass" type="text" placeholder="Password (8+ characters)" size="20" autocomplete="off" required>
-              <select id="nrole"><option value="teacher">Teacher</option><option value="admin">Admin</option></select>
+              <select id="nrole"><option value="teacher">Teacher</option><option value="admin">Admin</option><option value="filter">Filter admin (Filters page only)</option></select>
             </div>
             <div class="row" style="margin:0"><label class="switch"><input id="nforce" type="checkbox" checked> Must change it at first sign-in</label>
               <span style="flex:1"></span><button type="button" class="quiet adduserclose">Cancel</button><button class="primary">Create account</button></div>
@@ -271,6 +272,7 @@
             <button type="button" data-f="" class="small on">Everyone</button>
             <button type="button" data-f="admin" class="small">Admins</button>
             <button type="button" data-f="teacher" class="small">Teachers only</button>
+            <button type="button" data-f="filter" class="small">Filter admins</button>
           </div>
           <span id="ushown" class="muted"></span>
         </div>
@@ -555,6 +557,134 @@
           </div>
         </div>
       </section>
+      <!-- ===== Filters (admins and filter admins): the school web filter. Logic in filters.js. ===== -->
+      <section id="filterspanel" class="hidden">
+        <div class="pagehead"><h1>Web filter</h1><span id="fstate" class="tag"></span><span class="sp"></span>
+          <label class="switch" title="When off, Chromebooks get no school filter (class modes still work)."><input type="checkbox" id="fenabled"> Filtering on</label></div>
+        <div class="settings">
+          <div class="setnav" id="fnav">
+            <button type="button" data-fsec="f-overview"><span class="sdot none"></span>Overview</button>
+            <button type="button" data-fsec="f-always"><span class="sdot none"></span>Always blocked</button>
+            <button type="button" data-fsec="f-policies"><span class="sdot none"></span>School and org units</button>
+            <button type="button" data-fsec="f-groups"><span class="sdot none"></span>Groups</button>
+            <button type="button" data-fsec="f-students"><span class="sdot none"></span>Students</button>
+            <button type="button" data-fsec="f-lists"><span class="sdot none"></span>Site lists</button>
+            <div class="grouplabel">Records</div>
+            <button type="button" data-fsec="f-blocked"><span class="sdot none"></span>Blocked tries</button>
+            <button type="button" data-fsec="f-bypass"><span class="sdot none"></span>Bypass attempts</button>
+            <button type="button" data-fsec="f-visits"><span class="sdot none"></span>Sites visited</button>
+            <button type="button" data-fsec="f-searches"><span class="sdot none"></span>Searches</button>
+            <button type="button" data-fsec="f-log"><span class="sdot none"></span>Change log</button>
+          </div>
+          <div>
+            <div id="f-overview" class="setsec">
+              <h2>Overview</h2>
+              <p class="muted">The school filter applies to every student all the time, in class or not. It is built in layers: the <b>school default</b>,
+                then <b>org units</b> from Google directory sync (a sub-OU inherits from its parent), then <b>Looser</b> and <b>Stricter groups</b>,
+                then <b>individual students</b>. A Stricter block beats any Looser allow. During class, a teacher's allowed sites open even if this filter
+                blocks them; only the <b>Always blocked</b> list stays closed to everyone.</p>
+              <div class="part"><h3>Chromebooks right now</h3><div id="fstatus" class="muted">Loading…</div></div>
+              <div class="part">
+                <h3>Google Admin checklist</h3>
+                <p class="muted">An extension can't close every gap by itself. Set these for your student org units (Devices → Chrome → Settings → Users &amp; browsers):</p>
+                <ul class="checklist">
+                  <li><b>Incognito mode</b>: Disallow incognito mode. <b>Browser guest mode</b>: off. <b>Add person</b> / sign-in: only your domain.</li>
+                  <li><b>Developer tools</b>: Never allow use of built-in developer tools. <b>Task manager</b>: block ending processes.</li>
+                  <li><b>URL blocking</b> → blocked: <code>chrome://extensions</code>, <code>chrome://flags</code>, <code>chrome://inspect</code>, <code>chrome://serviceworker-internals</code>, <code>chrome://net-internals</code>, <code>chrome://policy</code>, <code>chrome://kill</code>, <code>chrome://crash</code>, <code>view-source:*</code>, <code>javascript:*</code>.</li>
+                  <li><b>Apps &amp; extensions</b>: force-install Classroom Manager; block all other extensions except an allowed list; turn off Linux and unapproved Android apps.</li>
+                  <li><b>DNS-over-HTTPS</b>: off (or your school's own resolver), so a DNS filter you also run can't be skipped. <b>Proxy mode</b>: set by policy.</li>
+                  <li><b>SafeSearch and YouTube restricted mode</b> can be forced here too; this filter also forces them.</li>
+                  <li>Keep ChromeOS up to date: most "turn off the extension" tricks only work on old versions.</li>
+                </ul>
+              </div>
+            </div>
+
+            <div id="f-always" class="setsec hidden">
+              <h2>Always blocked</h2>
+              <p class="muted">Blocked for every student, whatever any policy, group, exception or teacher's class mode says. Keep this list short: anything here can't be opened even for a lesson.</p>
+              <div id="falwayscats" class="catpick"></div>
+              <label class="field">Sites <span class="muted">One per line. A whole site (<code>example.com</code>, which also covers its subdomains) or part of one (<code>example.com/games</code>).</span>
+                <textarea id="falwayssites" rows="8"></textarea></label>
+              <div class="savebar"><button id="falwayssave" class="primary">Save</button><span id="falwaysmsg" class="muted"></span></div>
+            </div>
+
+            <div id="f-policies" class="setsec hidden">
+              <h2>School and org units</h2>
+              <p class="muted">Pick the school default or an org unit. An org unit only lists what it changes; everything else comes from the units above it. Org units come from Google directory sync (Settings → Google directory).</p>
+              <div class="fsplit">
+                <div id="foutree" class="outree"></div>
+                <div id="fpolicyedit"></div>
+              </div>
+            </div>
+
+            <div id="f-groups" class="setsec hidden">
+              <h2>Groups</h2>
+              <p class="muted"><b>Looser</b> groups open extra sites (a class that needs CAD or health sites). <b>Stricter</b> groups add blocks or tighter settings (students who misused their Chromebook), and win over any Looser rule. Teachers see that a student is under a Stricter rule, but not the group's name or reason.</p>
+              <div class="row"><button id="fgroupnew" class="solid">+ New group</button></div>
+              <div id="fgrouplist"></div>
+              <div id="fgroupedit"></div>
+            </div>
+
+            <div id="f-students" class="setsec hidden">
+              <h2>Students</h2>
+              <p class="muted">Look up a student to see the rules they get and where each comes from, test a site for them, or give them their own exception.</p>
+              <div class="row"><input id="fstuemail" type="search" placeholder="Student email" size="30" list="fstusuggest"><datalist id="fstusuggest"></datalist>
+                <button id="fstulook" class="solid">Look up</button></div>
+              <div id="fstuout"></div>
+              <div class="part"><h3>Students with their own exception</h3><div id="fexceptions" class="muted"></div></div>
+            </div>
+
+            <div id="f-lists" class="setsec hidden">
+              <h2>Site lists</h2>
+              <p class="muted">Lists are used like categories: tick one in a policy or group to block every site on it. The built-in lists are short starters of well-known sites. Add your own lists by pasting sites, for example from a blocklist you trust (up to 20,000 sites a list).</p>
+              <div class="row"><button id="flistnew" class="solid">+ New list</button></div>
+              <div id="flistall"></div>
+              <div id="flistedit"></div>
+            </div>
+
+            <div id="f-blocked" class="setsec hidden">
+              <h2>Blocked tries</h2>
+              <p class="muted">Which sites students tried to open and the filter blocked. The school-wide list helps spot sites blocked by mistake. Kept 90 days.</p>
+              <div class="row"><select id="fbdays"><option value="1">Today</option><option value="7" selected>Last 7 days</option><option value="30">Last 30 days</option></select>
+                <input id="fbstudent" type="search" placeholder="Only this student (email)" size="26"><button id="fbreload" class="small">Refresh</button></div>
+              <div class="fsplit even">
+                <div><h3>Most blocked sites</h3><div class="scrollbox"><table class="list"><thead><tr><th>Site</th><th>Tries</th><th>Students</th><th></th></tr></thead><tbody id="fbtop"></tbody></table></div></div>
+                <div><h3>Latest</h3><div class="scrollbox"><table class="list"><thead><tr><th>When</th><th>Student</th><th>Address</th></tr></thead><tbody id="fblatest"></tbody></table></div></div>
+              </div>
+            </div>
+
+            <div id="f-bypass" class="setsec hidden">
+              <h2>Bypass attempts</h2>
+              <p class="muted">Incognito tabs, VPN or proxy extensions, another extension changing the proxy setting, and pages typed in as <code>data:</code> addresses. Chromebooks that aren't running the current rules are listed on the Overview.</p>
+              <div class="row"><input id="fbystudent" type="search" placeholder="Only this student (email)" size="26"><button id="fbyreload" class="small">Refresh</button></div>
+              <div class="scrollbox"><table class="list"><thead><tr><th>When</th><th>Student</th><th>What</th><th>Details</th></tr></thead><tbody id="fbylist"></tbody></table></div>
+            </div>
+
+            <div id="f-visits" class="setsec hidden">
+              <h2>Sites visited</h2>
+              <p class="muted">How often each site was opened across the whole school. Only the site name is counted, with no student names or page addresses.</p>
+              <label class="switch"><input type="checkbox" id="freportvisits"> Count sites visited</label>
+              <div class="row" style="margin-top:.6rem"><select id="fvdays"><option value="1">Today</option><option value="7" selected>Last 7 days</option><option value="30">Last 30 days</option></select>
+                <input id="fvq" type="search" placeholder="Find a site" size="22"><button id="fvreload" class="small">Refresh</button></div>
+              <div class="scrollbox"><table class="list"><thead><tr><th>Site</th><th>Visits</th><th>Days used</th><th>Default rule</th></tr></thead><tbody id="fvlist"></tbody></table></div>
+            </div>
+
+            <div id="f-searches" class="setsec hidden">
+              <h2>Searches</h2>
+              <p class="muted">What students searched for on Google, Bing, DuckDuckGo, Yahoo, Ecosia, Brave and YouTube, to see what may need blocking. Kept 30 days. Check your school's privacy policy before switching this on.</p>
+              <label class="switch"><input type="checkbox" id="freportsearches"> Record student searches</label>
+              <div class="row" style="margin-top:.6rem"><input id="fsq" type="search" placeholder="Words" size="22"><input id="fsstudent" type="search" placeholder="Only this student (email)" size="26"><button id="fsreload" class="small">Refresh</button></div>
+              <div class="scrollbox"><table class="list"><thead><tr><th>When</th><th>Student</th><th>Where</th><th>Searched for</th></tr></thead><tbody id="fslist"></tbody></table></div>
+            </div>
+
+            <div id="f-log" class="setsec hidden">
+              <h2>Change log</h2>
+              <p class="muted">Every change made on this page: who, what and when. Kept one year.</p>
+              <div class="scrollbox"><table class="list"><thead><tr><th>When</th><th>Who</th><th>What</th><th>On</th><th>Details</th></tr></thead><tbody id="floglist"></tbody></table></div>
+            </div>
+          </div>
+        </div>
+      </section>
       <p id="msg"></p>
     </main>
   </div>
@@ -603,6 +733,7 @@
     <p id="cvjoined"></p>
     <p><button id="cvstop" class="quiet">Stop this code</button></p>
   </div>
-  <script src="/app.js?v=13"></script>
+  <script src="/app.js?v=14"></script>
+  <script src="/filters.js?v=1"></script>
 </body>
 </html>

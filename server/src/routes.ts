@@ -20,6 +20,7 @@ import {
 import { AccountError, adminCount, adminSetPassword, attemptLocalLogin, changeOwnPassword, createLocalAccount } from "./accounts.js";
 import { getConfig, getSetting, setConfig, setSetting } from "./config.js";
 import { listGroups, searchStudents } from "./students.js";
+import { restrictedAmong } from "./filtering.js";
 import { cleanPublicUrl, completeSetup, needsSetup, verifySetupCode } from "./setup.js";
 import { rotateStudentKey, studentKey, studentKeyLockedByEnvironment } from "./secrets.js";
 import { extensionInfo, policyFor } from "./extension.js";
@@ -52,6 +53,7 @@ import {
   setClassStudents,
   type ClassRow,
   type User,
+  watchableStudents,
 } from "./db.js";
 
 import {
@@ -292,6 +294,14 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
     if (mode === "open" && !options.oneTab && !options.mute) return "choose at least one option, or a site list";
     return { name, mode, sites, options };
   };
+  // Which students in this class are under a stricter web filter (no group names or reasons), so the teacher knows
+  // they may need to open a site for them with a class mode.
+  app.get("/api/classes/:id/restricted", { preHandler: requireUser }, async (req, reply) => {
+    const emails = watchableStudents(req.user!, Number((req.params as any).id));
+    if (!emails) return reply.code(404).send({ error: "No such class." });
+    return restrictedAmong(emails);
+  });
+
   app.get("/api/rule-sets", { preHandler: requireUser }, async (req) => listRuleSets(req.user!.email));
   app.post("/api/rule-sets", { preHandler: requireUser }, async (req, reply) => {
     const u = req.user!;
@@ -505,7 +515,7 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
         mustChange: b.mustChange === true,
         googleEmail: b.googleEmail,
       });
-      logActivity({ actor: req.user!.email, action: "user-create", target: id, detail: b.role === "admin" ? "admin" : "teacher" });
+      logActivity({ actor: req.user!.email, action: "user-create", target: id, detail: b.role === "admin" || b.role === "filter" ? b.role : "teacher" });
       return { ok: true, id };
     } catch (e) {
       return accountFailure(e, reply);
@@ -536,7 +546,7 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
 
     let role = row.role;
     if (b.role !== undefined) {
-      role = b.role === "admin" ? "admin" : "teacher";
+      role = b.role === "admin" ? "admin" : b.role === "filter" ? "filter" : "teacher";
       if (role !== "admin" && row.role === "admin" && adminCount() <= 1)
         return reply.code(400).send({ error: "There must be at least one admin." });
       if (role !== "admin" && id === req.user!.email)

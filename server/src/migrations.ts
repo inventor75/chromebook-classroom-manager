@@ -258,4 +258,122 @@ CREATE INDEX idx_chatlog_at ON chat_log (at);
 CREATE INDEX idx_chatlog_student ON chat_log (student, at);
 `),
   },
+  {
+    version: 10,
+    name: "Web filter: filter-admin role, policies, groups, student exceptions, logs",
+    // A third account role ("filter") that only reaches the Filters page. SQLite can't change a CHECK constraint in
+    // place, so the users table is rebuilt with the same columns (db.ts runs migrations with foreign keys off, so
+    // sessions and classes that point at users are left alone).
+    // filter_policies: the school default (scope 'default') and one row per org unit path ('ou') or policy label
+    //   ('label'). settings is a JSON FilterLayer (see filtering.ts).
+    // filter_groups + filter_group_members: named groups that loosen or tighten the filter; a member can have an
+    //   end date.
+    // filter_students: a per-student exception with a required reason and an optional end date.
+    // filter_lists: the school's own site lists (used like the built-in categories).
+    // filter_log: who changed what on the Filters page. filter_events: blocked tries and bypass attempts.
+    up: (db) => {
+      const row = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'").get() as { sql: string };
+      const check = /CHECK\s*\(\s*role\s+IN\s*\([^)]*\)\s*\)/i;
+      if (!check.test(row.sql)) throw new Error("users table has an unexpected shape");
+      const createNew = row.sql
+        .replace(check, "CHECK (role IN ('teacher','admin','filter'))")
+        .replace(/^CREATE TABLE\s+(IF NOT EXISTS\s+)?("?users"?)/i, "CREATE TABLE users_new");
+      const indexes = (db.prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'users' AND sql IS NOT NULL").all() as { sql: string }[]).map((r) => r.sql);
+      db.exec(createNew);
+      db.exec("INSERT INTO users_new SELECT * FROM users; DROP TABLE users; ALTER TABLE users_new RENAME TO users;");
+      for (const sql of indexes) db.exec(sql);
+      db.exec(`
+CREATE TABLE filter_policies (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  scope      TEXT NOT NULL CHECK (scope IN ('default', 'ou', 'label')),
+  target     TEXT NOT NULL DEFAULT '',
+  settings   TEXT NOT NULL DEFAULT '{}',
+  updated_at INTEGER NOT NULL,
+  updated_by TEXT NOT NULL DEFAULT '',
+  UNIQUE (scope, target)
+);
+CREATE TABLE filter_groups (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  name       TEXT NOT NULL,
+  kind       TEXT NOT NULL CHECK (kind IN ('looser', 'stricter')),
+  reason     TEXT NOT NULL DEFAULT '',
+  settings   TEXT NOT NULL DEFAULT '{}',
+  updated_at INTEGER NOT NULL,
+  updated_by TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE filter_group_members (
+  group_id   INTEGER NOT NULL REFERENCES filter_groups(id) ON DELETE CASCADE,
+  email      TEXT NOT NULL,
+  added_at   INTEGER NOT NULL,
+  added_by   TEXT NOT NULL DEFAULT '',
+  expires_at INTEGER,
+  PRIMARY KEY (group_id, email)
+);
+CREATE INDEX idx_fgm_email ON filter_group_members (email);
+CREATE TABLE filter_students (
+  email      TEXT PRIMARY KEY,
+  kind       TEXT NOT NULL CHECK (kind IN ('looser', 'stricter')),
+  reason     TEXT NOT NULL,
+  settings   TEXT NOT NULL DEFAULT '{}',
+  expires_at INTEGER,
+  updated_at INTEGER NOT NULL,
+  updated_by TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE filter_lists (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  name        TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  sites       TEXT NOT NULL DEFAULT '[]',
+  updated_at  INTEGER NOT NULL
+);
+CREATE TABLE filter_log (
+  id     INTEGER PRIMARY KEY AUTOINCREMENT,
+  at     INTEGER NOT NULL,
+  actor  TEXT NOT NULL,
+  action TEXT NOT NULL,
+  target TEXT NOT NULL DEFAULT '',
+  detail TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX idx_filterlog_at ON filter_log (at);
+CREATE TABLE filter_events (
+  id     INTEGER PRIMARY KEY AUTOINCREMENT,
+  at     INTEGER NOT NULL,
+  email  TEXT NOT NULL,
+  kind   TEXT NOT NULL,
+  host   TEXT NOT NULL DEFAULT '',
+  url    TEXT NOT NULL DEFAULT '',
+  detail TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX idx_filterev_at ON filter_events (at);
+CREATE INDEX idx_filterev_email ON filter_events (email, at);
+CREATE INDEX idx_filterev_host ON filter_events (kind, host);
+-- Sites students opened, counted per day across the whole school (no student names), so a filter admin can see
+-- what is used and spot sites that should or shouldn't be blocked. Only kept while "Count sites visited" is on.
+CREATE TABLE filter_visits (
+  day  TEXT NOT NULL,
+  host TEXT NOT NULL,
+  n    INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (day, host)
+);
+-- What students searched for (only while "Record student searches" is on).
+CREATE TABLE filter_searches (
+  id     INTEGER PRIMARY KEY AUTOINCREMENT,
+  at     INTEGER NOT NULL,
+  email  TEXT NOT NULL,
+  engine TEXT NOT NULL,
+  query  TEXT NOT NULL
+);
+CREATE INDEX idx_filtersearch_at ON filter_searches (at);
+`);
+      // The school default: SafeSearch and YouTube restricted mode on, sites opened by IP address blocked, VPN/proxy
+      // extensions turned off. The "Always blocked" list (which not even a teacher's class mode can open) starts with
+      // the bypass-tools list. Filtering as a whole stays OFF until an admin switches it on (Filters page), so
+      // upgrading never changes what students can reach by surprise.
+      db.prepare("INSERT INTO filter_policies (scope, target, settings, updated_at, updated_by) VALUES ('default', '', ?, ?, 'setup')").run(
+        JSON.stringify({ mode: "block", allow: [], block: [], categories: [], safeSearch: true, youtube: "moderate", blockIpUrls: true, blockDataUrls: true, closeIncognito: true, extensions: "vpn" }),
+        Date.now(),
+      );
+      db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('filter.always', ?)").run(JSON.stringify({ sites: [], categories: ["bypass"] }));
+    },
+  },
 ];

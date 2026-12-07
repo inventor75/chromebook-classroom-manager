@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Classroom Manager (Student)",
-  "version": "0.12.0",
+  "version": "0.13.0",
   "description": "School-managed classroom monitoring and control.",
   "permissions": [
     "identity",
@@ -17,7 +17,9 @@
     "system.memory",
     "system.storage",
     "enterprise.hardwarePlatform",
-    "offscreen"
+    "offscreen",
+    "management",
+    "proxy"
   ],
   "web_accessible_resources": [
     {

@@ -174,6 +174,8 @@ function handleCommand(msg) {
     serverProtocol = Number(msg.protocol) || 1;
     sendHealth();
     sendIdle(true);
+    reportFilterApplied();
+    flushFilterOutbox();
   }
   else if (msg.type === "enrolled") chrome.storage.local.set({ deviceKey: String(msg.key).slice(0, 80) }); // this Chromebook's own key
   else if (msg.type === "history") setHistory(msg.on === true);
@@ -191,6 +193,7 @@ function handleCommand(msg) {
   else if (msg.type === "lock") setLock(msg);
   else if (msg.type === "openUrl") openUrl(msg.url);
   else if (msg.type === "rules") setRules(msg);
+  else if (msg.type === "filter") setFilter(msg);
   else if (msg.type === "announce") showAnnouncement(msg);
   else if (msg.type === "closeTabs") closeTabs(msg.tabIds);
   else if (msg.type === "mute") setMute(msg);
@@ -297,26 +300,29 @@ async function buildRules() {
     const rules = [];
     const whole = wholeSites(sites);
     if (whole.length) rules.push(
-      { id: 1, priority: 1, action: { type: "redirect", redirect },
+      { id: 1, priority: 2, action: { type: "redirect", redirect },
         condition: { regexFilter: page, requestDomains: whole, resourceTypes: ["main_frame"] } },
-      { id: 2, priority: 1, action: { type: "block" }, condition: { requestDomains: whole, resourceTypes: ["sub_frame"] } });
+      { id: 2, priority: 2, action: { type: "block" }, condition: { requestDomains: whole, resourceTypes: ["sub_frame"] } });
     pageEntries(sites).forEach((e, i) => rules.push(
-      { id: 200 + i * 2, priority: 1, action: { type: "redirect", redirect: { regexSubstitution: BLOCKED_PAGE + "#\\1" } },
+      { id: 200 + i * 2, priority: 2, action: { type: "redirect", redirect: { regexSubstitution: BLOCKED_PAGE + "#\\1" } },
         condition: { regexFilter: pageRegex(e), resourceTypes: ["main_frame"] } },
-      { id: 201 + i * 2, priority: 1, action: { type: "block" }, condition: { urlFilter: `||${e}^`, resourceTypes: ["sub_frame"] } }));
+      { id: 201 + i * 2, priority: 2, action: { type: "block" }, condition: { urlFilter: `||${e}^`, resourceTypes: ["sub_frame"] } }));
     return rules;
   }
   // allow: everything except the listed sites is sent to the blocked page; a listed page of a site is let through by a
   // stronger rule, while the rest of that site stays blocked.
   const allowed = await allowedEntries();
   const rules = [
-    { id: 1, priority: 1, action: { type: "redirect", redirect },
+    { id: 1, priority: 2, action: { type: "redirect", redirect },
       condition: { regexFilter: page, excludedRequestDomains: wholeSites(cleanEntries(allowed)), resourceTypes: ["main_frame"] } },
-    { id: 2, priority: 1, action: { type: "block" },
+    { id: 2, priority: 2, action: { type: "block" },
       condition: { urlFilter: "|http", excludedRequestDomains: wholeSites(cleanEntries(allowed)), resourceTypes: ["sub_frame"] } },
   ];
   pageEntries(sites).forEach((e, i) => rules.push(
-    { id: 200 + i, priority: 2, action: { type: "allow" }, condition: { urlFilter: `||${e}^`, resourceTypes: ["main_frame", "sub_frame"] } }));
+    { id: 200 + i, priority: 3, action: { type: "allow" }, condition: { urlFilter: `||${e}^`, resourceTypes: ["main_frame", "sub_frame"] } }));
+  // The teacher is in charge of the class: their allowed sites open even where the school filter blocks them
+  // (except the school's Always blocked list). See teacherOverrideRules in filter.js.
+  rules.push(...teacherOverrideRules(1000));
   return rules;
 }
 
@@ -328,25 +334,26 @@ async function installRules() {
   });
 }
 
-// Does this address break the rules in force?
+// Does this address break the class rules in force? (The school filter is checked in filter.js; where the two
+// disagree, the school filter's own block page is shown, see the rule priorities there.)
 async function violates(url) {
-  if (!rulesState || rulesState.mode === "open") return false;
   if (!/^https?:/.test(url || "")) return false;
-  const sites = cleanEntries(rulesState.sites);
-  if (rulesState.mode === "allow") return !matchesEntries(url, cleanEntries(await allowedEntries()));
-  return matchesEntries(url, sites);
+  return teacherBlocks(url);
 }
 
 // Rules only affect new navigations, so also move tabs that are already on a disallowed page.
 async function sweepOpenTabs() {
   if (!rulesState || rulesState.mode === "open") return;
+  const sh = await serverHostName();
   for (const tab of await chrome.tabs.query({})) {
+    if (filterBlocks(tab.url, sh) && !(await teacherOpens(tab.url))) continue; // the filter's own sweep handles it
     if (await violates(tab.url)) chrome.tabs.update(tab.id, { url: BLOCKED_PAGE + "#" + tab.url }).catch(() => {});
   }
 }
 // Pages like YouTube and Google Docs change address without loading a new page, which Chrome's filter doesn't see.
 chrome.webNavigation.onHistoryStateUpdated.addListener(async (d) => {
   if (d.frameId !== 0 || !rulesState || rulesState.mode === "open") return;
+  if (filterBlocks(d.url, await serverHostName()) && !(await teacherOpens(d.url))) return; // filter.js redirects it
   if (await violates(d.url)) chrome.tabs.update(d.tabId, { url: BLOCKED_PAGE + "#" + d.url }).catch(() => {});
 });
 
@@ -358,7 +365,7 @@ async function setRules(msg) {
     oneTab: msg.oneTab === true, mute: msg.mute === true,
   };
   await chrome.storage.session.set({ rules: rulesState });
-  await installRules();
+  await (filterState ? installFilter() : installRules()); // the filter's exceptions depend on the class rules
   await sweepOpenTabs();
   if (rulesState.oneTab) await enforceOneTab(true);
   applyMute();
@@ -367,7 +374,7 @@ async function setRules(msg) {
 async function clearRules() {
   rulesState = null;
   await chrome.storage.session.remove("rules");
-  await installRules();
+  await (filterState ? installFilter() : installRules());
   applyMute();
 }
 
@@ -624,6 +631,7 @@ async function sendHealth() {
     reconnects,
     errors: recentErrors,
     locked: !!lockState, rules: rulesState ? rulesState.mode : "", oneTab: !!rulesState?.oneTab, muted: wasMuted,
+    filter: filterState?.v ?? "",
   }));
 }
 
@@ -855,7 +863,8 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
   // The blocked page tells us which site it replaced; pass it on so the teacher sees who tried what.
   else if (msg.type === "blocked" && sender.id === chrome.runtime.id && (sender.url || "").startsWith(BLOCKED_PAGE)) {
-    if (rulesState && ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "blocked", url: String(msg.url).slice(0, 500) }));
+    if (msg.filter === true) filterReport("blocked", String(msg.url));
+    else if (rulesState && ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "blocked", url: String(msg.url).slice(0, 500) }));
   }
 });
 
@@ -866,6 +875,7 @@ chrome.alarms.onAlarm.addListener(() => {
   checkRulesExpiry();
   checkMuteExpiry();
   if (rulesState?.oneTab) enforceOneTab(false);
+  if (filterState) checkOtherExtensions();
   sendHealth();
   sendIdle(true);
   connect();
@@ -880,3 +890,6 @@ chrome.storage.onChanged.addListener((_c, area) => {
   }
 });
 connect();
+
+// The school web filter (always on, separate from class modes) lives in its own file.
+importScripts("filter.js");

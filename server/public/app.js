@@ -364,6 +364,7 @@ async function loadRecentAlerts(classId) {
 
 const classTitle = (c) => (c.period ? `${c.name} · Period ${c.period}` : c.name);
 function watchClass(c) {
+  restricted = new Set();
   watching = { id: c.id, name: c.name, period: c.period, students: c.students, devices: c.devices || [] };
   frames.clear(); lastFrameAt.clear(); selected.clear(); alerts = []; alertsClearedAt = 0; renderAlerts();
   screensOn = true; $("screens").textContent = "Hide screens"; $("grid").classList.remove("noshots");
@@ -375,9 +376,20 @@ function watchClass(c) {
   updateRulesUi();
   buildGrid();
   loadRecentAlerts(c.id);
+  loadRestricted(c.id);
   $("classessec").classList.add("hidden");
   $("live").classList.remove("hidden");
   window.scrollTo(0, 0);
+}
+// Students under a stricter school web filter (no reasons or group names), marked on their tiles.
+let restricted = new Set();
+async function loadRestricted(classId) {
+  try {
+    const list = await api("GET", `/api/classes/${classId}/restricted`);
+    if (!watching || watching.id !== classId) return;
+    restricted = new Set(list);
+    for (const t of tiles) { const b = t.querySelector(".b-strict"); if (b) b.hidden = !restricted.has(t.dataset.email); }
+  } catch { /* not important enough to show an error */ }
 }
 function stopWatching() {
   watching = null; closeZoom(false); selected.clear();
@@ -406,6 +418,8 @@ function makeTile(email, title, sub) {
     updateScopeUi();
   };
   const badges = el("div", { className: "badges" },
+    el("span", { className: "b-strict", textContent: "Stricter filter", hidden: !restricted.has(email),
+      title: "This student is under a stricter school web filter. If a lesson needs a site they can't open, add it to your class mode's allowed sites." }),
     el("span", { className: "b-lock", textContent: "Locked", hidden: true }),
     el("span", { className: "b-tabs", hidden: true }));
   const tile = el("div", { className: "tile" }, pick, badges, shot,
@@ -1000,7 +1014,9 @@ async function loadUsers() {
 function renderUsers() {
   const q = $("usearch").value.trim().toLowerCase();
   const admins = allUsers.filter((u) => u.role === "admin").length;
-  $("usercount").textContent = `${plural(allUsers.length, "account")}: ${plural(admins, "admin")}, ${plural(allUsers.length - admins, "teacher")}`;
+  const filters = allUsers.filter((u) => u.role === "filter").length;
+  $("usercount").textContent = `${plural(allUsers.length, "account")}: ${plural(admins, "admin")}, ${plural(allUsers.length - admins - filters, "teacher")}` +
+    (filters ? `, ${plural(filters, "filter admin")}` : "");
   const list = allUsers.filter((u) => (!ufilter || u.role === ufilter) &&
     (!q || `${u.name || ""} ${u.email} ${u.username || ""} ${u.googleEmail || ""}`.toLowerCase().includes(q)));
   $("ushown").textContent = list.length === allUsers.length ? "" : `showing ${list.length}`;
@@ -1032,8 +1048,10 @@ function userRows(u, admins) {
         const g = prompt("Google email for this account (leave empty to unlink):", u.googleEmail || "");
         if (g !== null) await api("PATCH", `/api/users/${enc}`, { googleEmail: g });
       }) }),
-      mine || lastAdmin ? null : el("button", { className: "small", textContent: u.role === "admin" ? "Make teacher" : "Make admin",
-        onclick: act(() => api("PATCH", `/api/users/${enc}`, { role: u.role === "admin" ? "teacher" : "admin" })) }),
+      ...(mine || lastAdmin ? [] : ["teacher", "admin", "filter"].filter((r) => r !== u.role).map((r) =>
+        el("button", { className: "small", textContent: { teacher: "Make teacher", admin: "Make admin", filter: "Make filter admin" }[r],
+          title: r === "filter" ? "Filter admins only see the Filters page" : "",
+          onclick: act(() => api("PATCH", `/api/users/${enc}`, { role: r })) }))),
       mine || lastAdmin ? null : el("button", { className: "small quiet", textContent: "Remove account", onclick: act(async () => {
         if (confirm(`Remove the account ${u.username || u.email}?`)) await api("DELETE", `/api/users/${enc}`);
       }) }),
@@ -1042,7 +1060,7 @@ function userRows(u, admins) {
   const row = el("tr", {},
     el("td", {}, el("b", { textContent: u.name || "" })),
     el("td", { textContent: u.username || u.email }),
-    el("td", {}, el("span", { className: "tag" + (u.role === "admin" ? " strong" : ""), textContent: u.role }), mine ? " (you)" : ""),
+    el("td", {}, el("span", { className: "tag" + (u.role === "admin" ? " strong" : ""), textContent: u.role === "filter" ? "filter admin" : u.role }), mine ? " (you)" : ""),
     el("td", {}, how || "—", u.mustChange ? el("div", { className: "muted", textContent: "must change password" }) : null),
     el("td", { className: "actions" }, el("button", { className: "ghost small", textContent: "•••", title: "More", onclick: () => {
       openStrip = openStrip === u.email ? null : u.email;
@@ -1591,7 +1609,8 @@ function showView(v) {
   $("modespanel").classList.toggle("hidden", v !== "modes");
   $("userspanel").classList.toggle("hidden", v !== "users");
   $("adminpanel").classList.toggle("hidden", v !== "settings");
-  for (const [id, name] of [["classesbtn", "classes"], ["modesbtn", "modes"], ["usersbtn", "users"], ["settingsbtn", "settings"]]) $(id).classList.toggle("on", v === name);
+  $("filterspanel").classList.toggle("hidden", v !== "filters");
+  for (const [id, name] of [["classesbtn", "classes"], ["modesbtn", "modes"], ["usersbtn", "users"], ["settingsbtn", "settings"], ["filtersbtn", "filters"]]) $(id).classList.toggle("on", v === name);
   // Screens are only captured while the live view is actually on screen.
   if (watching && screensOn) {
     if (v !== "classes") closeZoom(false);
@@ -1601,12 +1620,14 @@ function showView(v) {
   if (v === "classes" && watching) loadRuleSets().catch(showErr);
   if (v === "users") loadUsers().catch(showErr);
   if (v === "settings") { loadSettingsDots().catch(() => {}); showSection(section, true); }
+  if (v === "filters") loadFilters().catch(showErr); // filters.js
   window.scrollTo(0, 0);
 }
 $("classesbtn").onclick = () => { if (view === "classes" && watching) stopWatching(); showView("classes"); };
 $("modesbtn").onclick = () => showView("modes");
 $("usersbtn").onclick = () => showView("users");
 $("settingsbtn").onclick = () => showView("settings");
+$("filtersbtn").onclick = () => showView("filters");
 
 // ---------- page history, red flags and low battery in the class view ----------
 let flagged = new Map(); // email -> time of the last concerning-content mark (shown 30 minutes)
@@ -1638,10 +1659,18 @@ async function start() {
   if (me.mustChange) return showPasswordBox(true); // nothing else works until they choose a password
   $("pwbox").classList.add("hidden");
   $("app").classList.remove("hidden");
-  $("who").textContent = `${me.name || me.email}${me.role === "admin" ? " (admin)" : ""}`;
+  $("who").textContent = `${me.name || me.email}${me.role === "admin" ? " (admin)" : me.role === "filter" ? " (filter admin)" : ""}`;
   const admin = me.role === "admin";
   $("usersbtn").classList.toggle("hidden", !admin);
   $("settingsbtn").classList.toggle("hidden", !admin);
+  $("filtersbtn").classList.toggle("hidden", !admin && me.role !== "filter");
+  if (me.role === "filter") {
+    // A filter admin's account only reaches the Filters page: no classes, live view, modes, users or settings.
+    $("classesbtn").classList.add("hidden");
+    $("modesbtn").classList.add("hidden");
+    api("GET", "/api/config").then((cfg) => { if (cfg.defaultLook) { localStorage.setItem("schoolLook", cfg.defaultLook); applyLook(); } }).catch(() => {});
+    return showView("filters");
+  }
   document.querySelectorAll(".admin-only").forEach((n) => n.classList.toggle("hidden", !admin));
   api("GET", "/api/config").then((cfg) => { if (cfg.defaultLook) { localStorage.setItem("schoolLook", cfg.defaultLook); applyLook(); } }).catch(() => {});
   showView("classes");

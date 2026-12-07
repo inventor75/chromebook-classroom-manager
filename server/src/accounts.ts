@@ -80,7 +80,7 @@ export function validateNewAccount(a: NewLocalAccount) {
   if (badPw) throw new AccountError(badPw);
   const name = String(a.name ?? "").trim().slice(0, 100);
   if (!name) throw new AccountError("Enter the person's name so accounts can be traced to a real person.");
-  const role = a.role === "admin" ? "admin" : "teacher";
+  const role = a.role === "admin" ? "admin" : a.role === "filter" ? "filter" : "teacher";
   const google = a.googleEmail ? normEmail(String(a.googleEmail)) : null;
   if (google && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(google)) throw new AccountError("That Google email address is not valid.");
 

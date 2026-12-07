@@ -1,0 +1,176 @@
+// The Filters page API. Admins and filter admins only (requireFilterAdmin). Every change is written to the filter
+// change log (filtering.ts), and `changed()` tells the server to send connected Chromebooks their new rules.
+import type { FastifyInstance, FastifyReply } from "fastify";
+import { requireFilterAdmin } from "./auth.js";
+import { getConfig } from "./config.js";
+import { searchStudents } from "./students.js";
+import {
+  FilterError,
+  addMembers,
+  alwaysBlocked,
+  listSearches,
+  reportSettings,
+  saveReportSettings,
+  topBlocked,
+  topVisits,
+  saveAlwaysBlocked,
+  deleteException,
+  deleteGroup,
+  deleteList,
+  deletePolicy,
+  explain,
+  filteringEnabled,
+  getListSites,
+  groupMembers,
+  knownPlaces,
+  listCategories,
+  listExceptions,
+  listFilterEvents,
+  listFilterLog,
+  listGroups,
+  listLists,
+  listPolicies,
+  removeMember,
+  saveException,
+  saveGroup,
+  saveList,
+  savePolicy,
+  setFilteringEnabled,
+  testSite,
+} from "./filtering.js";
+import { FILTER_CATEGORIES } from "./filter-categories.js";
+
+export interface FilterHooks {
+  /** Something changed: send every connected Chromebook its (possibly new) rules. */
+  changed: () => void;
+  /** Connected Chromebooks and whether each runs the current rules. */
+  status: () => { email: string; version: string; filterV: string; expectedV: string; incognitoAccess: boolean | null }[];
+}
+
+const id = (req: any) => Number(req.params.id);
+const fail = (e: unknown, reply: FastifyReply) => {
+  if (e instanceof FilterError) return reply.code(e.status).send({ error: e.message });
+  throw e;
+};
+/** The classroom server's own host name: always allowed, so "Test a site" says so too. */
+const serverHost = () => {
+  try {
+    return new URL(getConfig("PUBLIC_URL")).hostname;
+  } catch {
+    return "";
+  }
+};
+
+export function registerFilterRoutes(app: FastifyInstance, hooks: FilterHooks) {
+  const pre = { preHandler: requireFilterAdmin };
+  const by = (req: any) => req.user!.email as string;
+  // Run a change, then push the new rules out.
+  const change = <T>(reply: FastifyReply, fn: () => T) => {
+    try {
+      const out = fn();
+      hooks.changed();
+      return out ?? { ok: true };
+    } catch (e) {
+      return fail(e, reply);
+    }
+  };
+
+  // Everything the page needs on first load.
+  app.get("/api/filter", pre, async () => ({
+    enabled: filteringEnabled(),
+    policies: listPolicies(),
+    groups: listGroups(),
+    exceptions: listExceptions(),
+    categories: listCategories(),
+    places: knownPlaces(),
+    always: alwaysBlocked(),
+    report: reportSettings(),
+  }));
+  app.put("/api/filter/report", pre, async (req, reply) => change(reply, () => saveReportSettings(req.body, by(req))));
+  // School-wide records: most-blocked sites, most-visited sites, and searches.
+  const days = (req: any) => Math.min(90, Math.max(1, Number((req.query as any).days) || 7));
+  app.get("/api/filter/top-blocked", pre, async (req) => topBlocked(days(req)));
+  app.get("/api/filter/top-visits", pre, async (req) => topVisits(days(req), String((req.query as any).q ?? "")));
+  app.get("/api/filter/searches", pre, async (req) => {
+    const q = req.query as any;
+    return listSearches({ q: q.q, email: q.email, before: Number(q.before) || undefined });
+  });
+  // The school's Always blocked list: nothing opens these, not even a teacher's class mode.
+  app.put("/api/filter/always", { ...pre, bodyLimit: 4 * 1024 * 1024 }, async (req, reply) => change(reply, () => saveAlwaysBlocked(req.body, by(req))));
+  app.put("/api/filter/enabled", pre, async (req, reply) =>
+    change(reply, () => setFilteringEnabled((req.body as any)?.enabled === true, by(req))));
+
+  // Policies: the school default, an org unit, or a policy label.
+  app.put("/api/filter/policies", pre, async (req, reply) => {
+    const b = (req.body ?? {}) as any;
+    return change(reply, () => ({ id: savePolicy(b.scope, b.target, b.settings, by(req)) }));
+  });
+  app.delete("/api/filter/policies/:id", pre, async (req, reply) => change(reply, () => deletePolicy(id(req), by(req))));
+
+  // Groups and their members.
+  app.post("/api/filter/groups", pre, async (req, reply) => change(reply, () => ({ id: saveGroup(null, req.body, by(req)) })));
+  app.put("/api/filter/groups/:id", pre, async (req, reply) => change(reply, () => ({ id: saveGroup(id(req), req.body, by(req)) })));
+  app.delete("/api/filter/groups/:id", pre, async (req, reply) => change(reply, () => deleteGroup(id(req), by(req))));
+  app.get("/api/filter/groups/:id/members", pre, async (req) => groupMembers(id(req)));
+  app.post("/api/filter/groups/:id/members", pre, async (req, reply) => change(reply, () => ({ added: addMembers(id(req), req.body, by(req)) })));
+  app.delete("/api/filter/groups/:id/members/:email", pre, async (req, reply) =>
+    change(reply, () => removeMember(id(req), decodeURIComponent((req.params as any).email), by(req))));
+
+  // One student's exception.
+  app.put("/api/filter/students/:email", pre, async (req, reply) =>
+    change(reply, () => saveException(decodeURIComponent((req.params as any).email), req.body, by(req))));
+  app.delete("/api/filter/students/:email", pre, async (req, reply) =>
+    change(reply, () => deleteException(decodeURIComponent((req.params as any).email), by(req))));
+
+  // Look up a student: their effective policy and where each part came from.
+  app.get("/api/filter/explain", pre, async (req, reply) => {
+    const email = String((req.query as any).email ?? "").trim();
+    if (!email) return reply.code(400).send({ error: "Enter a student's email." });
+    return explain(email);
+  });
+  // Test a site for a student.
+  app.get("/api/filter/test", pre, async (req, reply) => {
+    const q = req.query as any;
+    const email = String(q.email ?? "").trim();
+    const url = String(q.url ?? "").trim().slice(0, 2000);
+    if (!email || !url) return reply.code(400).send({ error: "Enter a student's email and a web address." });
+    return testSite(email, url, serverHost());
+  });
+  // Student search, for adding students to groups (filter admins can't use the teachers' student search).
+  app.get("/api/filter/student-search", pre, async (req) => {
+    const q = req.query as any;
+    return searchStudents({ q: String(q.q ?? "").slice(0, 100), group: String(q.group ?? "").slice(0, 300), limit: 200 });
+  });
+
+  // Site lists: the built-in ones (read only) and the school's own.
+  app.get("/api/filter/categories/:key", pre, async (req, reply) => {
+    const key = String((req.params as any).key);
+    const b = FILTER_CATEGORIES.find((c) => c.key === key);
+    if (b) return { key, name: b.name, description: b.description, sites: b.sites, builtIn: true };
+    const m = /^list:(\d+)$/.exec(key);
+    const l = m ? listLists().find((x) => x.id === Number(m[1])) : undefined;
+    if (!l) return reply.code(404).send({ error: "No such list." });
+    return { key, id: l.id, name: l.name, description: l.description, sites: getListSites(l.id), builtIn: false };
+  });
+  app.post("/api/filter/lists", { ...pre, bodyLimit: 4 * 1024 * 1024 }, async (req, reply) => change(reply, () => ({ id: saveList(null, req.body, by(req)) })));
+  app.put("/api/filter/lists/:id", { ...pre, bodyLimit: 4 * 1024 * 1024 }, async (req, reply) => change(reply, () => ({ id: saveList(id(req), req.body, by(req)) })));
+  app.delete("/api/filter/lists/:id", pre, async (req, reply) => change(reply, () => deleteList(id(req), by(req))));
+
+  // Records: the change log, and students' blocked tries and bypass attempts.
+  app.get("/api/filter/log", pre, async (req) => listFilterLog(Number((req.query as any).before) || undefined));
+  app.get("/api/filter/events", pre, async (req) => {
+    const q = req.query as any;
+    return listFilterEvents({ kind: q.kind, email: q.email, host: q.host, before: Number(q.before) || undefined });
+  });
+  // Which connected Chromebooks run the current rules (a Chromebook that doesn't may have its extension tampered with).
+  app.get("/api/filter/status", pre, async () => {
+    const all = hooks.status();
+    return {
+      enabled: filteringEnabled(),
+      connected: all.length,
+      current: all.filter((s) => s.filterV === s.expectedV).length,
+      behind: all.filter((s) => s.filterV !== s.expectedV).slice(0, 200),
+      noIncognitoAccess: all.filter((s) => s.incognitoAccess === false).length,
+    };
+  });
+}

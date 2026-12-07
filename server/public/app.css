@@ -281,3 +281,27 @@ details summary { cursor: pointer; font-weight: 600; }
   header.top { flex-wrap: wrap; }
 }
 .signcard p:empty, .signcard form:empty { display: none; }
+
+/* ---------- Web filter page ---------- */
+.fsplit { display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 1rem; align-items: start; }
+.fsplit.even { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+@media (max-width: 900px) { .fsplit, .fsplit.even { grid-template-columns: 1fr; } }
+.outree { border: 1px solid var(--line); border-radius: 10px; padding: .3rem; max-height: 32rem; overflow: auto; }
+.outree button { display: flex; width: 100%; gap: .4rem; align-items: center; border: 0; background: none; text-align: left; padding: .3rem .45rem; border-radius: 6px; color: var(--text); font-size: .9rem; }
+.outree button.on { background: var(--accent-soft); color: var(--accent-text); }
+.outree button .n { margin-left: auto; color: var(--muted); font-size: .78rem; }
+.outree button .has { width: .5rem; height: .5rem; border-radius: 50%; background: var(--accent); flex: none; }
+.outree button .none { width: .5rem; flex: none; }
+.catpick { display: flex; flex-wrap: wrap; gap: .35rem .9rem; margin: .4rem 0 .8rem; }
+.catpick label { display: inline-flex; gap: .35rem; align-items: center; font-size: .9rem; }
+.layer { display: flex; flex-direction: column; gap: .7rem; }
+.layer .grid2 { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: .6rem 1rem; }
+.layer textarea { min-height: 5rem; font-family: ui-monospace, monospace; font-size: .85rem; }
+.fgroup { display: flex; gap: .6rem; align-items: center; border: 1px solid var(--line); border-radius: 10px; padding: .55rem .8rem; margin: .4rem 0; }
+.fgroup .sp { flex: 1; }
+.verdict { border-radius: 10px; padding: .6rem .8rem; margin: .5rem 0; }
+.verdict.ok { background: color-mix(in srgb, var(--ok) 14%, transparent); }
+.verdict.no { background: var(--accent-soft); }
+.checklist { line-height: 1.6; padding-left: 1.2rem; }
+.srclist { font-size: .85rem; columns: 2 18rem; }
+.tile .badges .b-strict { background: #7a2b9b; }
