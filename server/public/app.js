@@ -212,6 +212,62 @@ function renderRequests() {
 }
 $("reqfold").onclick = () => { reqFolded = !reqFolded; renderRequests(); };
 
+// ---------- "Check a site" (before class: is it blocked, and for whom?) ----------
+// On the classes page with a class picker, and in the live view for the class being watched. Uses the school
+// filter's own logic on the server (/api/check-site), so the answer matches what Chromebooks do.
+function checkSiteBox(box, fixedClassId) {
+  const input = el("input", { type: "search", placeholder: "Web address, e.g. kidshealth.org", maxLength: 300 });
+  const pick = fixedClassId ? null : el("select", {}, el("option", { value: "" }, "Whole school only"),
+    ...classes.filter((c) => me.role !== "admin" || c.owner_email === me.email).map((c) => el("option", { value: c.id }, classTitle(c))));
+  const go = el("button", { className: "solid small", textContent: "Check" });
+  const out = el("div");
+  const run = async () => {
+    const url = input.value.trim();
+    if (!url) return;
+    go.disabled = true;
+    try {
+      const classId = fixedClassId || pick?.value || "";
+      out.replaceChildren(renderCheck(await api("GET", `/api/check-site?url=${encodeURIComponent(url)}${classId ? `&classId=${classId}` : ""}`), !!classId));
+    } catch (e) { out.replaceChildren(el("p", { className: "err" }, e.message)); }
+    go.disabled = false;
+  };
+  go.onclick = run;
+  input.onkeydown = (e) => { if (e.key === "Enter") run(); };
+  box.replaceChildren(el("strong", {}, "Check a site"),
+    el("div", { className: "muted" }, "Before class, see whether the school filter blocks a site, and for which students or groups."),
+    el("div", { className: "row" }, input, pick, go), out);
+}
+function renderCheck(r, withClass) {
+  const host = (() => { try { return new URL(r.url).hostname.replace(/^www\./, ""); } catch { return r.url; } })();
+  if (!r.enabled) return el("p", { className: "verdict ok" }, `The school filter is switched off, so ${host} isn't blocked by it.`);
+  const parts = [];
+  const blockedOus = r.ous.filter((o) => !o.allowed), openOus = r.ous.filter((o) => o.allowed);
+  const blockedKids = r.students.filter((s) => !s.allowed);
+  const anyBlock = !r.school.allowed || blockedOus.length || r.groups.some((g) => !g.allowed) || blockedKids.length;
+  parts.push(el("p", { className: "verdict " + (anyBlock ? "no" : "ok") },
+    !anyBlock ? `${host} is open for everyone${withClass ? " in this class" : ""}.`
+      : !r.school.allowed && !openOus.length ? `${host} is blocked for the whole school.` : `${host} is blocked for some students.`));
+  if (!r.school.allowed) parts.push(el("div", { className: "muted" }, `School default: ${r.school.why}${r.school.from ? ` (${r.school.from})` : ""}`));
+  if (r.ous.length && (blockedOus.length && openOus.length)) {
+    parts.push(el("h4", {}, `Blocked in ${blockedOus.length} of ${r.ous.length} org units`),
+      el("ul", {}, ...blockedOus.map((o) => el("li", {}, `${o.ou}${o.from ? ` (${o.from})` : ""}`))));
+  }
+  const gBlock = r.groups.filter((g) => !g.allowed), gOpen = r.groups.filter((g) => g.allowed);
+  if (gBlock.length) parts.push(el("h4", {}, "Blocked by groups"), el("ul", {}, ...gBlock.map((g) => el("li", {}, `${g.name} (${plural(g.members, "student")})`))));
+  if (gOpen.length) parts.push(el("h4", {}, "Opened by groups"), el("ul", {}, ...gOpen.map((g) => el("li", {}, `${g.name} (${plural(g.members, "student")})`))));
+  if (withClass) {
+    parts.push(el("h4", {}, blockedKids.length ? `Blocked for ${blockedKids.length} of ${r.students.length} students in this class` : `Open for all ${r.students.length} students in this class`));
+    if (blockedKids.length) parts.push(el("ul", {}, ...blockedKids.map((s) => el("li", {}, `${shortName(s.email)}: ${s.from || s.why}${s.teacherCanOpen ? "" : " (can't be opened, even by a teacher)"}`))));
+  }
+  if (anyBlock) {
+    const always = !r.school.teacherCanOpen && !r.school.allowed || blockedKids.some((s) => !s.teacherCanOpen);
+    parts.push(el("p", { className: "muted", style: "margin:.4rem 0 0" }, always
+      ? "This site is on the school's Always blocked list, so nobody can open it. Ask the filter admin if you really need it."
+      : "To use it in class, add it to your mode's allowed sites, or say yes when a student asks for it. Ask a filter admin to unblock it for good."));
+  }
+  return el("div", {}, ...parts);
+}
+
 // ---------- screen 3: live class view ----------
 let watching = null; // { id, name, period, students: [emails], devices: [{ id, label, ... }] }
 let zoomEmail = null, zoomTabsKey = "";
@@ -338,6 +394,12 @@ $("rsapply").onclick = () => {
 };
 $("rsstop").onclick = () => { showErr(); wsSend({ type: "rules", classId: watching.id, mode: "off" }); };
 $("editmodes").onclick = () => showView("modes");
+$("livecheckbtn").onclick = () => {
+  const box = $("livecheck");
+  if (box.classList.toggle("hidden")) return;
+  if (box.dataset.cls !== String(watching.id)) { box.dataset.cls = String(watching.id); checkSiteBox(box, watching.id); }
+  box.querySelector("input")?.focus();
+};
 $("mutebtn").onclick = () => cmd("mute", { muted: true });
 $("unmutebtn").onclick = () => cmd("mute", { muted: false });
 
@@ -422,6 +484,7 @@ function watchClass(c) {
   $("livestatus").textContent = ""; $("lockmsg").value = ""; $("annmsg").value = ""; $("lockmsgbtn").textContent = "+ lock message";
   for (const b of boxes) $(b).classList.add("hidden");
   $("historybox").classList.add("hidden");
+  $("livecheck").classList.add("hidden");
   wsSend({ type: "watch", classId: c.id });
   loadRuleSets();
   updateRulesUi();
@@ -682,6 +745,8 @@ async function loadClasses() {
   classes = await api("GET", "/api/classes");
   if (editing && !editing.dirty) editing.node = null; // rebuild with the fresh data unless they're mid-edit
   renderClasses();
+  const ck = classes.map((c) => c.id + classTitle(c)).join("|");
+  if ($("checksite").dataset.key !== ck) { $("checksite").dataset.key = ck; checkSiteBox($("checksite")); }
   if (watching) {
     const c = classes.find((x) => x.id === watching.id);
     if (!c) stopWatching(); else { Object.assign(watching, { students: c.students, devices: c.devices || [], name: c.name, period: c.period }); buildGrid(); }

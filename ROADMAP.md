@@ -128,6 +128,8 @@ Docker:
       it on to the admins. Out of class, or unanswered when class ends, it goes to the admins' queue (Filters →
       Unblock requests): allow for the whole school, for that student only, or deny, one at a time. The student is
       told the answer. Always-blocked sites can't be requested.
+- [x] Teachers' "Check a site" (asked for 2026-12-08): before class, see where the school filter blocks a site (school
+      default, org units, groups, and which students in one of their classes), without private group names or reasons.
 - [ ] Unblock requests: a teacher's yes as a permanent addition to a mode; email or push alerts for the admin queue.
 - [ ] Saved website lists ("scenes") and timed focus sessions.
 - [ ] Class periods / schedule.

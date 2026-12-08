@@ -319,3 +319,12 @@ details summary { cursor: pointer; font-weight: 600; }
 .req .btns { display: flex; gap: .35rem; flex-wrap: wrap; margin-top: .35rem; }
 .req.ask { background: var(--main-soft); border-radius: 10px; padding: .55rem .6rem; border-top: 0; margin-top: .4rem; }
 .req input { width: 100%; margin-top: .35rem; }
+
+/* "Check a site" for teachers */
+.checksite .row { margin: .3rem 0; }
+.checksite input[type=search] { flex: 1; min-width: 14rem; }
+.checksite .verdict { font-weight: 700; margin: .4rem 0 .2rem; }
+.checksite .verdict.ok { color: #0d7a3e; }
+.checksite .verdict.no { color: var(--main); }
+.checksite ul { margin: .2rem 0 .4rem; padding-left: 1.2rem; font-size: .9rem; }
+.checksite h4 { margin: .5rem 0 .1rem; font-size: .9rem; }

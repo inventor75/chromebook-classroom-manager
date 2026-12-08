@@ -519,7 +519,9 @@ const EXT_RANK: Record<ExtensionsMode, number> = { off: 0, report: 1, vpn: 2, al
 /** Builds a student's effective policy, and remembers where each part came from. */
 export function explain(emailRaw: string, now = Date.now()): Explained {
   const email = normEmail(emailRaw);
-  const layers = layersFor(email, now);
+  return explainLayers(email, layersFor(email, now));
+}
+function explainLayers(email: string, layers: Layer[]): Explained {
   let mode: FilterMode = "block";
   let modeFrom = "School default";
   const allow = new Map<string, string>(), block = new Map<string, string>(), hard = new Map<string, string>();
@@ -622,7 +624,7 @@ export function explain(emailRaw: string, now = Date.now()): Explained {
     online,
   };
   const v = createHash("sha256").update(JSON.stringify(core)).digest("hex").slice(0, 12);
-  const { ou, label: lbl } = whereIs(email);
+  const { ou, label: lbl } = email ? whereIs(email) : { ou: null, label: null };
   return {
     email,
     ou,
@@ -690,7 +692,9 @@ export function checkHost(p: CompiledFilter | null, host: unknown, serverHost = 
 
 /** "Test a site": the decision and which layer it came from. */
 export function testSite(email: string, url: string, serverHost = "") {
-  const ex = explain(email);
+  return testExplained(explain(email), url, serverHost);
+}
+function testExplained(ex: Explained, url: string, serverHost = "") {
   let d = decide(ex.policy, url, serverHost);
   let from = d.entry ? ex.sources.always[d.entry] ?? ex.sources.hard[d.entry] ?? ex.sources.allow[d.entry] ?? ex.sources.block[d.entry] : d.why.startsWith("Only allowed") ? ex.sources.mode : d.why.startsWith("Sites opened by number") ? ex.sources.settings.blockIpUrls : undefined;
   let always = !!(d.entry && ex.sources.always[d.entry]);
@@ -843,3 +847,47 @@ export function knownPlaces() {
   return { ous: [...all].sort(([a], [b]) => a.localeCompare(b)).map(([path, n]) => ({ path, n })), labels };
 }
 
+// ---------- "Check a site" for teachers ----------
+/** Hides which private rule blocks a site (stricter groups and student exceptions are only for filter admins). */
+function teacherFrom(from: string | null): string | null {
+  if (!from) return null;
+  if (/Stricter group|exception for this student/.test(from)) return /Looser exception/.test(from) ? "a rule for this student" : "a stricter rule for this student";
+  return from;
+}
+
+/**
+ * Before class: is this site blocked, and where? For a teacher. Checks the school default, every org unit, every
+ * group on its own (stricter groups without their names), and the students of the teacher's class.
+ */
+export function checkForTeacher(url: string, classEmails: string[], serverHost = "", now = Date.now()) {
+  const policies = listPolicies();
+  const def = policies.find((p) => p.scope === "default");
+  const base: Layer = { kind: "default", name: "School default", strict: false, s: def?.settings ?? { mode: "block" } };
+  const test = (layers: Layer[]) => testExplained(explainLayers("", layers), url, serverHost);
+  const school = test([base]);
+  // Every org unit that has students or a policy, with the policies from the top down.
+  const paths = new Set<string>([...knownPlaces().ous.map((o) => o.path), ...policies.filter((p) => p.scope === "ou").map((p) => p.target)]);
+  const ous = [...paths].sort().map((ou) => {
+    const chain = policies.filter((p) => p.scope === "ou" && (p.target === "/" || ou === p.target || ou.startsWith(p.target + "/")))
+      .sort((a, b) => a.target.length - b.target.length).map((p): Layer => ({ kind: "ou", name: p.target, strict: false, s: p.settings }));
+    const t = test([base, ...chain]);
+    return { ou, allowed: t.allowed, why: t.why, from: t.from };
+  });
+  // Groups: only the ones that change the answer for their members.
+  const groups = listGroups(now).map((g) => {
+    const t = test([base, { kind: "group", name: g.name, strict: g.kind === "stricter", s: g.settings }]);
+    return { name: g.kind === "stricter" ? null : g.name, kind: g.kind, members: g.members, allowed: t.allowed };
+  }).filter((g) => g.allowed !== school.allowed);
+  // The teacher's class: each student's real result.
+  const students = classEmails.slice(0, 300).map((email) => {
+    const t = testSite(email, url, serverHost);
+    return { email, allowed: t.allowed, why: t.why, from: teacherFrom(t.from), teacherCanOpen: t.teacherCanOpen };
+  });
+  return {
+    enabled: filteringEnabled(),
+    school: { allowed: school.allowed, why: school.why, from: school.from, teacherCanOpen: school.teacherCanOpen },
+    ous,
+    groups: groups.map(({ name, kind, members, allowed }) => ({ name: name ?? "A stricter group", kind, members, allowed })),
+    students,
+  };
+}

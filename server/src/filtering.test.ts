@@ -158,3 +158,24 @@ test("the Always blocked list beats every allow, and only it stops a teacher", (
   assert.equal(f.testSite("x@s.test", "https://health.example").teacherCanOpen, true);
   f.saveAlwaysBlocked({ sites: [], categories: [] }, A);
 });
+
+test("teachers' Check a site: org units, groups (stricter ones unnamed) and their class, without private reasons", () => {
+  f.setFilteringEnabled(true, A);
+  f.saveAlwaysBlocked({ sites: [], categories: [] }, A);
+  dir("a@s.test", "/Students/Grade 7");
+  dir("b@s.test", "/Students/Grade 8");
+  dir("c@s.test", "/Students/Grade 8");
+  f.savePolicy("ou", "/Students/Grade 8", { block: ["health.test"] }, A);
+  const g = f.saveGroup(null, { name: "October misuse", kind: "stricter", reason: "private reason", settings: { block: ["health.test"] } }, A);
+  f.addMembers(g, { emails: "a@s.test" }, A);
+  const r = f.checkForTeacher("https://health.test/", ["a@s.test", "b@s.test"]);
+  assert.equal(r.school.allowed, true);
+  assert.deepEqual(r.ous.filter((o) => !o.allowed).map((o) => o.ou), ["/Students/Grade 8"]);
+  assert.deepEqual(r.groups.map((x) => [x.name, x.allowed]), [["A stricter group", false]]);
+  assert.deepEqual(r.students.map((s) => [s.email, s.allowed]), [["a@s.test", false], ["b@s.test", false]]);
+  const text = JSON.stringify(r);
+  assert.ok(!text.includes("October misuse") && !text.includes("private reason"));
+  assert.equal(r.students[0].from, "a stricter rule for this student");
+  assert.equal(r.students[1].from, "Org unit /Students/Grade 8");
+  f.setFilteringEnabled(false, A);
+});

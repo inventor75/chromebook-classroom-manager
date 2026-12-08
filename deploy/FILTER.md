@@ -112,3 +112,12 @@ the button, and the server refuses them too.
   note goes to the student. If an org unit or stricter rule still blocks the site for that student, the page says so.
 - The student sees the answer on the block page, or in a message window if the page has been closed. Students can
   have one open request per site, and at most five requests in ten minutes. Requests are kept for a year.
+
+## Check a site (teachers)
+
+Teachers have a **Check a site** box on their classes page, and a **Check a site** button in the live class view.
+They type an address and see whether the school filter blocks it: under the school default, in which org units,
+which groups block or open it, and, when they pick one of their classes, which of their students it is blocked for.
+Stricter groups appear as "A stricter group", without their name, and a student's stricter rule shows only as "a
+stricter rule for this student". The reasons are never shown. The answer comes from the same logic the Chromebooks
+use, online lists included.

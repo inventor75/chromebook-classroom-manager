@@ -1,7 +1,8 @@
 // The Filters page API. Admins and filter admins only (requireFilterAdmin). Every change is written to the filter
 // change log (filtering.ts), and `changed()` tells the server to send connected Chromebooks their new rules.
 import type { FastifyInstance, FastifyReply } from "fastify";
-import { requireFilterAdmin } from "./auth.js";
+import { requireFilterAdmin, requireUser } from "./auth.js";
+import { watchableStudents } from "./db.js";
 import { getConfig } from "./config.js";
 import { searchStudents } from "./students.js";
 import {
@@ -9,6 +10,7 @@ import {
   addMembers,
   alwaysBlocked,
   listSearches,
+  checkForTeacher,
   logFilterChange,
   reportSettings,
   saveReportSettings,
@@ -187,6 +189,26 @@ export function registerFilterRoutes(app: FastifyInstance, hooks: FilterHooks) {
     const host = String((req.query as any).host ?? "").trim().toLowerCase().replace(/^[a-z]+:\/\//, "").replace(/[/:?#].*$/, "").slice(0, 253);
     const ids = enabledOnline().map((l) => l.id);
     return { host, lists: listsContaining(host, ids).map((h) => ({ id: h.id, name: onlineName(h.id), domain: h.domain })) };
+  });
+
+  // "Check a site" for teachers, before class: where the school filter blocks it, and for which of their students.
+  app.get("/api/check-site", { preHandler: requireUser }, async (req, reply) => {
+    const q = req.query as any;
+    const raw = String(q.url ?? "").trim().slice(0, 1000);
+    if (!raw) return reply.code(400).send({ error: "Type a web address." });
+    let emails: string[] = [];
+    if (q.classId) {
+      const list = watchableStudents(req.user!, Number(q.classId));
+      if (!list) return reply.code(404).send({ error: "class not found" });
+      emails = list;
+    }
+    const url = /^[a-z][a-z0-9+.-]*:\/\//i.test(raw) ? raw : "https://" + raw;
+    try {
+      new URL(url);
+    } catch {
+      return reply.code(400).send({ error: "That isn't a web address." });
+    }
+    return { url, ...checkForTeacher(url, emails, serverHost()) };
   });
 
   // Unblock requests waiting on the admins (out of class, or passed on by a teacher), and the decided ones.
