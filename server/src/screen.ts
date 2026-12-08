@@ -1,3 +1,6 @@
+// screen.ts: screen-picture settings. Used by routes.ts (/api/settings/screen) and index.ts (sent inside every
+// {type:"monitor"} message; the extension's capture loop is in extension/background.js).
+//
 // How often, how big and how sharp the pictures of students' screens are. An admin sets this in Settings → Screen
 // pictures. The server hands the numbers to each Chromebook's extension whenever it starts or changes watching, so
 // changing them needs no extension update. Faster, bigger and sharper pictures cost the server (and the school network)

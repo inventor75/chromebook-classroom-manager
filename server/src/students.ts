@@ -1,3 +1,10 @@
+// students.ts: the student picker's data (who teachers can add to a class).
+// Used by index.ts (recordSeenStudent on every Chromebook connection), routes.ts (/api/students, /api/students/groups)
+// and filter-routes.ts (student search on the Filters page). The `grp` label recorded here is also what a filter
+// policy of scope "label" matches (filtering.ts whereIs).
+// Debugging: a student missing from the picker has never connected with the extension (seen_students) and isn't in a
+// synced OU (directory_students). Their label comes from the `group` field of the extension's Google Admin policy.
+
 import { db, normEmail } from "./db.js";
 
 // Where the list of "students teachers can pick from" comes from. There are two sources, and both are optional:

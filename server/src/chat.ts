@@ -2,6 +2,10 @@
 // when the class ends (End class), after a few hours of quiet, or when the server restarts. Every message is ALSO written
 // to the message log (chat_log) that only admins can read and search. That log is pruned after the number of days set in
 // Settings (90 by default); the permanent text archive in archive.ts is never pruned.
+//
+// Live side: index.ts (teacher {type:"chat"/"announce"}, student {type:"chat"/"reply"}, onStudentChat). Admin
+// side: routes.ts /api/chat-log and /api/chat-archive. Extension side: the toolbar pop-up (popup.js) and the
+// message window (announce.js).
 import { db } from "./db.js";
 import { getSetting, setSetting } from "./config.js";
 import { archiveMessage } from "./archive.js";
@@ -15,6 +19,7 @@ export interface ChatMsg {
 const MAX_PER_STUDENT = 100;
 const threads = new Map<string, ChatMsg[]>(); // student email -> messages, oldest first
 
+/** Adds a message to the student's live thread (in memory only; logChat is what keeps a record). */
 export function addChat(email: string, msg: ChatMsg): ChatMsg {
   const list = threads.get(email) ?? [];
   list.push(msg);
@@ -32,6 +37,7 @@ export function awaitingReply(emails: Iterable<string>): string[] {
   return out;
 }
 
+/** Forgets these students' live threads (End class). The log and archive keep their copies. */
 export function clearChat(emails: Iterable<string>) {
   for (const e of emails) threads.delete(e);
 }

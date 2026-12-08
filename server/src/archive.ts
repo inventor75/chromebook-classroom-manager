@@ -1,4 +1,7 @@
-// Permanent text archive of every message between teachers and students.
+// archive.ts: permanent text archive of every message between teachers and students.
+// Written only by chat.ts (logChat); listed and downloaded through routes.ts (/api/chat-log, /api/chat-archive/:name).
+// Debugging: if writing fails (disk full, folder not writable), the server logs "MESSAGE ARCHIVE WRITE FAILED" and
+// Settings -> Message log shows the error (archiveInfo().lastError); the message is still sent and logged in the database.
 //
 // Why: some places (Utah, for example) require that all communication between a teacher and a student is kept so it can
 // be audited. The Message log in Settings is a searchable window of recent messages (90 days by default); this archive is

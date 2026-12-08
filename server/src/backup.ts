@@ -1,3 +1,9 @@
+// backup.ts: the server's own daily database backups. Started from index.ts (startBackupScheduler); Settings ->
+// Backups lists, makes and downloads them through routes.ts (/api/settings/backups). Separate from deploy/backup.mjs,
+// the older stand-alone backup script for systemd installs.
+// Debugging: a failed backup is logged as "backup FAILED: <reason>" and nothing is kept (the .partial file is removed).
+// To restore: stop the server, copy a backup over classroom.db (delete any classroom.db-wal/-shm next to it), start.
+
 import { DatabaseSync } from "node:sqlite";
 import fs from "node:fs";
 import path from "node:path";

@@ -1,3 +1,9 @@
+// extension.ts: what the Settings page tells an admin about installing the Chromebook extension (its ID, update
+// address and the policy JSON to paste into Google Admin). Used only by routes.ts (/api/settings/extension and
+// /api/settings/security). Install guide: deploy/EXTENSION.md and docs/GOOGLE-ADMIN.md.
+// Note: a school CAN still serve its own build at /ext/ (index.ts, extensionDistDir in paths.ts) for testing or
+// self-hosting; then point EXTENSION_ID / EXTENSION_UPDATE_URL at it.
+
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";

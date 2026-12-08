@@ -1,4 +1,8 @@
-// Browsing history of a class, kept ONLY while the class is in session, and only in memory.
+// history.ts: browsing history of a class, kept ONLY while the class is in session, and only in memory.
+//
+// It also owns the idea of a class being "in session", which other features rely on: index.ts uses sessionRunning()
+// to decide whether Chromebooks record history (recomputeHistory), whether an unblock request goes to the teacher
+// (inClassNow), and when a teacher's approvals and unanswered requests end. Used only by index.ts.
 //
 // A class is "in session" from the first time a teacher opens or acts on it until a teacher presses End class (or
 // nobody has touched it for IDLE_LIMIT_MS). While in session, each student's extension reports the pages they open;

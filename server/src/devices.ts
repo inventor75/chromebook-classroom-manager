@@ -1,4 +1,6 @@
-// Chromebooks tied to classes, and the join codes that tie them.
+// devices.ts: Chromebooks tied to classes, and the join codes that tie them.
+// Used by index.ts (recordDevice on connect, onJoin redeems codes, classMembers/visibilityFor widen who a teacher
+// sees) and routes.ts (join-code and device routes). Tables: devices, class_devices, join_codes (migration v5).
 //
 // A class can have two kinds of members:
 //   - students (by email): the class sees that student on whatever Chromebook they use;
@@ -10,6 +12,9 @@
 // (only works on school-managed Chromebooks with the extension force-installed). On an unmanaged test machine the
 // extension uses "local-<random id>" instead, so the feature can be tried without Google Admin.
 // Like the student email, the device ID is reported by the extension and trusted because it comes with the student key.
+//
+// Debugging: "This Chromebook can't be identified" when redeeming a Chromebook code means the extension sent no
+// device ID (not a managed Chromebook, or the extension isn't force-installed so deviceAttributes is unavailable).
 import { randomInt } from "node:crypto";
 import { db, normEmail, type User } from "./db.js";
 
@@ -44,6 +49,7 @@ interface DeviceRow {
   last_seen: number;
 }
 
+/** Database row -> what the dashboard shows. The label prefers a teacher's name, then what Google Admin knows. */
 function toInfo(r: DeviceRow): DeviceInfo {
   const label =
     r.name ||
@@ -86,11 +92,13 @@ export function classDevices(classId: number): DeviceInfo[] {
   return rows.map(toInfo).sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true, sensitivity: "base" }));
 }
 
+/** Just the device IDs tied to a class (index.ts uses these to find who is on them right now). */
 export function classDeviceIds(classId: number): Set<string> {
   const rows = db.prepare("SELECT device_id AS d FROM class_devices WHERE class_id = ?").all(classId) as { d: string }[];
   return new Set(rows.map((r) => r.d));
 }
 
+/** Classes a Chromebook is tied to (so whoever signs in on it is part of those classes). */
 export function classIdsForDevice(id: string): number[] {
   if (!id) return [];
   const rows = db.prepare("SELECT class_id AS c FROM class_devices WHERE device_id = ?").all(id) as { c: number }[];

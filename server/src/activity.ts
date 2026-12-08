@@ -2,6 +2,12 @@
 // closed tabs, ended classes), admins' account and settings changes, and students reaching a blocked site.
 // Admins read all of it on the Settings page; a teacher can read entries about their own classes and their own
 // actions. Entries older than ACTIVITY_KEEP_DAYS (default 180) are removed once a day.
+//
+// Written from index.ts (live classroom actions) and routes.ts (accounts, classes, settings); read through
+// GET /api/activity (routes.ts). Table activity_log (migration v4). Not the same as the Filters page's change log
+// (filter_log, filtering.ts) or the message log (chat.ts).
+// Adding a new kind of entry: add its name to ActivityAction below AND a wording for it in the dashboard
+// (server/public/app.js), or the page shows the raw name.
 import { db, type User } from "./db.js";
 import { getConfig } from "./config.js";
 
@@ -108,6 +114,7 @@ export function listActivity(
     .all(...args) as unknown as ActivityEntry[];
 }
 
+/** How many days entries are kept (ACTIVITY_KEEP_DAYS, environment or saved config; at least 1). */
 export const activityKeepDays = () => Math.max(1, Number(getConfig("ACTIVITY_KEEP_DAYS", "180")) || 180);
 
 /** Deletes entries older than the keep period. Returns how many were removed. */
@@ -116,6 +123,7 @@ export function pruneActivity(now = Date.now()) {
   return Number(r.changes);
 }
 
+/** Prunes 2 minutes after startup, then once a day. Called from index.ts. */
 export function startActivityPruning() {
   const run = () => {
     try {

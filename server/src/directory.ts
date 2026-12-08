@@ -1,3 +1,13 @@
+// directory.ts: optional Google directory sync (students and teachers from Google Workspace org units).
+// Used by routes.ts (/api/directory/*: Settings -> Google directory, and the class builder's OU browser) and index.ts
+// (starts the hourly scheduler). Results go into directory_students (students; never deleted, only deactivated) and
+// users (teachers). The students' OU paths are what the web filter's org-unit policies match (filtering.ts whereIs).
+// Admin guide: deploy/DIRECTORY.md.
+//
+// Debugging: every Google error is passed on as "Google: <message>" (gget below) and the last result is saved as
+// directory_status (settings table), shown in Settings. Typical causes: domain-wide delegation not granted for the two
+// scopes below, DIRECTORY_ADMIN_EMAIL not a Google admin, or the wrong OU paths selected.
+
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { JWT } from "google-auth-library";
@@ -84,6 +94,7 @@ export function removeServiceAccountKey() {
   client = null;
 }
 
+// The Google API client, kept between calls and rebuilt when the key file or the admin email changes.
 let client: { file: string; mtime: number; subject: string; jwt: JWT } | null = null;
 function getClient(): JWT {
   if (!directoryConfigured()) throw new Error("Directory sync isn't set up yet: upload the Google key and enter the admin email in Settings.");
@@ -98,6 +109,7 @@ function getClient(): JWT {
   return client.jwt;
 }
 
+/** GET from the Directory API; any failure becomes a readable "Google: ..." error. */
 async function gget<T>(path: string, params: Record<string, string>): Promise<T> {
   try {
     const r = await getClient().request<T>({ url: `${API}${path}`, params });
@@ -114,6 +126,7 @@ export interface Ou {
   parent: string;
 }
 
+/** Every org unit in the school's Google Workspace, sorted by path (for the OU picker in Settings). */
 export async function listOus(): Promise<Ou[]> {
   const d = await gget<{ organizationUnits?: any[] }>("/customer/my_customer/orgunits", { type: "all" });
   return (d.organizationUnits ?? [])
@@ -177,6 +190,7 @@ interface GUser {
   ou: string;
 }
 
+/** Active users directly in one OU (not its sub-OUs), following Google's paging 500 at a time. */
 async function usersInOu(path: string): Promise<GUser[]> {
   const out: GUser[] = [];
   let pageToken: string | undefined;
