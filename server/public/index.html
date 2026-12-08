@@ -495,6 +495,20 @@
                 <p class="muted">One list per heading in [brackets], one word or phrase per line.</p>
                 <div class="savebar"><button id="consave" class="primary">Save</button><span id="conmsg" class="muted"></span></div>
                 <div class="part">
+                  <h3 style="margin-top:0">Imported lists</h3>
+                  <p class="muted">Add word lists from other sources. A list from a <b>web address</b> is downloaded again every night at about 3 AM;
+                    a pasted or uploaded list stays as it is. Its words are added under the heading you pick (a new heading makes a new list).
+                    One word or phrase per line; for a CSV file the first column is used. Read a list before adding it: everyday words
+                    in a big list (like "ice" in drug slang) will flag ordinary searches. Needs extension 0.16.0 for lists over 300 words.</p>
+                  <div id="consources"></div>
+                  <div class="row"><input id="csname" placeholder="Name (where it comes from)" maxlength="80" style="flex:1;min-width:12rem">
+                    <input id="cscat" placeholder="List heading" maxlength="40" list="cscats" style="width:12rem"><datalist id="cscats"></datalist></div>
+                  <div class="row"><input id="csurl" type="url" placeholder="https://… web address of a text or CSV file (or paste below)" style="flex:1;min-width:16rem">
+                    <label class="small">or a file <input id="csfile" type="file" accept=".txt,.csv,text/plain,text/csv"></label></div>
+                  <textarea id="cstext" rows="4" placeholder="…or paste words here, one per line" style="font-family:monospace"></textarea>
+                  <div class="savebar"><button id="csadd" class="solid">Add list</button><span id="csmsg" class="muted"></span></div>
+                </div>
+                <div class="part">
                   <div class="row" style="margin:0"><h3 style="margin:0">Log</h3><span style="flex:1"></span><button id="conlog" type="button" class="small">Show the log</button></div>
                   <div class="scrollbox" style="margin-top:.5rem"><table class="list"><thead><tr><th>When</th><th>Student</th><th>Class</th><th>List</th><th>Matched</th><th>Page</th></tr></thead>
                     <tbody id="conlist"></tbody></table></div>
@@ -766,7 +780,7 @@
       <button id="reqfold" type="button" class="ghost small">Hide</button></div>
     <div id="reqbody"></div>
   </aside>
-  <script src="/app.js?v=16"></script>
+  <script src="/app.js?v=17"></script>
   <script src="/filters.js?v=3"></script>
 </body>
 </html>

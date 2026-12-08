@@ -30,7 +30,7 @@ import { checkSecuritySettings, deviceIdOfKey, forgetDeviceKey, listDeviceKeys, 
 import { chatLogDays, listChatLog, saveChatLogDays } from "./chat.js";
 import { archiveInfo, archivePath } from "./archive.js";
 import { SCREEN_PRESETS, saveScreenSettings, screenSettings } from "./screen.js";
-import { concerningSettings, listConcerning, saveConcerningSettings } from "./concerning.js";
+import { SourceError, addSource, concerningSettings, deleteSource, listConcerning, listSources, refreshSource, saveConcerningSettings, sourceWords } from "./concerning.js";
 import { activityKeepDays, listActivity, logActivity } from "./activity.js";
 import {
   directoryAdminEmail,
@@ -707,6 +707,37 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
   app.get("/api/concerning", { preHandler: requireAdmin }, async (req) => {
     const q = (req.query ?? {}) as any;
     return listConcerning({ limit: Number(q.limit) || 100, before: Number(q.before) || undefined, email: q.email ? normEmail(String(q.email)) : undefined });
+  });
+
+  // Imported word lists for the safety alerts (from a web address, refreshed nightly, or pasted / uploaded once).
+  app.get("/api/settings/concerning/sources", { preHandler: requireAdmin }, async () => listSources());
+  app.get("/api/settings/concerning/sources/:id", { preHandler: requireAdmin }, async (req, reply) => {
+    const words = sourceWords(Number((req.params as any).id));
+    return words ? { words } : reply.code(404).send({ error: "No such list." });
+  });
+  app.post("/api/settings/concerning/sources", { preHandler: requireAdmin, bodyLimit: 3 * 1024 * 1024 }, async (req, reply) => {
+    try {
+      const src = await addSource(req.body, req.user!.email);
+      live.concerningChanged();
+      logActivity({ actor: req.user!.email, action: "settings", target: "Safety alert lists", detail: `added "${src.name}" to ${src.category} (${src.count} words)` });
+      return src;
+    } catch (e) {
+      if (e instanceof SourceError) return reply.code(400).send({ error: e.message });
+      throw e;
+    }
+  });
+  app.post("/api/settings/concerning/sources/:id/refresh", { preHandler: requireAdmin }, async (req) => {
+    await refreshSource(Number((req.params as any).id));
+    live.concerningChanged();
+    return listSources();
+  });
+  app.delete("/api/settings/concerning/sources/:id", { preHandler: requireAdmin }, async (req, reply) => {
+    const id = Number((req.params as any).id);
+    const name = listSources().find((x) => x.id === id)?.name;
+    if (!deleteSource(id)) return reply.code(404).send({ error: "No such list." });
+    live.concerningChanged();
+    logActivity({ actor: req.user!.email, action: "settings", target: "Safety alert lists", detail: `removed "${name}"` });
+    return { ok: true };
   });
 
   // Database backups (made daily by the server itself; see backup.ts).

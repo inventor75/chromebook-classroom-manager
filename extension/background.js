@@ -505,9 +505,9 @@ const normText = (t) => " " + String(t || "").toLowerCase().replace(/[^\p{L}\p{N
 function setConcerning(msg) {
   concern = {
     enabled: msg.enabled === true, titles: msg.titles === true,
-    lists: (Array.isArray(msg.lists) ? msg.lists : []).slice(0, 12).map((l) => ({
+    lists: (Array.isArray(msg.lists) ? msg.lists : []).slice(0, 20).map((l) => ({
       cat: String(l.cat).slice(0, 40),
-      words: (Array.isArray(l.words) ? l.words : []).slice(0, 300).map((w) => ({ w: String(w), n: normText(w) })),
+      words: (Array.isArray(l.words) ? l.words : []).slice(0, 5000).map((w) => ({ w: String(w), n: normText(w) })),
     })),
   };
   chrome.storage.session.set({ concern });

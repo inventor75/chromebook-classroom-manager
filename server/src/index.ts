@@ -36,7 +36,7 @@ import { startBackupScheduler } from "./backup.js";
 import { normSites } from "./rulesets.js";
 import { checkDeviceKey, deviceKeysOn, enrollDevice, enrollmentOpen, looksLikeDeviceKey, verifyGoogleToken, verifyMode } from "./security.js";
 import { endSession, pruneSessions, readHistory, recordNav, runningSessions, sessionRunning, touchSession } from "./history.js";
-import { concerningSettings, logConcerning, pruneConcerning, rulesForExtension } from "./concerning.js";
+import { concerningSettings, logConcerning, pruneConcerning, rulesForExtension, startSourceScheduler } from "./concerning.js";
 import { describeStudents, logActivity, startActivityPruning } from "./activity.js";
 import {
   classDeviceIds,
@@ -785,6 +785,8 @@ function recomputeFilters() {
 setInterval(recomputeFilters, 60_000).unref();
 // Online block lists: downloaded when switched on, refreshed every night; students get the new version afterwards.
 startOnlineListScheduler(recomputeFilters);
+// Imported safety-alert word lists: downloaded again every night.
+startSourceScheduler(() => sendConcerningRules());
 
 /**
  * The extension asks about sites it hasn't seen yet ({type:"check", hosts:[...]}), when the student's policy uses

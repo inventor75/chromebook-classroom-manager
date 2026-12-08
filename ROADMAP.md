@@ -131,6 +131,9 @@ Docker:
 - [x] Teachers' "Check a site" (asked for 2026-12-08): before class, see where the school filter blocks a site (school
       default, org units, groups, and which students in one of their classes), without private group names or reasons.
 - [ ] Unblock requests: a teacher's yes as a permanent addition to a mode; email or push alerts for the admin queue.
+- [x] Safety alerts: imported word lists (asked for 2026-12-08, extension 0.16.0). Admins add lists from a web
+      address (downloaded again nightly) or a pasted/uploaded file, each under a list heading; up to 5,000 words a heading.
+- [ ] Safety alerts: a local AI that reads searches for meaning instead of exact words (future; needs stronger hardware).
 - [ ] Saved website lists ("scenes") and timed focus sessions.
 - [ ] Class periods / schedule.
 - [ ] Optional: list every Chromebook the server knows (Settings), and import names/rooms from Google Admin.

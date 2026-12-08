@@ -1526,8 +1526,56 @@ async function loadConcerningSettings() {
   $("conon").checked = c.enabled; $("contitles").checked = c.includeTitles; $("condays").value = c.retentionDays;
   $("conterms").value = termsToText(c.terms);
   setDot("sec-concerning", c.enabled); setupState("sec-concerning", c.enabled);
+  $("cscats").replaceChildren(...Object.keys(c.terms).map((k) => el("option", { value: k })));
+  await loadConcernSources();
   dirty = false;
 }
+// Imported word lists (see concerning.ts)
+async function loadConcernSources() {
+  const list = await api("GET", "/api/settings/concerning/sources");
+  if (!list.length) return $("consources").replaceChildren(el("p", { className: "muted" }, "No imported lists yet."));
+  $("consources").replaceChildren(el("table", { className: "list" },
+    el("thead", {}, el("tr", {}, ...["List", "Heading", "Words", "From", ""].map((h) => el("th", {}, h)))),
+    el("tbody", {}, ...list.map((x) => {
+      const view = el("button", { className: "small", textContent: "View" });
+      view.onclick = async () => {
+        try { const r = await api("GET", `/api/settings/concerning/sources/${x.id}`); alert(`${x.name} (${r.words.length} words):\n\n${r.words.slice(0, 400).join(", ")}${r.words.length > 400 ? " …" : ""}`); }
+        catch (e) { showErr(e); }
+      };
+      const again = x.url ? el("button", { className: "small", textContent: "Refresh now" }) : null;
+      if (again) again.onclick = async () => { again.disabled = true; try { await api("POST", `/api/settings/concerning/sources/${x.id}/refresh`); await loadConcernSources(); } catch (e) { showErr(e); } };
+      const del = el("button", { className: "quiet small", textContent: "Remove" });
+      del.onclick = async () => {
+        if (!confirm(`Remove ${x.name}? Its words stop being checked.`)) return;
+        try { await api("DELETE", `/api/settings/concerning/sources/${x.id}`); await loadConcernSources(); } catch (e) { showErr(e); }
+      };
+      const from = x.url
+        ? el("span", {}, el("a", { href: x.url, target: "_blank", rel: "noopener", textContent: new URL(x.url).hostname }),
+          x.updatedAt ? ` · updated ${new Date(x.updatedAt).toLocaleDateString()}` : "",
+          x.status === "error" ? el("span", { className: "err" }, ` · last download failed: ${x.error}`) : "")
+        : "Pasted or uploaded";
+      return el("tr", {}, el("td", {}, el("b", {}, x.name)), el("td", {}, x.category), el("td", {}, String(x.count)), el("td", {}, from),
+        el("td", { className: "actions" }, view, again, del));
+    }))));
+}
+$("csfile").onchange = async () => {
+  const f = $("csfile").files[0];
+  if (!f) return;
+  if (f.size > 2_000_000) { $("csfile").value = ""; return failed("csmsg", new Error("That file is too big (2 MB at most).")); }
+  $("cstext").value = await f.text();
+  if (!$("csname").value) $("csname").value = f.name.replace(/\.[a-z]+$/i, "");
+};
+$("csadd").onclick = async () => {
+  $("csadd").disabled = true;
+  try {
+    const src = await api("POST", "/api/settings/concerning/sources", { name: $("csname").value, category: $("cscat").value, url: $("csurl").value, text: $("cstext").value });
+    for (const id of ["csname", "cscat", "csurl", "cstext", "csfile"]) $(id).value = "";
+    await loadConcernSources();
+    if (src.status === "error") failed("csmsg", new Error(`Added, but the download failed: ${src.error}`));
+    else saved("csmsg", `Added ${src.count} words to ${src.category}.`);
+  } catch (err) { failed("csmsg", err); }
+  $("csadd").disabled = false;
+};
 $("consave").onclick = async () => {
   try {
     await api("PUT", "/api/settings/concerning", { enabled: $("conon").checked, includeTitles: $("contitles").checked,

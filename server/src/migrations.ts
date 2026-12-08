@@ -440,4 +440,27 @@ CREATE INDEX idx_unblock_email ON unblock_requests (email, at);
 `);
     },
   },
+  {
+    version: 13,
+    name: "Safety alerts: imported word lists",
+    // Word lists an admin imports for the safety alerts (concerning.ts), from a web address (refreshed every night) or
+    // pasted / uploaded once. Each adds its words to one list heading ("Self-harm", "Drugs"...).
+    up: (db) => {
+      db.exec(`
+CREATE TABLE concerning_sources (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  name       TEXT NOT NULL,
+  category   TEXT NOT NULL,
+  url        TEXT NOT NULL DEFAULT '',
+  terms      TEXT NOT NULL DEFAULT '[]',
+  count      INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER,
+  status     TEXT NOT NULL DEFAULT 'ok',
+  error      TEXT NOT NULL DEFAULT '',
+  created_by TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL
+);
+`);
+    },
+  },
 ];
