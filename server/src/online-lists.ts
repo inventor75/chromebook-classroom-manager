@@ -1,3 +1,7 @@
+// online-lists.ts: online block lists (download, storage, lookup).
+// Used by filtering.ts (names, enabled check, lookups for decide/checkHost), filter-routes.ts (Filters -> Online
+// lists) and index.ts (starts the nightly scheduler and re-sends policies after a refresh).
+//
 // Online block lists: big, maintained category lists the server downloads by itself and refreshes every night, so a
 // school isn't limited to the short hand-made lists in filter-categories.ts.
 //
@@ -14,6 +18,22 @@
 //   - HaGeZi DNS blocklists: GPL-3.0. https://github.com/hagezi/dns-blocklists
 //   - StevenBlack unified hosts (category extensions): MIT, built from sources with their own licenses.
 //     https://github.com/StevenBlack/hosts
+//
+// Storage (tables online_lists and online_list_domains):
+//   - online_lists has one row per list a school has ever switched on: its id, catalog key, enabled flag, site count,
+//     status ("waiting", "downloading", "ok", "error", "off"), last error, and `gen` (which copy is current).
+//   - online_list_domains holds (domain, list_id, gen). A refresh writes the new copy under gen+1, switches the list's
+//     gen over in one update, then deletes the old copy. Lookups join on l.gen = d.gen, so they always see one
+//     complete copy, never a half-written one.
+//   - onlineGens() puts "id.gen" into each student's policy, so the policy version changes after a refresh and every
+//     Chromebook forgets the answers it learned from the old copy.
+//
+// Debugging:
+//   - A list stuck on "error": the message is in online_lists.error (and on the Filters page). The scheduler retries
+//     an hour later; "Refresh" on the page retries now. Check the server can reach the list's URL (CATALOG below).
+//   - "Is this site on a list?": Filters -> Online lists -> lookup (GET /api/filter/online/lookup) uses
+//     listsContaining() below, the same lookup the Chromebooks' checks use.
+//   - Memory: a UT1 .tar.gz is unpacked in memory (up to 512 MB allowed by gunzipSync below).
 import { gunzipSync } from "node:zlib";
 import { db } from "./db.js";
 
@@ -34,6 +54,7 @@ export const SOURCES: Record<CatalogEntry["source"], { license: string; licenseU
     home: "https://github.com/StevenBlack/hosts", credit: "StevenBlack unified hosts" },
 };
 
+// Helpers that build a catalog entry (its download URL and file format) for each source.
 const ut1 = (cat: string, name: string, description: string): CatalogEntry => ({
   key: `ut1:${cat}`, source: "UT1", name, description, url: `https://dsi.ut-capitole.fr/blacklists/download/${cat}.tar.gz`, format: "ut1-tar",
 });
@@ -74,6 +95,7 @@ export const CATALOG: CatalogEntry[] = [
 ];
 
 // ---------- parsing ----------
+// Turns a downloaded file into a clean list of unique domains. Tested in online-lists.test.ts.
 const DOMAIN = /^(?=.{3,253}$)([a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9])?\.)+[a-z0-9-]{2,63}$/;
 const IGNORE = new Set(["localhost", "localhost.localdomain", "local", "broadcasthost", "ip6-localhost", "ip6-loopback", "0.0.0.0"]);
 
@@ -87,6 +109,7 @@ export function parseLine(raw: string): string | null {
   if (IGNORE.has(s) || /^\d+(\.\d+){3}$/.test(s)) return null;
   return DOMAIN.test(s) ? s : null;
 }
+/** Every domain in a text file (one entry per line), without duplicates. */
 export function parseText(text: string): string[] {
   const out = new Set<string>();
   for (const line of text.split(/\r?\n/)) {
@@ -96,7 +119,11 @@ export function parseText(text: string): string[] {
   return [...out];
 }
 
-/** The "domains" files inside a .tar archive (UT1 ships <category>/domains and <category>/urls). */
+/**
+ * The "domains" files inside a .tar archive (UT1 ships <category>/domains and <category>/urls).
+ * A minimal tar reader (512-byte headers; name at 0, size in octal at 124, type flag at 156, ustar prefix at 345),
+ * so no extra dependency is needed.
+ */
 export function domainsFilesInTar(tar: Buffer): string[] {
   const out: string[] = [];
   let off = 0;
@@ -114,6 +141,7 @@ export function domainsFilesInTar(tar: Buffer): string[] {
   return out;
 }
 
+/** Parses a downloaded body by the catalog entry's format (gzip is detected by its magic bytes 1f 8b). */
 export function parseDownload(entry: Pick<CatalogEntry, "format">, body: Buffer): string[] {
   if (entry.format === "ut1-tar") {
     const tar = body[0] === 0x1f && body[1] === 0x8b ? gunzipSync(body, { maxOutputLength: 512 * 1024 * 1024 }) : body;
@@ -148,12 +176,14 @@ export function listOnline(): (OnlineList | (Omit<OnlineList, "id"> & { id: null
 export function enabledOnline() {
   return listOnline().filter((l): l is OnlineList => l.enabled && l.id !== null);
 }
+/** A list's display name by id (falls back to "Online list N" if its catalog entry is gone). */
 export const onlineName = (id: number) => {
   const r = db.prepare("SELECT key FROM online_lists WHERE id = ?").get(id) as { key: string } | undefined;
   return CATALOG.find((c) => c.key === r?.key)?.name ?? `Online list ${id}`;
 };
 export const onlineEnabled = (id: number) => !!db.prepare("SELECT 1 FROM online_lists WHERE id = ? AND enabled = 1").get(id);
 
+/** Switches a catalog list on or off for this school and returns its id (made on first use). Doesn't download. */
 export function setOnlineEnabled(key: string, on: boolean): number {
   if (!CATALOG.some((c) => c.key === key)) throw new Error("No such list.");
   db.prepare(
@@ -202,7 +232,7 @@ export async function storeDomains(id: number, domains: string[], now = Date.now
 }
 
 /** Downloads one list and stores it. Errors are kept on the list (shown on the Filters page); the old copy stays. */
-const busy = new Set<number>();
+const busy = new Set<number>(); // lists being downloaded right now (a second refresh of the same list is skipped)
 export async function refreshList(id: number, fetchImpl: typeof fetch = fetch): Promise<void> {
   if (busy.has(id)) return;
   busy.add(id);
@@ -242,8 +272,12 @@ export async function refreshAll(): Promise<void> {
   }
 }
 
-/** Nightly at about 2 AM server time, plus a first download of lists that were switched on but never fetched. */
-const tried = new Map<number, number>();
+/**
+ * Nightly at about 2 AM server time, plus a first download of lists that were switched on but never fetched.
+ * Checks every 10 minutes (first check 30 s after startup). "Server time" is the container's time zone: in Docker
+ * that is UTC unless TZ is set, so 2 AM may not be 2 AM at the school.
+ */
+const tried = new Map<number, number>(); // list id -> when the scheduler last tried it (in memory)
 export function startOnlineListScheduler(onChange: () => void) {
   const tick = async () => {
     const now = new Date();

@@ -1,3 +1,8 @@
+// filter-categories.ts: the built-in site categories (pure data, no logic).
+// Used by filtering.ts (category keys a layer can block, expanded into sites in explainLayers) and filter-routes.ts
+// (shows a list's sites). The `key` of each category is stored in saved policies, so never rename a key; change
+// `name` instead. The "bypass" list is the starting content of the Always blocked list (deploy/FILTER.md).
+//
 // Built-in starter lists for the web filter. They are deliberately short and hand-checked: well-known sites only, so
 // they are a sensible start rather than a complete filter. A school adds its own lists on the Filters page (paste a
 // few thousand sites from any blocklist it trusts). Each entry covers its subdomains ("youtube.com" covers

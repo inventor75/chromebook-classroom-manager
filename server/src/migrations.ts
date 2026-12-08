@@ -1,3 +1,27 @@
+// migrations.ts: every table of the database, as a numbered list of upgrades (run by migrate.ts from db.ts).
+//
+// Where each table is created, and which module owns it:
+//   v1  users, sessions (auth.ts, accounts.ts), classes, class_students (db.ts, routes.ts), settings (config.ts),
+//       directory_students (directory.ts)
+//   v2  users: local-account columns (accounts.ts)
+//   v3  seen_students (students.ts)                 v4  activity_log (activity.ts)
+//   v5  devices, class_devices, join_codes (devices.ts)
+//   v6  rule_sets (rulesets.ts)                     v7  rule_sets: options + "open" mode
+//   v8  device_tokens (security.ts), concerning_log (concerning.ts)
+//   v9  chat_log (chat.ts)
+//   v10 web filter: users gains the "filter" role; filter_policies, filter_groups, filter_group_members,
+//       filter_students, filter_lists, filter_log, filter_events, filter_visits, filter_searches (filtering.ts)
+//   v11 online_lists, online_list_domains (online-lists.ts)
+//   v12 unblock_requests (unblock.ts)
+//   v13 concerning_sources (concerning.ts, imported safety-alert word lists)
+//
+// Note on comments inside old migrations: they describe the database as it was when that migration shipped. For
+// example v2 says a local username never contains "@"; today local accounts use an email address as the username
+// (password.ts, checkUsername). The current truth is in the code that uses the tables.
+//
+// Adding a table or column: append { version: N+1, name, up } at the end, run the tests (migrate.test.ts checks the
+// numbering), and update the list above.
+
 import type { Migration } from "./migrate.js";
 
 /**

@@ -1,3 +1,6 @@
+// filtering.ts: the school web filter's rules engine (no HTTP here; the Filters page API is filter-routes.ts).
+// User-facing description of everything below: deploy/FILTER.md.
+//
 // School web filter. Always on for every student (when an admin has switched filtering on), whether or not a class is
 // running, and separate from a teacher's class modes (rulesets.ts), which sit on top of it.
 //
@@ -17,9 +20,35 @@
 // The one exception is the school's "Always blocked" list, which nothing opens, not even a teacher.
 //
 // The server turns the layers into one compiled policy (compileFor) and sends it to the student's extension, which
-// installs it as persistent Chrome network rules (extension/background.js). Online block lists (online-lists.ts) are
-// too big to send, so the policy only names them; the extension asks the server about each new site (checkHost). The same matching logic runs here for
-// "Test a site" on the Filters page (decide), so what the page says is what the Chromebook does.
+// installs it as persistent Chrome network rules (buildFilterRules in extension/filter.js, which background.js
+// loads). Online block lists (online-lists.ts) are too big to send, so the policy only names them; the extension asks
+// the server about each new site (checkHost). The same matching logic runs here for "Test a site" on the Filters
+// page (decide), so what the page says is what the Chromebook does.
+//
+// MAP OF THIS FILE
+//   Types                        FilterLayer (one layer's settings), CompiledFilter (what a Chromebook gets)
+//   on/off, Always blocked       filteringEnabled, alwaysBlocked/saveAlwaysBlocked   (settings filter.enabled/.always)
+//   Change log                   logFilterChange/listFilterLog                        (table filter_log, kept 1 year)
+//   Policies                     school default / OU / label                          (table filter_policies)
+//   Groups + members             looser/stricter groups                               (filter_groups, filter_group_members)
+//   Student exceptions           one per student, with a reason and optional end date (filter_students)
+//   School's own lists           pasted site lists, used as categories "list:<id>"     (filter_lists)
+//   Matching                     entryCovers, decide                 <- keep in step with extension/filter.js
+//   Building a policy            layersFor -> explainLayers -> compileFor (+ `v` version hash)
+//   Online lists                 onlineVerdict, checkHost            (asks online-lists.ts)
+//   Test a site                  testSite / testExplained
+//   Records                      filter events (blocked tries, bypass attempts), visits, searches, pruning
+//   Teachers                     restrictedAmong (the "Stricter filter" mark), checkForTeacher ("Check a site")
+//
+// DEBUGGING
+//   - "Why is X blocked for this student?": Filters -> Students -> Test a site calls testSite(), which reports the
+//     rule and the layer it came from. explain(email) returns the full policy and the source of every entry.
+//   - A Chromebook is "not on the current rules": compare its filterV with compileFor(email).v (Filters -> Overview).
+//     `v` is a hash of the whole compiled policy, so ANY change (even report settings) gives a new version.
+//   - If decide() and the Chromebook disagree, the two matching implementations have drifted apart: decide() here
+//     and buildFilterRules()/filterBlocks() in extension/filter.js must apply the same steps in the same order.
+//   - Policies change every minute on their own when an exception or group membership reaches its end date
+//     (index.ts re-runs recomputeFilters every 60 s).
 import { createHash } from "node:crypto";
 import { db, normEmail } from "./db.js";
 import { getSetting, setSetting } from "./config.js";
@@ -88,18 +117,21 @@ export interface Explained {
   categories: { key: string; name: string; hard: boolean; from: string }[];
 }
 
+// Allowed values, used by cleanLayer to drop anything else that arrives from the browser or an old database row.
 const MODES: FilterMode[] = ["block", "allowOnly"];
 const YT: YoutubeMode[] = ["off", "moderate", "strict"];
 const EXT: ExtensionsMode[] = ["off", "report", "vpn", "all"];
 const SETTINGS = ["safeSearch", "youtube", "blockIpUrls", "blockDataUrls", "closeIncognito", "extensions"] as const;
 const MAX_SITES = 2000;
 
+/** A problem the filter admin can fix (bad input, missing item). filter-routes.ts turns it into an HTTP error. */
 export class FilterError extends Error {
   constructor(message: string, public status = 400) {
     super(message);
   }
 }
 
+/** Settings are stored as JSON text; a damaged value reads as {} instead of crashing the filter. */
 const parse = (s: string | null | undefined): any => {
   try {
     return JSON.parse(s || "{}");
@@ -109,6 +141,7 @@ const parse = (s: string | null | undefined): any => {
 };
 const cut = (s: unknown, max: number) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 
+/** "online:7" -> 7; any other key -> null. */
 const onlineId = (key: string) => {
   const m = /^online:(\d+)$/.exec(key);
   return m ? Number(m[1]) : null;
@@ -173,6 +206,7 @@ export function saveAlwaysBlocked(b: any, actor: string): AlwaysBlocked {
 }
 
 // ---------- change log ----------
+// Every change made on the Filters page, shown under Records -> Change log. Separate from the general activity log.
 export function logFilterChange(actor: string, action: string, target = "", detail = "") {
   try {
     db.prepare("INSERT INTO filter_log (at, actor, action, target, detail) VALUES (?, ?, ?, ?, ?)").run(
@@ -187,6 +221,8 @@ export function listFilterLog(before?: number, limit = 100) {
 }
 
 // ---------- policies (school default, OU, label) ----------
+// One row per place: scope "default" (target ""), "ou" (target = OU path) or "label" (target = the `group` label
+// from the extension's Google Admin policy, see students.ts). The (scope, target) pair is unique.
 export interface PolicyRow { id: number; scope: "default" | "ou" | "label"; target: string; settings: FilterLayer; updatedAt: number; updatedBy: string }
 const toPolicy = (r: any): PolicyRow => ({ id: r.id, scope: r.scope, target: r.target, settings: cleanLayer(parse(r.settings)), updatedAt: r.updated_at, updatedBy: r.updated_by });
 
@@ -200,6 +236,7 @@ export function cleanOuPath(p: unknown): string {
   return s.slice(0, 300);
 }
 
+/** Creates or replaces the policy for one place (insert-or-update on scope+target). Returns its id. */
 export function savePolicy(scope: unknown, target: unknown, settings: unknown, actor: string): number {
   if (scope !== "default" && scope !== "ou" && scope !== "label") throw new FilterError("Choose the school default, an org unit or a policy label.");
   const t = scope === "default" ? "" : scope === "ou" ? cleanOuPath(target) : cut(target, 100);
@@ -227,6 +264,8 @@ export function deletePolicy(id: number, actor: string) {
 }
 
 // ---------- groups ----------
+// A group is a named layer that applies to its members. Membership can have an end date (expires_at); expired
+// members are simply ignored by every query (they are not deleted).
 export interface GroupRow { id: number; name: string; kind: Kind; reason: string; settings: FilterLayer; members: number; updatedAt: number; updatedBy: string }
 const toGroup = (r: any): GroupRow => ({
   id: r.id, name: r.name, kind: r.kind, reason: r.reason, settings: cleanLayer(parse(r.settings)), members: r.members ?? 0,
@@ -322,6 +361,8 @@ export function removeMember(id: number, email: string, actor: string) {
 }
 
 // ---------- per-student exceptions ----------
+// At most one per student (the email is the key), Looser or Stricter, with a required reason. Also written by
+// unblock.ts when an admin answers "Allow for this student only" (it adds the site to a looser exception).
 export interface StudentException { email: string; kind: Kind; reason: string; settings: FilterLayer; expiresAt: number | null; updatedAt: number; updatedBy: string }
 const toException = (r: any): StudentException => ({
   email: r.email, kind: r.kind, reason: r.reason, settings: cleanLayer(parse(r.settings)), expiresAt: r.expires_at, updatedAt: r.updated_at, updatedBy: r.updated_by,
@@ -349,6 +390,8 @@ export function deleteException(email: string, actor: string) {
 }
 
 // ---------- the school's own lists ----------
+// Pasted site lists (up to 20,000 sites, stored as a JSON array). They show up as categories "list:<id>" that any
+// layer can block. Not the same as online lists (online-lists.ts), which are downloaded and never sent whole.
 export function listLists() {
   return (db.prepare("SELECT id, name, description, sites, updated_at FROM filter_lists ORDER BY name COLLATE NOCASE").all() as any[]).map((r) => ({
     id: r.id, key: `list:${r.id}`, name: r.name, description: r.description, count: parse(r.sites).length ?? 0, updatedAt: r.updated_at,
@@ -403,6 +446,8 @@ function categoryName(key: string): string {
 }
 
 // ---------- matching (the same logic as the extension) ----------
+// A site entry is a host ("youtube.com", which also covers every subdomain) optionally followed by a path
+// ("docs.google.com/forms", which covers that path and everything below it). normSites (rulesets.ts) produces them.
 const hostMatches = (host: string, domain: string) => host === domain || host.endsWith("." + domain);
 /** Does this site entry ("youtube.com" or "docs.google.com/forms") cover the address? */
 export function entryCovers(entry: string, u: URL): boolean {
@@ -432,8 +477,15 @@ const under = (inner: string, outer: string) => inner.endsWith("." + outer); // 
 
 /**
  * Would this policy let a student open the address? `serverHost` is always allowed (the extension adds it too).
- * The steps are the same, in the same order, as the extension's network rules (background.js, buildFilterRules):
- * the most specific entry wins, and a stricter layer's block beats everything.
+ * The steps are the same, in the same order, as the extension's network rules (buildFilterRules in
+ * extension/filter.js): the most specific entry wins, and a stricter layer's block beats everything.
+ *
+ * Order of the checks (first match decides):
+ *   data: pages -> non-web schemes -> this server -> ESSENTIAL sites -> Always blocked -> stricter (hard) blocks ->
+ *   IP-address sites -> blocked paths -> allowed paths -> blocked subdomain inside an allowed site -> allowed sites ->
+ *   "only allowed sites" mode -> blocked sites -> allowed.
+ * The `why` strings are shown to people AND matched by prefix further down (onlineVerdict, testExplained), so change
+ * them together.
  */
 export function decide(p: CompiledFilter, rawUrl: string, serverHost = ""): Decision {
   let u: URL;
@@ -471,6 +523,9 @@ export function decide(p: CompiledFilter, rawUrl: string, serverHost = ""): Deci
 }
 
 // ---------- building a student's policy ----------
+// layersFor() collects the layers that apply to one student, in order (default, OUs top-down, label, then looser
+// groups + exception, then stricter groups + exception). explainLayers() folds them into one CompiledFilter and
+// remembers where each entry came from. compileFor() is what index.ts sends to the Chromebook.
 interface Layer { kind: "default" | "ou" | "label" | "group" | "student"; name: string; strict: boolean; s: FilterLayer; id?: number; reason?: string; until?: number | null }
 
 /** The student's OU (directory sync) and policy label (extension policy). */
@@ -480,6 +535,7 @@ export function whereIs(email: string): { ou: string | null; label: string | nul
   return { ou: d?.ou_path ?? null, label: s?.grp || null };
 }
 
+/** Every layer that applies to this student right now, from broadest to most specific, stricter ones last. */
 function layersFor(email: string, now: number): Layer[] {
   const { ou, label } = whereIs(email);
   const policies = listPolicies();
@@ -510,9 +566,11 @@ function layersFor(email: string, now: number): Layer[] {
   return out;
 }
 
+/** How a layer is named in "where this rule came from" (these names are also shown to filter admins). */
 const label = (l: Layer) => (l.kind === "default" ? "School default" : l.kind === "ou" ? `Org unit ${l.name}` : l.kind === "label" ? `Label ${l.name}` :
   l.kind === "group" ? `${l.strict ? "Stricter" : "Looser"} group ${l.name}` : `${l.strict ? "Stricter" : "Looser"} exception for this student`);
 
+// How strict each setting value is, so a stricter layer can only move a setting up this scale, never down.
 const YT_RANK: Record<YoutubeMode, number> = { off: 0, moderate: 1, strict: 2 };
 const EXT_RANK: Record<ExtensionsMode, number> = { off: 0, report: 1, vpn: 2, all: 3 };
 
@@ -521,6 +579,10 @@ export function explain(emailRaw: string, now = Date.now()): Explained {
   const email = normEmail(emailRaw);
   return explainLayers(email, layersFor(email, now));
 }
+/**
+ * Folds the layers into one policy. Also used by checkForTeacher with made-up layer lists (email "") to answer
+ * "what would the school default / this OU / this group do?" without a real student.
+ */
 function explainLayers(email: string, layers: Layer[]): Explained {
   let mode: FilterMode = "block";
   let modeFrom = "School default";
@@ -623,6 +685,8 @@ function explainLayers(email: string, layers: Layer[]): Explained {
     report: reportSettings(),
     online,
   };
+  // The version: changes whenever anything in the compiled policy changes. index.ts sends a new policy only when it
+  // changes, and the extension reports back the version it installed (filterApplied).
   const v = createHash("sha256").update(JSON.stringify(core)).digest("hex").slice(0, 12);
   const { ou, label: lbl } = email ? whereIs(email) : { ou: null, label: null };
   return {
@@ -642,6 +706,10 @@ export function compileFor(email: string, now = Date.now()): CompiledFilter | nu
   return filteringEnabled() ? explain(email, now).policy : null;
 }
 
+// ---------- online block lists: per-site answers ----------
+// Tiers match the compiled policy's strengths: "block" (lifted by allowed sites and teachers), "hard" (stricter
+// layer: only a teacher's class mode lifts it), "always" (nothing lifts it). The extension turns each answer into a
+// Chrome rule of that strength (extension/filter.js, onChecked).
 export type OnlineTier = "block" | "hard" | "always";
 export interface OnlineVerdict { tier: OnlineTier; list: number; domain: string }
 
@@ -690,10 +758,12 @@ export function checkHost(p: CompiledFilter | null, host: unknown, serverHost = 
   return onlineVerdict(p, "https://" + h + "/", serverHost);
 }
 
+// ---------- Test a site ----------
 /** "Test a site": the decision and which layer it came from. */
 export function testSite(email: string, url: string, serverHost = "") {
   return testExplained(explain(email), url, serverHost);
 }
+/** decide() + online lists, plus which layer decided (`from`) and whether a teacher's class mode could still open it. */
 function testExplained(ex: Explained, url: string, serverHost = "") {
   let d = decide(ex.policy, url, serverHost);
   let from = d.entry ? ex.sources.always[d.entry] ?? ex.sources.hard[d.entry] ?? ex.sources.allow[d.entry] ?? ex.sources.block[d.entry] : d.why.startsWith("Only allowed") ? ex.sources.mode : d.why.startsWith("Sites opened by number") ? ex.sources.settings.blockIpUrls : undefined;
@@ -722,6 +792,9 @@ export function summarize(s: FilterLayer): string {
 }
 
 // ---------- blocked tries and bypass attempts ----------
+// Reported by the extension as {type:"filterEvent", kind, url, detail} (rate-limited in index.ts onFilterEvent) and
+// shown under Filters -> Records. Kept FILTER_EVENT_DAYS days. "bypass" in listFilterEvents means every kind except
+// "blocked". The extension side of each kind is in extension/filter.js (search for filterReport).
 export const EVENT_KINDS = ["blocked", "incognito", "proxy", "extension", "data-url", "no-incognito-access", "tamper"] as const;
 export type EventKind = (typeof EVENT_KINDS)[number];
 const hostOf = (url: string) => {
@@ -807,6 +880,7 @@ export function listSearches(opts: { q?: string; email?: string; before?: number
 }
 
 export const FILTER_EVENT_DAYS = 90;
+/** Deletes old records (events 90 days, change log 1 year, searches 30 days, visit counts 90 days). index.ts runs it every 6 h. */
 export function pruneFilterEvents(now = Date.now()) {
   db.prepare("DELETE FROM filter_events WHERE at < ?").run(now - FILTER_EVENT_DAYS * 86_400_000);
   db.prepare("DELETE FROM filter_log WHERE at < ?").run(now - 365 * 86_400_000);
@@ -848,6 +922,8 @@ export function knownPlaces() {
 }
 
 // ---------- "Check a site" for teachers ----------
+// Called by filter-routes.ts (GET /api/check-site) from the teacher's classes page and live view. Privacy rule:
+// teachers never learn the name or reason of a stricter group or a student's exception, only that one applies.
 /** Hides which private rule blocks a site (stricter groups and student exceptions are only for filter admins). */
 function teacherFrom(from: string | null): string | null {
   if (!from) return null;

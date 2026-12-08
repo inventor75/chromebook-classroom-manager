@@ -1,4 +1,14 @@
-// Concerning-content flags (self-harm, violence and similar).
+// concerning.ts: concerning-content flags (self-harm, violence and similar), shown to admins as "safety alerts".
+//
+// Flow: the admin's word lists (Settings) + imported lists (below) -> rulesForExtension() -> index.ts sends
+// {type:"concerning", enabled, titles, lists} to every Chromebook (sendConcerningRules) -> the extension matches
+// searches/titles (extension/background.js) and reports {type:"concerning", cat, term, source, url, title} ->
+// index.ts onConcerning (5-minute repeat filter) -> logConcerning() here, plus a red mark for watching teachers.
+// HTTP side: routes.ts /api/settings/concerning*, /api/concerning (admins only).
+//
+// Debugging: no alerts arriving? Check concerning.enabled in Settings, that the Chromebook's extension is 0.10.0 or
+// later (older ones never get the lists), and that the word is at least 3 characters (shorter ones are dropped by
+// cleanTerms/parseTermList). An imported list with status "error" keeps its old words; the error shows next to it.
 //
 // The extension matches what a student SEARCHES for (and, if the admin allows it, page titles) against the word lists
 // below and reports only a match: which list, which word, the page address and title. It never reads page text or what
@@ -19,6 +29,7 @@ export const DEFAULT_TERMS: Terms = {
 
 export interface ConcerningSettings { enabled: boolean; includeTitles: boolean; retentionDays: number; terms: Terms }
 
+/** Cleans {heading: [words]} from the Settings page: at most 12 headings, 300 words each, 3 to 60 characters per word. */
 export function cleanTerms(raw: unknown): Terms {
   const out: Terms = {};
   if (!raw || typeof raw !== "object") return out;
@@ -31,6 +42,7 @@ export function cleanTerms(raw: unknown): Terms {
   return out;
 }
 
+/** Current settings (keys concerning.* in the settings table). Uses DEFAULT_TERMS until an admin saves their own. */
 export function concerningSettings(): ConcerningSettings {
   let terms = DEFAULT_TERMS;
   try {
@@ -46,6 +58,7 @@ export function concerningSettings(): ConcerningSettings {
   };
 }
 
+/** Saves only the fields given. Callers must then re-send the lists to Chromebooks (concerningChanged in index.ts). */
 export function saveConcerningSettings(b: any) {
   if (b.enabled !== undefined) setSetting("concerning.enabled", b.enabled === true ? "1" : "0");
   if (b.includeTitles !== undefined) setSetting("concerning.titles", b.includeTitles === true ? "1" : "0");
@@ -71,6 +84,8 @@ export function rulesForExtension() {
 // An admin can add word lists from elsewhere: a web address the server downloads again every night, or a list pasted
 // or uploaded once. Each one adds its words to a list heading. Format: one word or phrase per line; "#" starts a
 // comment; for a CSV file the first column is used. Short words (under 3 letters) are skipped.
+// Stored in table concerning_sources (terms as a JSON array). The extension gets them merged into the headings, so
+// it never knows which list a word came from.
 export const MAX_LIST_WORDS = 5000; // per heading, what the extension (0.16.0 and later) checks
 const MAX_LISTS = 20;
 const MAX_SOURCE_WORDS = 5000;
@@ -101,9 +116,11 @@ export function parseTermList(text: string): string[] {
   return [...out];
 }
 
+/** Every imported list (without its words), for Settings. */
 export function listSources(): ConcerningSource[] {
   return (db.prepare("SELECT * FROM concerning_sources ORDER BY category, name").all() as any[]).map(toSource);
 }
+/** One imported list's words (Settings shows them on request), or null if there is no such list. */
 export function sourceWords(id: number): string[] | null {
   const r = db.prepare("SELECT terms FROM concerning_sources WHERE id = ?").get(id) as { terms: string } | undefined;
   return r ? JSON.parse(r.terms) : null;
@@ -167,7 +184,10 @@ export function deleteSource(id: number): boolean {
   return db.prepare("DELETE FROM concerning_sources WHERE id = ?").run(id).changes > 0;
 }
 
-/** Lists from web addresses are downloaded again every night, at about 3 AM server time. */
+/**
+ * Lists from web addresses are downloaded again every night, at about 3 AM server time (checked every 10 minutes,
+ * once per day; "server time" is the container's time zone, UTC in Docker unless TZ is set). index.ts starts it.
+ */
 export function startSourceScheduler(onChange: () => void) {
   let last = "";
   setInterval(async () => {
@@ -184,11 +204,14 @@ export function startSourceScheduler(onChange: () => void) {
 
 export interface ConcerningHit { email: string; classId: number | null; category: string; term: string; source: string; url: string; title: string }
 
+// ---------- the admin-only log ----------
+/** Stores one match (table concerning_log). Called from index.ts onConcerning, after its repeat and rate checks. */
 export function logConcerning(h: ConcerningHit, now = Date.now()) {
   db.prepare("INSERT INTO concerning_log (at, email, class_id, category, term, source, url, title) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
     .run(now, h.email, h.classId, h.category.slice(0, 40), h.term.slice(0, 60), h.source === "title" ? "title" : "search", h.url.slice(0, 500), h.title.slice(0, 200));
 }
 
+/** Newest first, paged with `before` (a time), optionally for one student. */
 export function listConcerning(opts: { limit?: number; before?: number; email?: string } = {}) {
   const limit = Math.max(1, Math.min(500, opts.limit ?? 100));
   const rows = db
@@ -202,6 +225,7 @@ export function listConcerning(opts: { limit?: number; before?: number; email?: 
   return rows;
 }
 
+/** Deletes log rows older than the retention set in Settings (7 to 730 days). index.ts runs it every 6 hours. */
 export function pruneConcerning(now = Date.now()) {
   const cutoff = now - concerningSettings().retentionDays * 86_400_000;
   return Number(db.prepare("DELETE FROM concerning_log WHERE at < ?").run(cutoff).changes);

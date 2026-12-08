@@ -1,5 +1,26 @@
-// The Filters page API. Admins and filter admins only (requireFilterAdmin). Every change is written to the filter
-// change log (filtering.ts), and `changed()` tells the server to send connected Chromebooks their new rules.
+// filter-routes.ts: the Filters page API. Admins and filter admins only (requireFilterAdmin), except the teachers'
+// "Check a site" route. Every change is written to the filter change log (filtering.ts), and `changed()` tells the
+// server to send connected Chromebooks their new rules.
+//
+// Registered once from index.ts (registerFilterRoutes), which passes the FilterHooks below. The page that calls these
+// routes is server/public/filters.js (search there for the path).
+//
+// Route map:
+//   GET  /api/filter                       everything the page needs on first load
+//   PUT  /api/filter/enabled | report | always
+//   GET  /api/filter/top-blocked | top-visits | searches | log | events | status     (Records and Overview)
+//   PUT|DELETE /api/filter/policies[/:id]  school default, org unit or label policies
+//   POST|PUT|DELETE /api/filter/groups[/:id], GET|POST|DELETE .../members[/:email]
+//   PUT|DELETE /api/filter/students/:email a student's exception
+//   GET  /api/filter/explain, /api/filter/test, /api/filter/student-search            (Students part of the page)
+//   GET  /api/filter/categories/:key, POST|PUT|DELETE /api/filter/lists[/:id]         (site lists)
+//   GET|PUT /api/filter/online, POST /api/filter/online/:id/refresh, GET .../lookup   (online block lists)
+//   GET  /api/filter/requests, POST /api/filter/requests/:id                          (unblock requests queue)
+//   GET  /api/check-site                   teachers (requireUser): "Check a site" before class
+//
+// Debugging: a change that saved but didn't reach Chromebooks -> it must go through `change()` (or call
+// hooks.changed() itself), which runs recomputeFilters in index.ts. Errors thrown as FilterError come back as
+// { error } with their status; anything else is a real bug and shows up in the server log as a 500.
 import type { FastifyInstance, FastifyReply } from "fastify";
 import { requireFilterAdmin, requireUser } from "./auth.js";
 import { watchableStudents } from "./db.js";
@@ -54,8 +75,10 @@ export interface FilterHooks {
   decided: (r: UnblockRequest) => void;
 }
 
+/** The numeric :id from the route path. */
 const id = (req: any) => Number(req.params.id);
-const fail = (e: unknown, reply: FastifyReply) => {
+/** FilterError -> clean HTTP error for the page; anything else is rethrown (Fastify logs it and answers 500). */
+const fail =(e: unknown, reply: FastifyReply) => {
   if (e instanceof FilterError) return reply.code(e.status).send({ error: e.message });
   throw e;
 };
@@ -172,6 +195,7 @@ export function registerFilterRoutes(app: FastifyInstance, hooks: FilterHooks) {
     const entry = CATALOG.find((c) => c.key === key);
     if (!entry) return reply.code(404).send({ error: "No such list." });
     const on = b?.enabled === true;
+    // Switching a list on answers at once; the download runs in the background and pushes new rules when done.
     const listId = setOnlineEnabled(key, on);
     logFilterChange(by(req), on ? "online-on" : "online-off", entry.name, on ? "will download it now and refresh it every night" : "stopped using it");
     hooks.changed();

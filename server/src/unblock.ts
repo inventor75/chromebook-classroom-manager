@@ -1,4 +1,7 @@
-// Unblock requests: a student asks for a blocked site from the block page.
+// unblock.ts: unblock requests, the stored side. A student asks for a blocked site from the block page.
+// Live delivery (to the teacher's dashboard and back to the student's Chromebook) is in index.ts ("Unblock requests"
+// section); the admins' queue is served by filter-routes.ts (/api/filter/requests). Extension side:
+// extension/unblock.js (the request form on the block page) and blocked.js. User guide: deploy/FILTER.md.
 //
 //   - In class (a class they're in is in session), the request goes to the class's teacher. The teacher answers:
 //       "for this student" or "for the whole class" opens the site until the class ends (in memory, index.ts), or "no".
@@ -10,6 +13,19 @@
 //   - A teacher request still unanswered when the class ends goes to the admins if the school filter blocks the site,
 //     and otherwise lapses (a class mode's block ends with the class anyway).
 // Sites on the Always blocked list can't be requested at all (checked in index.ts before a request is made).
+//
+// Status of a request (column `status` in table unblock_requests):
+//
+//   new request ──in class──> "teacher" ──yes──> "approved" ──(teacher passes it on)──> "admin"
+//        │                        │      └─no──> "denied"
+//        │                        └─class ended, unanswered──> "admin" (school filter blocks it) or "expired"
+//        └─out of class──> "admin" ──admin decides──> "approved" / "denied"
+//
+// `told` = 0 means the student hasn't been told the decision yet; index.ts delivers it the next time their Chromebook
+// connects (tellDecisions) and then calls markTold.
+//
+// Debugging: a request "disappeared" from a teacher's pop-up -> it most likely moved to "admin" or "expired" when the
+// class session ended (expireTeacherRequests, run every minute from index.ts). Look it up in the table by email.
 import { db, normEmail } from "./db.js";
 import { FilterError, logFilterChange, saveException, savePolicy, listPolicies, testSite } from "./filtering.js";
 import { normSites } from "./rulesets.js";
@@ -32,6 +48,7 @@ const toReq = (r: any): UnblockRequest => ({
 });
 const cut = (s: unknown, max: number) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 
+/** One request by id, or null. */
 export function getRequest(id: number): UnblockRequest | null {
   const r = db.prepare("SELECT * FROM unblock_requests WHERE id = ?").get(id);
   return r ? toReq(r) : null;
@@ -57,6 +74,7 @@ export function openRequestFor(email: string, host: string): UnblockRequest | nu
   return r ? toReq(r) : null;
 }
 
+/** Saves a new request: to the teacher when it has a class, otherwise straight to the admins' queue. */
 export function createRequest(b: {
   email: string; url: string; host: string; reason: unknown; classId: number | null; className: string; blockedBy: "filter" | "class"; now?: number;
 }): UnblockRequest {
@@ -116,6 +134,7 @@ export function adminList(which: "open" | "done", before?: number, limit = 100):
   const args = which === "open" ? [limit] : before ? [before, limit] : [limit];
   return (db.prepare(sql).all(...args) as any[]).map(toReq);
 }
+/** How many requests wait on the admins (the number shown on the Filters page's Unblock requests tab). */
 export const adminCount = () => (db.prepare("SELECT COUNT(*) AS n FROM unblock_requests WHERE status = 'admin'").get() as { n: number }).n;
 
 /**
@@ -161,6 +180,7 @@ export function adminDecide(id: number, actor: string, decision: Decision, entry
 export function untold(email: string): UnblockRequest[] {
   return (db.prepare("SELECT * FROM unblock_requests WHERE email = ? AND told = 0 ORDER BY decided_at LIMIT 20").all(normEmail(email)) as any[]).map(toReq);
 }
+/** The student's Chromebook received the decision. */
 export const markTold = (id: number) => db.prepare("UPDATE unblock_requests SET told = 1 WHERE id = ?").run(id);
 
 /** Requests by one student, newest first (for the Students page). */
