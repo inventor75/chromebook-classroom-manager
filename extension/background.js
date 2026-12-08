@@ -88,6 +88,10 @@ async function getConfig() {
 // server decides (in Warn mode it lets the student in and marks them unverified).
 let tokenCache = { token: "", until: 0 };
 let tokenFailedAt = 0;
+// Returns a Google ID token for the signed-in student, or "" (sign-in checking off, not set up, or Google said no).
+// Cached until 2 minutes before it expires; after a failure it waits 5 minutes before trying again. Failures are
+// recorded in recentErrors as "sign-in token: ...", which is the first thing to look at when a school using
+// "required" mode sees Chromebooks refused with close code 4403.
 async function getGoogleToken(cfg, email) {
   if (tokenCache.token && tokenCache.until > Date.now() + 120_000) return tokenCache.token;
   if (Date.now() - tokenFailedAt < 5 * 60_000) return ""; // don't retry every 30 seconds
@@ -128,6 +132,8 @@ async function getDeviceId() {
 // the answers are empty. Lets a teacher tie the Chromebooks in their room to a class with a join code.
 // Without a policy (a test machine) we use a made-up "local-" ID so the feature can still be tried.
 let hardware = null; // { id, serial, asset, loc }
+// Asks Google Admin's device attributes once per worker start. An empty id on a school Chromebook usually means the
+// extension isn't force-installed by policy, or the signed-in user isn't from the school's own domain.
 async function getHardware(cfg) {
   if (hardware) return hardware;
   const da = chrome.enterprise?.deviceAttributes;
@@ -279,6 +285,8 @@ let joinSeq = 0;
 const pendingJoins = new Map(); // request id -> function that answers the popup
 const pendingChats = new Map(); // same, for "Message my teacher"
 let chatSeq = 0;
+// "Message my teacher" from the popup: sends {type:"chat", id, text} and waits up to 10 seconds for the server's
+// {type:"chatResult", id} (matched through pendingChats). joinClass below works the same way for join codes.
 function sendChat(text) {
   return new Promise((resolve) => {
     if (!ws || ws.readyState !== WebSocket.OPEN) return resolve({ ok: false, error: "Not connected to the classroom server right now. Try again in a moment." });
@@ -323,6 +331,8 @@ const cleanEntries = (list) => (Array.isArray(list) ? list : []).map(String).fil
 const wholeSites = (list) => list.filter((e) => !e.includes("/"));
 const pageEntries = (list) => list.filter((e) => e.includes("/"));
 
+// Does this address fall under any entry? "site.com" covers the site and its subdomains; "site.com/path" covers that
+// page and everything under it. Same meaning as entryCovers in server/src/filtering.ts.
 function matchesEntries(urlString, entries) {
   let u;
   try { u = new URL(urlString); } catch { return false; }
@@ -335,6 +345,7 @@ function matchesEntries(urlString, entries) {
   });
 }
 
+// The sites allowed in an "allow" class mode, plus what must always open: Google sign-in and the classroom server.
 async function allowedEntries() {
   const cfg = await getConfig();
   let serverHost = "";
@@ -352,6 +363,8 @@ const pageRegex = (entry) => {
   const esc = (x) => x.replace(/[.+]/g, "\\$&");
   return `^(https?://(?:[^/@?#]*\\.)?${esc(h)}(?::[0-9]+)?/${rest.map(esc).join("/")}(?:[/?#].*)?)$`;
 };
+// Turns the class mode (rulesState) into Chrome session rules. Rule ids: 1-2 the main rule, 200+ the page entries,
+// 1000+ the teacher's overrides of the school filter. Page navigations go to the block page; frames are just blocked.
 async function buildRules() {
   const redirect = { regexSubstitution: BLOCKED_PAGE + "#\\0" }; // \0 = the whole address that matched
   const page = "^https?://.*";
@@ -386,6 +399,8 @@ async function buildRules() {
   return rules;
 }
 
+// Replaces all session rules at once: the class mode's (if any) plus the sites a teacher approved (unblock.js).
+// Called whenever either changes, and by installFilter() since the teacher overrides depend on the filter.
 async function installRules() {
   const old = await chrome.declarativeNetRequest.getSessionRules();
   await chrome.declarativeNetRequest.updateSessionRules({
@@ -432,6 +447,7 @@ async function setRules(msg) {
   applyMute();
 }
 
+// The class mode ended (or the server sent an unknown mode): remove its rules and its mute.
 async function clearRules() {
   rulesState = null;
   await chrome.storage.session.remove("rules");
@@ -439,6 +455,8 @@ async function clearRules() {
   applyMute();
 }
 
+// Failsafe, run by the 30-second alarm: a class mode ends by itself at its "until" time, or if the server has been
+// unreachable for longer than FAILSAFE_MS, so a server outage never leaves students stuck in a mode.
 function checkRulesExpiry() {
   if (!rulesState) return;
   const serverGone = !ws || ws.readyState !== WebSocket.OPEN;
@@ -457,6 +475,7 @@ chrome.storage.session.get("rules").then(({ rules }) => {
 const isExtPage = (t) => (t.url || t.pendingUrl || "").startsWith(chrome.runtime.getURL(""));
 let keptTabId = null;
 
+// Closes every tab except the one being kept. starting = the mode just began, so keep the tab the student is on.
 async function enforceOneTab(starting) {
   if (!rulesState?.oneTab) return;
   const all = (await chrome.tabs.query({})).filter((t) => !isExtPage(t));
@@ -491,6 +510,7 @@ const MUTE_MAX_MS = 2 * 60 * 60 * 1000;
 const muteWanted = () => !!muteState || !!rulesState?.mute;
 let wasMuted = false;
 
+// Mutes (or unmutes) every tab to match muteWanted(); does nothing if nothing changed and nothing was muted.
 async function applyMute() {
   const want = muteWanted();
   if (!want && !wasMuted) return;
@@ -499,6 +519,7 @@ async function applyMute() {
     if (t.mutedInfo?.muted !== want) chrome.tabs.update(t.id, { muted: want }).catch(() => {});
   }
 }
+// {type:"mute", muted} from the teacher's "Mute all". Kept in session storage so a worker restart doesn't unmute.
 function setMute(msg) {
   muteState = msg.muted ? { until: Date.now() + MUTE_MAX_MS } : null;
   chrome.storage.session.set({ mute: muteState });
@@ -511,6 +532,7 @@ chrome.tabs.onUpdated.addListener((id, change, tab) => {
   // a tab that navigated may have been unmuted by the student
   if (muteWanted() && (change.status === "complete" || change.mutedInfo) && !tab.mutedInfo?.muted) chrome.tabs.update(id, { muted: true }).catch(() => {});
 });
+// Failsafe like checkRulesExpiry: "Mute all" ends after MUTE_MAX_MS or when the server has been gone too long.
 function checkMuteExpiry() {
   if (!muteState) return;
   const serverGone = !ws || ws.readyState !== WebSocket.OPEN;
@@ -527,6 +549,7 @@ if (chrome.idle) {
   chrome.idle.queryState(60, (st) => { idleState = st; });
 }
 let lastIdleSent = "";
+// Tells the server the idle state when it changes (force = send even if unchanged, used on hello and by the alarm).
 function sendIdle(force) {
   if (!ws || ws.readyState !== WebSocket.OPEN) return;
   if (!force && idleState === lastIdleSent) return;
@@ -540,11 +563,13 @@ function sendIdle(force) {
 // the teacher and throws it away when class ends. Nothing is stored on the Chromebook.
 let historyOn = false;
 chrome.storage.session.get("historyOn").then(({ historyOn: v }) => { historyOn = !!v; });
+// {type:"history", on}: start or stop reporting page visits for the class history.
 function setHistory(on) {
   historyOn = on;
   chrome.storage.session.set({ historyOn: on });
 }
 const isWebUrl = (u) => /^https?:/.test(u || "");
+// One {type:"nav", url, title} per page change while class history is on. Never for incognito tabs.
 function reportPage(tab) {
   if (!historyOn || !tab || tab.incognito || !isWebUrl(tab.url)) return;
   if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "nav", url: tab.url.slice(0, 400), title: (tab.title || "").slice(0, 150) }));
@@ -557,6 +582,8 @@ function reportPage(tab) {
 let concern = { enabled: false, titles: false, lists: [] };
 chrome.storage.session.get("concern").then(({ concern: v }) => { if (v) concern = v; });
 const normText = (t) => " " + String(t || "").toLowerCase().replace(/[^\p{L}\p{N}']+/gu, " ").trim() + " ";
+// {type:"concerning", enabled, titles, lists}: the safety-alert word lists from the server (server/src/concerning.ts).
+// Each word is normalised once here (normText), so matching while browsing is a plain substring check.
 function setConcerning(msg) {
   concern = {
     enabled: msg.enabled === true, titles: msg.titles === true,
@@ -569,6 +596,8 @@ function setConcerning(msg) {
 }
 const SEARCH_KEYS = ["q", "query", "search_query", "p", "text", "search", "k", "wd", "s"];
 const reportedConcerns = new Map(); // "term|address" -> time, so reloads don't repeat
+// Looks for list words in the search words of the address (SEARCH_KEYS) and, if allowed, in the page title. Reports
+// at most one match per page, and the same word on the same address at most once a minute.
 function checkConcerning(tab) {
   if (!concern.enabled || !tab || tab.incognito || !isWebUrl(tab.url)) return;
   let searches = [];
@@ -614,6 +643,7 @@ async function ensureOffscreen() {
 // the page script can read (set below). "remainingMs" arrives instead of a clock time so a wrong clock on the Chromebook
 // doesn't matter.
 Promise.resolve(chrome.storage.session.setAccessLevel?.({ accessLevel: "TRUSTED_AND_UNTRUSTED_CONTEXTS" })).catch(() => {});
+// {type:"timer", remainingMs, label, by} or {type:"timer", stop:true}. timer.js reacts to the storage change.
 async function setTimer(msg) {
   if (msg.stop === true || !(msg.remainingMs > 0)) return void chrome.storage.session.remove("timer");
   const remaining = Math.min(4 * 3600_000, Number(msg.remainingMs));
@@ -652,6 +682,8 @@ async function readBattery() {
   }
 }
 let hwStatic = null; // things that never change while running
+// Battery, model, CPU, memory and storage for the health report. Each part is optional: anything Chrome won't tell
+// (for example the model on an unmanaged machine) is simply left empty.
 async function readHardware() {
   const out = { battery: await readBattery(), model: "", cpu: null, mem: null, storage: null };
   try {
@@ -700,6 +732,7 @@ async function sendHealth() {
 const ANNOUNCE_URL = chrome.runtime.getURL("announce.html");
 // One at a time, so several messages arriving together reuse one window instead of opening several.
 let announceChain = Promise.resolve();
+// {type:"announce", message, by, className}: a teacher's message pop-up (announce.html). Queued one at a time.
 function showAnnouncement(msg) {
   announceChain = announceChain.then(() => showAnnouncementNow(msg)).catch(() => {});
   return announceChain;
@@ -765,6 +798,7 @@ let lockState = null; // { message, by, until }
 let lastSeen = Date.now(); // last time we heard from the server
 let lockBusy = false;
 
+// {type:"lock", locked, message, by, until, className}. locked false = unlock.
 async function setLock(msg) {
   if (!msg.locked) return releaseLock();
   lockState = { message: msg.message, by: msg.by, until: msg.until, className: String(msg.className ?? "").slice(0, 80) };
@@ -772,6 +806,7 @@ async function setLock(msg) {
   enforceLock();
 }
 
+// Unlock: forget the lock and close the lock window(s).
 async function releaseLock() {
   lockState = null;
   await chrome.storage.session.remove("lock");
@@ -783,6 +818,8 @@ async function releaseLock() {
   }
 }
 
+// Makes sure the lock window exists, is full screen and has focus. Called on lock, and whenever a window closes,
+// focus moves or a tab opens while locked. lockBusy stops two calls from opening two lock windows.
 async function enforceLock() {
   if (!lockState || lockBusy) return;
   lockBusy = true;
@@ -812,6 +849,8 @@ chrome.tabs.onCreated.addListener((tab) => {
   setTimeout(enforceLock, 150);
 });
 
+// Failsafe: the lock ends at its "until" time, or after FAILSAFE_MS without the server, so an outage can't strand a
+// class behind locked screens.
 function checkLockExpiry() {
   if (!lockState) return;
   const serverGone = !ws || ws.readyState !== WebSocket.OPEN;
@@ -829,6 +868,8 @@ chrome.storage.session.get("lock").then(({ lock }) => {
 // ---------- screen capture (only while mode != "off") ----------
 let frameCfg = { thumbMs: 3000, thumbWidth: 320, thumbQuality: 40, fullMs: 1000, fullWidth: 1280, fullQuality: 60 }; // picture rate/size/sharpness; the server overrides these
 let loopId = 0; // bumped on every mode change, so an older capture loop that was mid-capture stops instead of running alongside the new one
+// {type:"monitor", mode}: "off" (no pictures), "thumb" (small pictures for the grid) or "full" (the zoomed student).
+// Starts or stops the capture loop and shows the red dot on the toolbar icon while a teacher is watching.
 function setMode(next) {
   mode = next;
   clearTimeout(timer);
@@ -842,6 +883,8 @@ function setMode(next) {
   if (mode !== "off") tick();
 }
 
+// One round of the capture loop: send a frame, then schedule the next. id ties the loop to the mode it was started
+// for, so an old loop quietly stops after a mode change.
 async function tick(id = loopId) {
   if (id !== loopId || mode === "off" || !ws || ws.readyState !== WebSocket.OPEN) return;
   const started = Date.now();
@@ -857,6 +900,8 @@ async function tick(id = loopId) {
   timer = setTimeout(() => tick(id), Math.max(0, every - (Date.now() - started)));
 }
 
+// Captures the visible tab, shrinks it, and sends {type:"frame", image, url, title, tabs} with the list of open tabs.
+// Pages Chrome won't capture (chrome:// pages, the new tab page...) are still reported, with image null.
 async function sendFrame() {
   const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
   if (!tab) return;
@@ -883,6 +928,7 @@ async function sendFrame() {
   }
 }
 
+// Shrinks a screenshot to at most maxW pixels wide and re-encodes it as JPEG at the given quality (0-1).
 async function downscale(dataUrl, maxW, quality) {
   const bmp = await createImageBitmap(await (await fetch(dataUrl)).blob());
   const scale = Math.min(1, maxW / bmp.width);

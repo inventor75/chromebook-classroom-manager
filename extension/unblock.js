@@ -45,6 +45,8 @@ async function setApproved(sites) {
 // Requests from the block page, answered by the server ({type:"unblockResult", id, ok, to, error}).
 const pendingRequests = new Map();
 let requestSeq = 0;
+// Sends {type:"unblockRequest"} and waits up to 10 seconds for the server's {type:"unblockResult"} with the same id.
+// Requests for Always blocked sites are refused here already (the server checks again).
 function sendUnblockRequest(url, reason) {
   return new Promise((resolve) => {
     if (alwaysBlocks(url)) return resolve({ ok: false, error: "This site is blocked for everyone at school and can't be unblocked." });

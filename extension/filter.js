@@ -68,6 +68,8 @@ const isPathEntry = (e) => e.includes("/");
 const strictlyUnder = (inner, outer) => inner.endsWith("." + outer);
 const chunks = (list, n) => { const out = []; for (let i = 0; i < list.length; i += n) out.push(list.slice(i, i + n)); return out; };
 
+// Checks and copies every field of a {type:"filter"} policy message, so nothing unexpected from the network reaches
+// Chrome's rules. The fields match CompiledFilter in server/src/filtering.ts.
 function cleanFilter(msg) {
   const list = (x, max) => cleanEntries(Array.isArray(x) ? x : []).slice(0, max);
   return {
@@ -120,6 +122,7 @@ function maybeCheck(url) {
   if (pendingChecks.size > 50) pendingChecks = new Set([...pendingChecks].slice(-50));
   if (!checkTimer) checkTimer = setTimeout(flushChecks, 40);
 }
+// Sends the queued "is this site on an online list?" questions, 20 hosts per message, as {type:"check", hosts}.
 function flushChecks() {
   checkTimer = null;
   if (!pendingChecks.size || !ws || ws.readyState !== WebSocket.OPEN) return;
@@ -160,6 +163,7 @@ chrome.webNavigation.onBeforeNavigate.addListener((d) => {
 });
 
 
+// The classroom server's host name, which the filter must never block (or the extension would cut itself off).
 async function serverHostName() {
   try { return new URL((await getConfig()).serverUrl.replace(/^ws/, "http")).hostname; } catch { return ""; }
 }
@@ -349,6 +353,7 @@ function installFilter() {
   return filterBusy;
 }
 
+// Moves open tabs that the current policy blocks to the block page (rules only catch new navigations).
 async function sweepForFilter() {
   const sh = await serverHostName();
   for (const tab of await chrome.tabs.query({})) {
@@ -357,6 +362,8 @@ async function sweepForFilter() {
   }
 }
 
+// Tells the server which policy version is now in force ({type:"filterApplied", v}), or "error" if Chrome refused the
+// rules. The Filters page Overview compares this with the current version.
 async function reportFilterApplied(ok = true) {
   if (!ws || ws.readyState !== WebSocket.OPEN) return;
   const incognitoAccess = await chrome.extension.isAllowedIncognitoAccess().catch(() => null);
@@ -380,6 +387,8 @@ async function setFilter(msg) {
 
 // Blocked tries and bypass attempts go to the server for the Filters page. Kept briefly while offline.
 const filterOutbox = [];
+// One {type:"filterEvent"} for the Filters page records: kind "blocked", or a bypass kind (incognito, proxy,
+// extension, data-url...). Up to 30 are kept while offline and sent after the next hello.
 function filterReport(kind, url = "", detail = "") {
   const msg = { type: "filterEvent", kind, url: String(url).slice(0, 400), detail: String(detail).slice(0, 200) };
   if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
@@ -415,6 +424,8 @@ chrome.tabs.onCreated.addListener(onMaybeIncognito);
 // switch off VPN/proxy ones, or switch off every extension the school didn't install. Extensions installed by
 // Google Admin are never touched.
 const reportedExtensions = new Set();
+// Applies the policy's "Other extensions" setting (off / report / vpn / all). Extensions installed by Google Admin and
+// themes are always left alone.
 async function checkOtherExtensions() {
   const how = filterState?.extensions;
   if (!how || how === "off" || !chrome.management) return;
@@ -450,6 +461,7 @@ async function schoolProxyExtension() {
     return (await chrome.management.getAll()).some((e) => e.enabled && e.installType === "admin" && e.id !== chrome.runtime.id && (e.permissions || []).includes("proxy"));
   } catch { return false; }
 }
+// Reports another extension controlling Chrome's proxy setting (a common way around a filter), once until it changes.
 async function checkProxy(changed = false) {
   if (!filterState || !chrome.proxy) return;
   try {
