@@ -182,7 +182,7 @@
             <div class="btns"><button id="lockbtn" class="primary">Lock class</button><button id="unlockbtn">Unlock</button>
               <button id="lockmsgbtn" class="ghost small" title="Show a message on the lock screen">+ lock message</button></div></div>
           <div class="grp"><div class="glabel">Tell students</div>
-            <div class="btns"><button id="annopen">Message</button><button id="pushopen">Open a page</button><button id="timeropen">Timer</button></div></div>
+            <div class="btns"><button id="annopen">Message</button><button id="pushopen">Open a page</button><button id="timeropen">Timer</button><button id="chatclassbtn" title="Turn student chat on or off for this whole class">Student chat: on</button><button id="chatalertbtn" class="quiet" title="Hide the message bubbles and yellow borders (messages still arrive)">Mute alerts</button></div></div>
           <div class="grp"><div class="glabel">Tabs and sound</div>
             <div class="btns"><button id="closetabsbtn">Close tabs</button><button id="mutebtn">Mute</button><button id="unmutebtn">Unmute</button>
               <button id="historybtn" class="quiet" title="Pages students opened since class started. Deleted when you end class.">Page history</button></div></div>
@@ -747,6 +747,7 @@
       <div class="zleft">
         <div class="row" style="margin:0"><span id="zname" class="zname"></span><span id="zdev" class="tag"></span></div>
         <div id="zurl"></div>
+        <p id="zstale" class="stale-note" hidden></p>
         <img id="zimg" alt="">
       </div>
       <div class="zright">
@@ -754,7 +755,7 @@
         <div id="ztabs"></div>
         <div class="row" style="margin:.3rem 0 0"><button id="zclosetabs" class="small">Close all web tabs</button></div>
         <h3>Just this student</h3>
-        <div class="row" style="margin:0"><button id="zlock" class="primary small">Lock</button><button id="zmute" class="small">Mute</button></div>
+        <div class="row" style="margin:0"><button id="zlock" class="primary small">Lock</button><button id="zmute" class="small">Mute</button><button id="zchat" class="small">Chat: on</button></div>
         <div class="row" style="margin:0"><input id="zurlin" placeholder="Open a page for them" style="flex:1"><button id="zopenbtn" class="small">Open</button></div>
         <div class="row" style="margin:0">
           <select id="zsound" aria-label="Sound"><option value="ding">Ding</option><option value="chime">Chime</option><option value="buzzer">Buzzer</option><option value="siren">Siren</option></select>
@@ -791,7 +792,8 @@
       <button id="reqfold" type="button" class="ghost small">Hide</button></div>
     <div id="reqbody"></div>
   </aside>
-  <script src="/app.js?v=18"></script>
+  <div id="toasts" aria-live="polite"></div>
+  <script src="/app.js?v=22"></script>
   <script src="/filters.js?v=3"></script>
 </body>
 </html>

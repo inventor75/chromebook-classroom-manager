@@ -92,7 +92,7 @@ import { checkHost, compileFor, logFilterEvent, pruneFilterEvents, recordSearch,
 import { startDirectoryScheduler } from "./directory.js";
 import { getConfig } from "./config.js";
 import { screenForExtension } from "./screen.js";
-import { addChat, allowStudentChat, awaitingReply, cleanChatText, clearChat, getChat, logChat, pruneChat, pruneChatLog } from "./chat.js";
+import { addChat, allowStudentChat, awaitingReply, chatOff, cleanChatText, clearChat, getChat, logChat, pruneChat, pruneChatLog, setChatOff, studentChatBlocked } from "./chat.js";
 import { bootstrapLocalAdmin } from "./accounts.js";
 import { recordSeenStudent } from "./students.js";
 import { ensureStudentKey, studentKey } from "./secrets.js";
@@ -299,6 +299,11 @@ function classMembers(user: User, classId: number): string[] | null {
 }
 
 /** Every class a connected student is in: by their email and by the Chromebook they're on. */
+/** Tells a teacher which classes / students (in the class they watch) have student chat switched off. */
+function sendChatOff(socket: WebSocket, t: TeacherConn) {
+  const c = chatOff();
+  send(socket, { type: "chatOff", classes: c.classes, students: c.students.filter((e) => t.watching.has(e)) });
+}
 function classIdsFor(s: Student): number[] {
   const ids = classIdsForStudent(s.email);
   if (!s.hw) return ids;
@@ -494,6 +499,7 @@ function onStudentChat(s: Student, m: any) {
   const text = cleanChatText(m.text, 300);
   if (!text) return answer({ ok: false, error: "Type a message first." });
   if (!classIdsFor(s).length) return answer({ ok: false, error: "You aren't in a class yet, so there is no teacher to send this to." });
+  if (studentChatBlocked(s.email, classIdsFor(s))) return answer({ ok: false, error: "Your teacher has turned chat off for now." });
   if (!allowStudentChat(s.chatTimes)) return answer({ ok: false, error: "That's a lot of messages. Wait a minute and try again." });
   const msg = addChat(s.email, { from: "student", text, by: "", at: Date.now() });
   let delivered = 0;
@@ -600,6 +606,7 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
       t.watching = new Set(list);
       t.focus = null;
       send(socket, { type: "chatAwaiting", emails: awaitingReply(list) });
+      sendChatOff(socket, t);
       sendTimerStates();
       openSession(t.watchClassId);
     }
@@ -690,6 +697,21 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
     logChat({ student: email, teacher: t.user.email, sender: "teacher", classId: t.watchClassId, text });
     for (const [ts, tt] of teachers) if (tt.watching.has(email)) send(ts, { type: "chat", email, msg });
     logActivity({ actor: t.user.email, action: "announce", classId: t.watchClassId ?? undefined, target: email, detail: text });
+  } else if (m.type === "chatControl") {
+    // Turns student chat off/on for a whole class or one student (teachers of that class, and admins).
+    const off = m.off === true;
+    if (m.scope === "class") {
+      const id = Number(m.classId);
+      if (classMembers(t.user, id) === null) return send(socket, { type: "error", error: "no access to that class" });
+      setChatOff("class", id, off);
+      logActivity({ actor: t.user.email, action: "announce", classId: id, target: "Student chat", detail: off ? "chat turned off for the class" : "chat turned on for the class" });
+    } else if (m.scope === "student") {
+      const email = typeof m.email === "string" ? normEmail(m.email) : "";
+      if (!t.watching.has(email)) return send(socket, { type: "error", error: "that student isn't in the class you're watching" });
+      setChatOff("student", email, off);
+      logActivity({ actor: t.user.email, action: "announce", classId: t.watchClassId ?? undefined, target: email, detail: off ? "chat turned off for this student" : "chat turned on for this student" });
+    } else return;
+    for (const [ts, tt] of teachers) sendChatOff(ts, tt);
   } else if (m.type === "chatHistory") {
     const email = typeof m.email === "string" ? normEmail(m.email) : "";
     if (t.watching.has(email)) send(socket, { type: "chatHistory", email, msgs: getChat(email) });

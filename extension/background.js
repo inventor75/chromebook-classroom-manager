@@ -903,7 +903,10 @@ async function tick(id = loopId) {
 // Captures the visible tab, shrinks it, and sends {type:"frame", image, url, title, tabs} with the list of open tabs.
 // Pages Chrome won't capture (chrome:// pages, the new tab page...) are still reported, with image null.
 async function sendFrame() {
-  const [tab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  // Capture the student's real browser window. When a message pop-up (or other small window) has focus, the last
+  // focused window is that pop-up, so ask for the last focused NORMAL window instead.
+  const win = await chrome.windows.getLastFocused({ windowTypes: ["normal"] }).catch(() => null);
+  const [tab] = win ? await chrome.tabs.query({ active: true, windowId: win.id }) : await chrome.tabs.query({ active: true, lastFocusedWindow: true });
   if (!tab) return;
   let image = null;
   try {
@@ -973,9 +976,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   // A student's reply to a teacher's message ("Got it", "I need help", or a short typed reply): passed on to the server.
   else if (msg.type === "reply" && sender.id === chrome.runtime.id) {
     const text = String(msg.text ?? "").trim().slice(0, 140);
-    const sent = !!text && ws?.readyState === WebSocket.OPEN;
-    if (sent) ws.send(JSON.stringify({ type: "reply", text, at: Number.isFinite(msg.at) ? msg.at : 0 }));
-    sendResponse({ ok: sent });
+    if (!text) sendResponse({ ok: false, error: "Type a reply first." });
+    else sendChat(text).then(sendResponse); // same path as "Message my teacher": waits for the server's answer (turned off, too many...)
+    return true;
   }
   // The blocked page asks to unblock its site, and whether it can.
   else if (msg.type === "unblockRequest" && sender.id === chrome.runtime.id && (sender.url || "").startsWith(BLOCKED_PAGE)) {

@@ -94,3 +94,15 @@ test("every message is also appended to a permanent text file that nothing delet
   fs.rmSync(dir, { recursive: true, force: true });
   delete process.env.MESSAGE_ARCHIVE_DIR;
 });
+
+test("teachers can turn student chat off per class or per student", async () => {
+  const { chatOff, setChatOff, studentChatBlocked } = await import("./chat.js");
+  assert.equal(studentChatBlocked("a@x.org", [1]), false);
+  setChatOff("class", 1, true);
+  assert.equal(studentChatBlocked("a@x.org", [1]), true);
+  assert.equal(studentChatBlocked("a@x.org", [1, 2]), false); // still in a class where chat is on
+  setChatOff("student", "a@x.org", true);
+  assert.equal(studentChatBlocked("a@x.org", [1, 2]), true);
+  setChatOff("class", 1, false); setChatOff("student", "a@x.org", false);
+  assert.deepEqual(chatOff(), { classes: [], students: [] });
+});

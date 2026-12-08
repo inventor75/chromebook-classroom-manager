@@ -182,6 +182,7 @@ function connectWs() {
     else if (m.type === "timerState") { timerEnds = m.endsAt || 0; timerLabel = m.label || ""; showTimer(); }
     else if (m.type === "chat") onChat(m);
     else if (m.type === "chatHistory") { chats.set(m.email, m.msgs); if (m.email === zoomEmail) renderChat(); }
+    else if (m.type === "chatOff") { chatOffClasses = new Set(m.classes); chatOffStudents = new Set(m.students); updateChatButtons(); }
     else if (m.type === "chatAwaiting") { chatUnread = new Set(m.emails); updateTiles(); }
     else if (m.type === "blocked") addAlert(m, true);
     else if (m.type === "unblockRequests") setRequests(m.requests);
@@ -547,7 +548,7 @@ const classTitle = (c) => (c.period ? `${c.name} · Period ${c.period}` : c.name
 // starts screen pictures from its students' Chromebooks), and loads modes, alerts and the stricter-filter marks.
 function watchClass(c) {
   restricted = new Set();
-  watching = { id: c.id, name: c.name, period: c.period, students: c.students, devices: c.devices || [] };
+  watching = { id: c.id, name: c.name, period: c.period, students: c.students, devices: c.devices || [] }; updateChatButtons();
   frames.clear(); lastFrameAt.clear(); selected.clear(); alerts = []; alertsClearedAt = 0; renderAlerts();
   tileCache = new Map(); placed = ""; $("grid").replaceChildren(); $("bars").replaceChildren();
   screensOn = true; $("screens").textContent = "Hide screens"; $("grid").classList.remove("noshots");
@@ -632,7 +633,7 @@ const deviceKey = () => watching.devices.map((dv) => dv.id + "=" + seatEmail(dv.
 // email "" = an empty Chromebook seat with nobody signed in.
 function makeTile(email, title, sub) {
   const img = el("img", { alt: "" }); img.hidden = true;
-  const shot = el("div", { className: "shot" }, el("span", { textContent: "waiting…" }), img);
+  const shot = el("div", { className: "shot" }, el("span", { textContent: "waiting…" }), img, el("em", { className: "stale", hidden: true }));
   const pick = el("input", { type: "checkbox", className: "pick", title: "Select this student" });
   pick.onclick = (e) => {
     e.stopPropagation();
@@ -722,7 +723,7 @@ function updateTiles() {
     t.classList.toggle("offline", !isOn);
     t.classList.toggle("flagged", isOn && Date.now() - (flagged.get(email) || 0) < 30 * 60_000);
     t.classList.toggle("low", isOn && lowBattery.has(email));
-    t.classList.toggle("msg", chatUnread.has(email));
+    t.classList.toggle("msg", !chatAlertsMuted && chatUnread.has(email));
     const seen = lastSeen.get(email);
     t.querySelector(".meta").textContent = why ? why + (email && !isOn && seen ? ` · last seen ${clock(seen)}` : "") : "";
     t.classList.toggle("reconnecting", inGrace(email));
@@ -758,18 +759,56 @@ function onFrame(m) {
   paintTile(m);
   if (inactiveReason(m.email) === "" && !$("grid").contains(tileFor(m.email) || null)) updateTiles();
   if (zoomEmail === m.email) {
-    if (m.image) $("zimg").src = m.image;
+    if (m.image) showImage($("zimg"), m.image);
     $("zurl").textContent = m.url;
     renderZoomTabs();
   }
 }
+// Swaps in a new picture only once the browser has decoded it, so the old one stays visible meanwhile (no blink).
+function showImage(img, src) {
+  if (img.dataset.src === src) return;
+  img.dataset.src = src;
+  const pre = new Image();
+  pre.src = src;
+  const apply = () => { if (img.dataset.src === src) img.src = src; };
+  pre.decode ? pre.decode().then(apply, apply) : (pre.onload = apply);
+}
+// Reminder on a tile or the zoomed view when no new picture has arrived for a few seconds. The last picture stays.
+const STALE_MS = 15_000;
+function staleNote(email, cantCapture) {
+  const at = lastFrameAt.get(email);
+  if (!screensOn || !online.has(email) || !at) return "";
+  const age = Date.now() - at;
+  if (cantCapture) return "Can't capture this page. Showing the last picture.";
+  return age > STALE_MS ? `No new picture for ${Math.round(age / 1000)}s. Showing the last one.` : "";
+}
+setInterval(() => {
+  if (!watching) return;
+  for (const t of tiles) {
+    const note = t.querySelector(".stale"); if (!note) continue;
+    const img = t.querySelector("img");
+    const txt = img.hidden ? "" : staleNote(t.dataset.email, t.dataset.cantCapture === "1");
+    if (note.textContent !== txt) note.textContent = txt;
+    note.hidden = !txt;
+  }
+  if (zoomEmail) {
+    const f = frames.get(zoomEmail), txt = staleNote(zoomEmail, !!f && !f.image && !!$("zimg").getAttribute("src"));
+    $("zstale").textContent = txt; $("zstale").hidden = !txt;
+  }
+}, 2_000);
 // Draws a frame onto its tile (picture, page title, and the "N tabs" badge).
 function paintTile(m) {
   const t = tileFor(m.email);
   if (t) {
     const img = t.querySelector("img"), ph = t.querySelector(".shot span");
-    if (m.image) { img.src = m.image; img.hidden = false; ph.hidden = true; }
-    else { img.hidden = true; ph.hidden = false; ph.textContent = "(page can't be captured)"; }
+    if (m.image) {
+      ph.hidden = true; img.hidden = false;
+      showImage(img, m.image);
+      t.dataset.cantCapture = "";
+    } else if (!img.hidden && img.src) {
+      // Page can't be captured this time: keep the last picture and say so (see staleNote), never a blank tile.
+      t.dataset.cantCapture = "1";
+    } else { img.hidden = true; ph.hidden = false; ph.textContent = "(page can't be captured)"; }
     t.querySelector(".page").textContent = m.title || m.url;
     t.querySelector(".page").title = m.url || "";
     const b = t.querySelector(".b-tabs");
@@ -787,6 +826,44 @@ function renderChat() {
     : [el("p", { className: "empty", textContent: "No messages yet. Students can write to you from the extension button; you can write to them here." })]));
   box.scrollTop = box.scrollHeight;
 }
+// Student chat on/off (set by teachers) and this browser's "mute alerts" choice.
+let chatOffClasses = new Set(), chatOffStudents = new Set();
+let chatAlertsMuted = localStorage.getItem("chatAlertsMuted") === "1";
+function updateChatButtons() {
+  if (watching) {
+    const off = chatOffClasses.has(watching.id);
+    $("chatclassbtn").textContent = "Student chat: " + (off ? "off" : "on");
+    $("chatclassbtn").classList.toggle("off", off);
+  }
+  $("chatalertbtn").textContent = chatAlertsMuted ? "Unmute alerts" : "Mute alerts";
+  if (zoomEmail) $("zchat").textContent = "Chat: " + (chatOffStudents.has(zoomEmail) ? "off" : "on");
+}
+$("chatclassbtn").onclick = () => { if (watching) wsSend({ type: "chatControl", scope: "class", classId: watching.id, off: !chatOffClasses.has(watching.id) }); };
+$("zchat").onclick = () => { if (zoomEmail) wsSend({ type: "chatControl", scope: "student", email: zoomEmail, off: !chatOffStudents.has(zoomEmail) }); };
+$("chatalertbtn").onclick = () => {
+  chatAlertsMuted = !chatAlertsMuted;
+  localStorage.setItem("chatAlertsMuted", chatAlertsMuted ? "1" : "0");
+  if (chatAlertsMuted) $("toasts").replaceChildren();
+  updateChatButtons(); updateTiles();
+};
+// A speech bubble in the corner for a student's message, so a teacher sees it wherever they are on the page.
+// Clicking it opens that student's chat; the X dismisses it. Opening the student also clears their bubbles.
+function chatToast(email, msg) {
+  const box = $("toasts");
+  const old = box.querySelector(`[data-email="${CSS.escape(email)}"]`); if (old) old.remove();
+  const name = (tileFor(email)?.dataset.title || email.split("@")[0]);
+  const t = el("div", { className: "toast", role: "status" },
+    el("div", { className: "toasttop" }, el("b", { textContent: name }),
+      el("button", { className: "ghost small", textContent: "✕", title: "Dismiss", onclick: (e) => { e.stopPropagation(); t.remove(); } })),
+    el("div", { className: "toastmsg", textContent: msg.text }),
+    el("small", { textContent: "Click to reply" }));
+  t.dataset.email = email;
+  t.onclick = () => { t.remove(); if (watching && tileFor(email)) openZoom(email); };
+  box.append(t);
+  while (box.children.length > 4) box.firstChild.remove();
+  setTimeout(() => t.isConnected && t.remove(), 60_000);
+}
+function clearToasts(email) { $("toasts")?.querySelector(`[data-email="${CSS.escape(email)}"]`)?.remove(); }
 // {type:"chat", email, msg}: one new chat message (from the student, or from a teacher, possibly in another tab).
 // Unanswered student messages give the tile a green mark until the teacher opens that student.
 function onChat(m) {
@@ -794,7 +871,7 @@ function onChat(m) {
   list.push(m.msg);
   chats.set(m.email, list);
   if (m.email === zoomEmail) renderChat();
-  else if (m.msg.from === "student") { chatUnread.add(m.email); updateTiles(); $("livestatus").textContent = `New message from ${m.email.split("@")[0]}.`; }
+  else if (m.msg.from === "student") { chatUnread.add(m.email); updateTiles(); $("livestatus").textContent = `New message from ${m.email.split("@")[0]}.`; if (!chatAlertsMuted) chatToast(m.email, m.msg); }
   if (m.msg.from === "teacher") chatUnread.delete(m.email); // answered (maybe from another tab)
   updateTiles();
 }
@@ -844,11 +921,11 @@ function openZoom(email) {
   const where = dv && (dv.assetId || dv.location) ? [dv.label, dv.location].filter(Boolean).join(" · ") : "";
   $("zdev").textContent = where; $("zdev").classList.toggle("hidden", !where);
   const f = frames.get(email);
-  $("zimg").src = f && f.image ? f.image : "";
+  $("zimg").dataset.src = f && f.image ? f.image : ""; $("zimg").src = $("zimg").dataset.src; $("zstale").hidden = true;
   $("zurl").textContent = f ? f.url : "";
-  chatUnread.delete(email); updateTiles(); chats.set(email, chats.get(email) || []); renderChat();
+  chatUnread.delete(email); clearToasts(email); updateTiles(); chats.set(email, chats.get(email) || []); renderChat();
   wsSend({ type: "chatHistory", email });
-  $("zmsg").value = ""; $("zurlin").value = ""; $("zmute").textContent = "Mute";
+  $("zmsg").value = ""; $("zurlin").value = ""; $("zmute").textContent = "Mute"; updateChatButtons();
   renderZoomTabs();
   renderZoomBlocked();
   updateLockUi();

@@ -58,6 +58,30 @@ export function allowStudentChat(times: number[], now = Date.now()): boolean {
   return true;
 }
 
+// ---- teachers turning student chat off (per class or per student) ----
+// Stored as one setting so it survives restarts. "Off" only stops a student starting or answering a chat; teachers can
+// still message students.
+interface ChatOff { classes: number[]; students: string[] }
+export function chatOff(): ChatOff {
+  try {
+    const v = JSON.parse(getSetting("chat.off") ?? "{}");
+    return { classes: Array.isArray(v.classes) ? v.classes.filter((x: unknown) => Number.isInteger(x)) : [], students: Array.isArray(v.students) ? v.students.filter((x: unknown) => typeof x === "string") : [] };
+  } catch { return { classes: [], students: [] }; }
+}
+export function setChatOff(scope: "class" | "student", key: number | string, off: boolean) {
+  const c = chatOff();
+  const list: (number | string)[] = scope === "class" ? c.classes : c.students;
+  const i = list.indexOf(key);
+  if (off && i < 0) list.push(key);
+  if (!off && i >= 0) list.splice(i, 1);
+  setSetting("chat.off", JSON.stringify(c));
+}
+/** True when this student may not write to teachers: switched off for them, or for every class they are in. */
+export function studentChatBlocked(email: string, classIds: number[], c: ChatOff = chatOff()): boolean {
+  if (c.students.includes(email)) return true;
+  return classIds.length > 0 && classIds.every((id) => c.classes.includes(id));
+}
+
 // ---- the admin-only message log ----
 export interface ChatLogEntry { id: number; at: number; student: string; teacher: string; sender: "student" | "teacher"; classId: number | null; className: string | null; text: string }
 

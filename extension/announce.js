@@ -14,17 +14,24 @@ function render(a) {
   $("msg").textContent = a?.message ?? "";
   const time = a?.at ? new Date(a.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "";
   $("meta").textContent = [a?.className, time].filter(Boolean).join(" · ");
-  $("sent").hidden = true;
+  $("sent").hidden = true; // a new message from the teacher starts fresh
   for (const b of document.querySelectorAll("button.quick, #replyform button")) b.disabled = false;
 }
 async function reply(text) {
   text = text.trim().slice(0, 140);
   if (!text) return;
-  for (const b of document.querySelectorAll("button.quick, #replyform button")) b.disabled = true;
-  await chrome.runtime.sendMessage({ type: "reply", text, at: current?.at }).catch(() => {});
-  $("sent").textContent = `Sent: “${text}”`;
+  const buttons = document.querySelectorAll("button.quick, #replyform button");
+  for (const b of buttons) b.disabled = true;
+  let r = null;
+  try { r = await chrome.runtime.sendMessage({ type: "reply", text, at: current?.at }); } catch {}
+  // Always re-enable, so a student can answer again and again.
+  for (const b of buttons) b.disabled = false;
+  const ok = !!(r && r.ok);
+  $("sent").textContent = ok ? `Sent: “${text}”` : (r && r.error) || "Couldn't send. Try again.";
+  $("sent").style.color = ok ? "" : "#b00020";
   $("sent").hidden = false;
-  $("replytext").value = "";
+  if (ok) $("replytext").value = "";
+  $("replytext").focus();
 }
 chrome.storage.session.get("announce").then(({ announce }) => render(announce));
 chrome.storage.onChanged.addListener((c, area) => area === "session" && c.announce?.newValue && render(c.announce.newValue));
