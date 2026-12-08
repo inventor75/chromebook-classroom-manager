@@ -36,6 +36,9 @@ const $ = (id) => document.getElementById(id);
 let me = null, classes = [], online = new Set(), ws = null;
 let hwOnline = new Map(); // Chromebook (Google Admin device ID) -> email of whoever is signed in on it now
 
+// Every HTTP call to the server goes through here. Sends JSON, returns the parsed JSON answer, and on a non-2xx status
+// throws an Error whose message is the server's {error: "..."} text (pass it to showErr to show it) and whose .status
+// is the HTTP code (401 = signed out, 403 = not allowed, 404, 409 = conflict...).
 async function api(method, url, body) {
   const r = await fetch(url, {
     method,
@@ -47,11 +50,15 @@ async function api(method, url, body) {
   return data;
 }
 let msgTimer = null;
+// Shows an error in the red line at the top of the page for 6 seconds; showErr() with nothing clears it.
 const showErr = (e) => {
   $("msg").textContent = e ? e.message : "";
   clearTimeout(msgTimer);
   if (e) msgTimer = setTimeout(() => ($("msg").textContent = ""), 6000);
 };
+// Tiny element builder used everywhere instead of innerHTML (so text from the server can never become HTML):
+// el("div", { className: "x" }, "text", otherNode). null/undefined/false children are skipped, which allows
+// el("p", {}, cond ? node : null).
 const el = (tag, props = {}, ...kids) => {
   const n = Object.assign(document.createElement(tag), props);
   n.append(...kids.filter((k) => k !== null && k !== undefined && k !== false));
@@ -203,6 +210,7 @@ function connectWs() {
 // the admins to unblock it for the whole school.
 let requests = [], reqFolded = false, reqSeen = new Set();
 const forwardAsks = new Map(); // request id -> { host, email } waiting for "ask an admin?"
+// {type:"unblockRequests", requests} from the server: the full current list. A request not seen before unfolds the dock.
 function setRequests(list) {
   const fresh = list.some((r) => !reqSeen.has(r.id));
   requests = list;
@@ -210,10 +218,14 @@ function setRequests(list) {
   if (fresh) reqFolded = false;
   renderRequests();
 }
+// {type:"unblockAnswered"}: the server confirms an answer. canForward = the school filter blocks that site, so offer
+// to pass it on to the admins (the "Ask an admin" card in renderRequests).
 function onAnswered(m) {
   if (m.canForward) forwardAsks.set(m.id, { host: m.host, email: m.email });
   renderRequests();
 }
+// Draws the request dock in the corner (#reqdock in index.html): first the "ask an admin?" cards, then each waiting
+// request with Yes for this student / Yes whole class / No, sent as {type:"unblockAnswer", id, answer}.
 function renderRequests() {
   const dock = $("reqdock");
   const items = [];
@@ -248,6 +260,8 @@ $("reqfold").onclick = () => { reqFolded = !reqFolded; renderRequests(); };
 // ---------- "Check a site" (before class: is it blocked, and for whom?) ----------
 // On the classes page with a class picker, and in the live view for the class being watched. Uses the school
 // filter's own logic on the server (/api/check-site), so the answer matches what Chromebooks do.
+// Builds the "Check a site" form into box. fixedClassId = the live view's class; without it, a class picker is shown
+// (an admin only sees their own classes there). The answer is drawn by renderCheck.
 function checkSiteBox(box, fixedClassId) {
   const input = el("input", { type: "search", placeholder: "Web address, e.g. kidshealth.org", maxLength: 300 });
   const pick = fixedClassId ? null : el("select", {}, el("option", { value: "" }, "Whole school only"),
@@ -270,6 +284,9 @@ function checkSiteBox(box, fixedClassId) {
     el("div", { className: "muted" }, "Before class, see whether the school filter blocks a site, and for which students or groups."),
     el("div", { className: "row" }, input, pick, go), out);
 }
+// Turns the /api/check-site answer into text: one verdict line, then where it is blocked (school default, org units,
+// groups, students of the class) and what the teacher can do about it. Field meanings: allowed, why, from (which
+// layer decided), teacherCanOpen (false = on the Always blocked list).
 function renderCheck(r, withClass) {
   const host = (() => { try { return new URL(r.url).hostname.replace(/^www\./, ""); } catch { return r.url; } })();
   if (!r.enabled) return el("p", { className: "verdict ok" }, `The school filter is switched off, so ${host} isn't blocked by it.`);
@@ -323,6 +340,8 @@ const cmd = (type, extra = {}) => {
 };
 const isLocked = (email) => lockedIds.has(watching.id) || (lockedStudents[watching.id] || []).includes(email);
 
+// Redraws everything that depends on which tiles are ticked: the scope bar, the button labels ("Lock 3 selected"),
+// the tick boxes and the lock buttons.
 function updateScopeUi() {
   if (!watching) return;
   const who = selected.size ? `${selected.size} selected` : "class";
@@ -340,6 +359,8 @@ function updateScopeUi() {
   updateLockUi();
 }
 
+// Lock state from the server's {type:"locks"} (whole classes, and students locked one by one): status text, the
+// Lock/Unlock buttons, the "Locked" badge on tiles and the zoomed view's button.
 function updateLockUi() {
   if (!watching) return;
   const classLocked = lockedIds.has(watching.id);
@@ -357,6 +378,7 @@ function updateLockUi() {
 }
 let rulesById = {};
 let idleBy = new Map(); // email -> "idle" | "locked" for students whose Chromebook is not in use
+// Shows which class mode is running for the watched class (from {type:"rulesState"}) and enables "Stop".
 function updateRulesUi() {
   if (!watching) return;
   const r = rulesById[watching.id];
@@ -365,6 +387,8 @@ function updateRulesUi() {
   $("rulestatus").classList.toggle("hidden", !r);
   $("rsstop").disabled = !r;
 }
+// {type:"sent"}: how many online Chromebooks got the last command, and how many were skipped because their extension
+// is too old for it (see server/src/protocol.ts).
 function showSent(m) {
   const verb = { openUrl: "Opened on", announce: "Message shown on", closeTabs: "Closed tabs on", mute: "Muted", unmute: "Unmuted", sound: "Played a sound on", soundStop: "Stopped the sound on", timer: "Timer started on", timerStop: "Timer stopped on" }[m.what] || "Sent to";
   let text = `${verb} ${plural(m.count, "online Chromebook")}.`;
@@ -374,6 +398,7 @@ function showSent(m) {
 
 // ---- the small boxes under the control groups (lock message, message, open a page) ----
 const boxes = ["lockbox", "annbox", "pushbox", "timerbox"];
+// Opens one of the small pop-out boxes under the controls (closing the others), or closes it if it was open.
 function toggleBox(id, focus) {
   const open = $(id).classList.contains("hidden");
   for (const b of boxes) $(b).classList.add("hidden");
@@ -393,6 +418,7 @@ $("timerstart").onclick = () => {
 };
 $("timerstop").onclick = () => cmd("timer", { stop: true });
 $("timermin").addEventListener("keydown", (e) => { if (e.key === "Enter") $("timerstart").click(); });
+// Redraws the Timer button as a countdown; called every second and on {type:"timerState"}.
 function showTimer() {
   const left = timerEnds - Date.now();
   const on = left > 0;
@@ -405,10 +431,13 @@ $("lockmsg").addEventListener("input", () => { $("lockmsgbtn").textContent = $("
 
 // ---- modes (saved rule sets): picking one for a class ----
 let ruleSets = [];
+// One line describing a mode, e.g. "Only allows 3 sites · one tab only".
 function modeSummary(r) {
   const base = r.mode === "allow" ? `Only allows ${plural(r.sites.length, "site")}` : r.mode === "block" ? `Blocks ${plural(r.sites.length, "site")}` : "No website limits";
   return [base, r.options.oneTab && "one tab only", r.options.mute && "audio muted"].filter(Boolean).join(" · ");
 }
+// Loads the modes this teacher can use (their own and shared ones) into the live view's mode picker, keeping the
+// current choice (or keepId) selected.
 async function loadRuleSets(keepId) {
   try { ruleSets = await api("GET", "/api/rule-sets"); } catch (e) { ruleSets = []; }
   const sel = $("rulesetsel");
@@ -484,12 +513,15 @@ function addAlert(a, fresh) {
   const t = fresh && tileFor(a.email);
   if (t) { t.classList.add("alert"); setTimeout(() => t.classList.remove("alert"), 30_000); }
 }
+// {type:"flag"}: a safety alert (concerning search or title) for a student; listed in red. Only the student and the time
+// arrive here (the tile also turns red for 30 minutes, see updateTiles).
 function addFlag(m) {
   if (!watching) return;
   alerts.unshift({ email: m.email, host: "", url: "", at: m.at, classId: watching.id, kind: "flag" });
   alerts = alerts.slice(0, 50);
   renderAlerts();
 }
+// Redraws the alerts list under the controls (blocked tries and safety flags), newest first.
 function renderAlerts() {
   $("alerts").classList.toggle("hidden", !alerts.length);
   $("alertlist").replaceChildren(...alerts.map((a) =>
@@ -533,6 +565,7 @@ function watchClass(c) {
 }
 // Students under a stricter school web filter (no reasons or group names), marked on their tiles.
 let restricted = new Set();
+// Asks which students of the class are under a stricter filter, to show the "Stricter filter" badge.
 async function loadRestricted(classId) {
   try {
     const list = await api("GET", `/api/classes/${classId}/restricted`);
@@ -541,6 +574,7 @@ async function loadRestricted(classId) {
     for (const t of tiles) { const b = t.querySelector(".b-strict"); if (b) b.hidden = !restricted.has(t.dataset.email); }
   } catch { /* not important enough to show an error */ }
 }
+// Leaves the live view: tells the server to stop screen pictures ({type:"watch", classId: null}).
 function stopWatching() {
   watching = null; closeZoom(false); selected.clear();
   wsSend({ type: "watch", classId: null });
@@ -556,8 +590,12 @@ function members() {
   return [...out];
 }
 let gridKey = "";
+// A string that changes whenever someone signs in or out on one of the class's Chromebooks; buildGrid() runs again
+// only when it changes (see the "presence" handler in connectWs).
 const deviceKey = () => watching.devices.map((dv) => dv.id + "=" + (hwOnline.get(dv.id) || "")).join("|");
 
+// Builds one student tile: tick box, badges (stricter filter / locked / tab count), the screen picture and a caption.
+// email "" = an empty Chromebook seat with nobody signed in.
 function makeTile(email, title, sub) {
   const img = el("img", { alt: "" }); img.hidden = true;
   const shot = el("div", { className: "shot" }, el("span", { textContent: "waiting…" }), img);
@@ -583,6 +621,9 @@ function makeTile(email, title, sub) {
 }
 
 let tiles = []; // every tile of the watched class, active or not
+// Rebuilds every tile of the watched class from scratch: one per class Chromebook (named by its seat label, showing
+// who is on it), then one per student not on one of those Chromebooks. updateTiles() then sorts them into the
+// "Active" grid and the "Not active" bar.
 function buildGrid() {
   $("livetitle").textContent = classTitle(watching);
   gridKey = deviceKey();
@@ -624,6 +665,8 @@ function inactiveReason(email) {
   return "";
 }
 let placed = "";
+// Puts each tile in "Active" (#grid) or "Not active" (#bars) using inactiveReason(), and sets its marks: offline,
+// flagged (red, 30 minutes), low battery, unread message (green). Runs on presence changes and every 15 seconds.
 function updateTiles() {
   if (!watching) return;
   const active = [], idle = [];
@@ -651,6 +694,8 @@ function updateTiles() {
 }
 setInterval(updateTiles, 15_000); // students drift into "Not active" when their screen stops arriving
 
+// {type:"frame", email, image, url, title, tabs}: a new screen picture from a student's Chromebook, relayed by the
+// server only while this teacher is watching. Updates the tile and, if that student is zoomed, the big view.
 function onFrame(m) {
   if (!watching) return;
   frames.set(m.email, m);
@@ -664,6 +709,7 @@ function onFrame(m) {
     renderZoomTabs();
   }
 }
+// Draws a frame onto its tile (picture, page title, and the "N tabs" badge).
 function paintTile(m) {
   const t = tileFor(m.email);
   if (t) {
@@ -687,6 +733,8 @@ function renderChat() {
     : [el("p", { className: "empty", textContent: "No messages yet. Students can write to you from the extension button; you can write to them here." })]));
   box.scrollTop = box.scrollHeight;
 }
+// {type:"chat", email, msg}: one new chat message (from the student, or from a teacher, possibly in another tab).
+// Unanswered student messages give the tile a green mark until the teacher opens that student.
 function onChat(m) {
   const list = chats.get(m.email) || [];
   list.push(m.msg);
@@ -726,11 +774,14 @@ function renderZoomTabs() {
       close);
   }));
 }
+// The zoomed student's blocked tries this class (from the alerts list).
 function renderZoomBlocked() {
   const mine = alerts.filter((a) => a.email === zoomEmail && a.kind !== "flag").slice(0, 10);
   $("zblocked").replaceChildren(...(mine.length ? mine.map((a) => el("li", { textContent: `${clock(a.at)} ${a.host}`, title: a.url }))
     : [el("li", { textContent: "None this class." })]));
 }
+// Opens the big view of one student (#zoom). Sends {type:"focus", email}, which makes the server ask that one
+// Chromebook for sharper, more frequent pictures ("full" mode in background.js); closeZoom sends focus: null.
 function openZoom(email) {
   zoomEmail = email; zoomTabsKey = "-";
   $("zname").textContent = email;
@@ -755,6 +806,7 @@ function closeZoom(notify = true) {
   $("zoom").classList.add("hidden");
   if (notify) wsSend({ type: "focus", email: null });
 }
+// Like cmd(), but always aimed at just the zoomed student.
 const just = (type, extra) => wsSend({ type, classId: watching.id, students: [zoomEmail], ...extra });
 $("zclose").onclick = () => closeZoom();
 $("zoom").onclick = (e) => { if (e.target === $("zoom")) closeZoom(); };
@@ -777,6 +829,8 @@ document.addEventListener("keydown", (e) => {
 
 // ---------- screen 2: class list ----------
 let editing = null; // { id, node, dirty } the class whose editor is open under its card's row ("new" for a new class)
+// Reloads the class list (GET /api/classes: teachers get their own classes, admins get everyone's), redraws the cards,
+// refreshes "Check a site"'s class picker if the classes changed, and updates the live view if its class changed.
 async function loadClasses() {
   classes = await api("GET", "/api/classes");
   if (editing && !editing.dirty) editing.node = null; // rebuild with the fresh data unless they're mid-edit
@@ -789,6 +843,8 @@ async function loadClasses() {
   }
 }
 
+// One card on the class list: name, period, "N of M online", initials of the students (online ones first),
+// Watch class and Edit.
 function classCard(c) {
   const devices = c.devices || [];
   const onl = c.students.filter((s) => online.has(s)).length + devices.filter((dv) => hwOnline.has(dv.id)).length;
@@ -811,6 +867,7 @@ function classCard(c) {
       el("button", { className: "ghost small", textContent: isOpen ? "Close ▴" : "Edit ▾", onclick: () => toggleEditor(c.id) })));
   return card;
 }
+// Opens or closes a class's editor under its card (asks first if there are unsaved changes). id "new" = new class.
 function toggleEditor(id) {
   if (editing && editing.id === id) {
     if (editing.dirty && !confirm("Close without saving your changes?")) return;
@@ -821,6 +878,7 @@ function toggleEditor(id) {
   }
   renderClasses(true);
 }
+// The open editor is built once and reused, so redraws (every presence update) don't wipe what is being typed.
 function editorNode(c) {
   if (!editing.node) {
     editing.node = c ? buildEditor(c) : buildNewClass();
@@ -862,6 +920,7 @@ function renderClasses() {
   if (focused && root.contains(focused)) focused.focus();
 }
 
+// The "+ New class" form (POST /api/classes). An admin can give the class to another teacher by email.
 function buildNewClass() {
   const name = el("input", { placeholder: "Class name, e.g. Algebra 2", required: true, size: 28 });
   const period = el("input", { placeholder: "Period", size: 6 });
@@ -883,6 +942,9 @@ function buildNewClass() {
   return form;
 }
 
+// A class's editor: name, period, teacher (admins), join codes, the room's Chromebooks, students (picker + textarea).
+// Save sends the whole student list plus studentsBefore, so the server can tell what this teacher added and removed
+// even if someone else changed the class meanwhile (PATCH /api/classes/:id).
 function buildEditor(c) {
   const devices = c.devices || [];
   const chips = el("div", { className: "chips" });
@@ -965,6 +1027,7 @@ function codeRow(c) {
   }
   return row;
 }
+// Makes a new join code for the class (POST /api/classes/:id/join-code) and puts it up big for the projector.
 async function newCode(c, kind) {
   try {
     const code = await api("POST", `/api/classes/${c.id}/join-code`, { kind });
@@ -974,6 +1037,7 @@ async function newCode(c, kind) {
     showCodeView(c, code);
   } catch (e) { showErr(e); }
 }
+// Stops a join code early (DELETE /api/classes/:id/join-code/:kind).
 async function stopCode(classId, kind) {
   try { await api("DELETE", `/api/classes/${classId}/join-code/${kind}`); } catch (e) { showErr(e); }
   if (codeView && codeView.classId === classId && codeView.kind === kind) closeCodeView();
@@ -981,6 +1045,7 @@ async function stopCode(classId, kind) {
   await loadClasses();
 }
 let codeView = null; // { classId, kind, code, expiresAt, joined: [] }
+// The full-screen join code (#codeview). It also lists who joined while it is up (onJoined).
 function showCodeView(c, code) {
   codeView = { classId: c.id, kind: code.kind, code: code.code, expiresAt: code.expiresAt, joined: [] };
   $("cvclass").textContent = classTitle(c);
@@ -990,6 +1055,7 @@ function showCodeView(c, code) {
   renderCodeView();
   $("codeview").classList.remove("hidden");
 }
+// Redraws the expiry line and the "joined just now" list; also every 15 seconds so an expired code shows as such.
 function renderCodeView() {
   if (!codeView) return;
   const expired = Date.now() >= codeView.expiresAt;
@@ -1013,6 +1079,9 @@ function onJoined(m) {
 }
 
 // ---------- student picker (inside a class's editor) ----------
+// The student picker in a class's editor. Searches students the server knows (GET /api/students: anyone who has
+// connected with the extension, or came from a Google directory sync), filtered by group, and adds the ticked ones to
+// the textarea ta. Nothing is saved until the editor's Save.
 function buildPicker(ta) {
   const box = el("div", { className: "picker" });
   const search = el("input", { placeholder: "Search students by name or email", size: 30 });
@@ -1072,16 +1141,20 @@ function buildPicker(ta) {
 let modeEdit = null; // { id: number|null, copyOf?: id } while the editor is open
 let modeSites = [];
 const modeKind = () => document.querySelector('input[name="modekind"]:checked').value;
+// Picks a mode kind ("allow" = only these sites, "block" = all but these, "open" = no site limits, only options).
 function setModeKind(v) {
   for (const r of document.querySelectorAll('input[name="modekind"]')) r.checked = r.value === v;
   $("modesitesbox").classList.toggle("hidden", v === "open");
 }
 for (const r of document.querySelectorAll('input[name="modekind"]')) r.onchange = () => setModeKind(modeKind());
+// The sites of the mode being edited, as removable chips.
 function renderModeChips() {
   $("modechips").replaceChildren(...modeSites.map((s, i) => el("span", { className: "chip" }, s,
     el("button", { type: "button", textContent: "✕", title: "Remove", onclick: () => { modeSites.splice(i, 1); renderModeChips(); } }))));
   if (!modeSites.length) $("modechips").append(el("span", { className: "muted", textContent: "No websites yet." }));
 }
+// Adds what is typed in the site box (several at once, separated by spaces/commas), without http:// or a final "/".
+// The server checks and normalises them again (normSites in server/src/rulesets.ts).
 function addModeSites() {
   const add = $("modesiteinput").value.split(/[\s,;]+/).map((s) => s.trim().replace(/^https?:\/\//, "").replace(/\/$/, "")).filter(Boolean);
   for (const s of add) if (!modeSites.includes(s)) modeSites.push(s);
@@ -1091,6 +1164,8 @@ function addModeSites() {
 $("modesiteadd").onclick = addModeSites;
 $("modesiteinput").addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); addModeSites(); } });
 
+// Opens the mode form for a new mode (r null), to edit r, or to make an own copy of r (copy true). The one form
+// element (#modeform) is moved next to the card being edited by renderModes.
 function openModeEditor(r, copy) {
   modeEdit = { id: r && !copy ? r.id : null, anchor: r ? r.id : null, copy: !!copy };
   $("modeformtitle").textContent = !r ? "New mode" : copy ? `New mode (copy of ${r.name})` : `Editing: ${r.name}`;
@@ -1106,6 +1181,8 @@ function openModeEditor(r, copy) {
 }
 function closeModeEditor() { modeEdit = null; renderModes(); }
 const modeFormEl = $("modeform"); // moved next to the card being edited, so keep hold of it
+// Draws the Modes screen: shared modes, then this teacher's own. Teachers can edit only their own; admins can edit
+// all and mark a mode shared with every teacher. Saved through /api/rule-sets (server/src/rulesets.ts).
 function renderModes() {
   const form = modeFormEl;
   const card = (r) => {
@@ -1158,11 +1235,13 @@ $("modeform").onsubmit = async (e) => {
 
 // ---------- screen 6: users (admin) ----------
 let allUsers = [], ufilter = "", openStrip = null;
+// Admin only: every account (GET /api/users, server/src/accounts.ts), sorted by name.
 async function loadUsers() {
   allUsers = await api("GET", "/api/users");
   allUsers.sort((a, b) => byText(a.name || a.email, b.name || b.email));
   renderUsers();
 }
+// Draws the users table, filtered by the search box and the role buttons (#ufilters).
 function renderUsers() {
   const q = $("usearch").value.trim().toLowerCase();
   const admins = allUsers.filter((u) => u.role === "admin").length;
@@ -1181,6 +1260,9 @@ for (const b of document.querySelectorAll("#ufilters button")) b.onclick = () =>
   for (const x of document.querySelectorAll("#ufilters button")) x.classList.toggle("on", x === b);
   renderUsers();
 };
+// Two table rows for one account: the summary row, and the hidden "•••" strip with its actions (set password,
+// link a Google email, change role, remove). The server refuses removing or demoting the last admin too; the buttons
+// are just hidden here for that case.
 function userRows(u, admins) {
   const act = (fn) => async () => { try { await fn(); showErr(); loadUsers(); } catch (e) { showErr(e); } };
   const enc = encodeURIComponent(u.email);
@@ -1223,6 +1305,8 @@ function userRows(u, admins) {
 }
 $("adduserbtn").onclick = () => $("adduser").classList.toggle("hidden");
 for (const b of document.querySelectorAll(".adduserclose")) b.onclick = () => $("adduser").classList.add("hidden");
+// "Add an account" box: switches between a password account (POST /api/users/local) and Google-sign-in teachers by
+// email (POST /api/users).
 function addTab(local) {
   $("addtablocal").classList.toggle("on", local); $("addtabgoogle").classList.toggle("on", !local);
   $("newlocal").classList.toggle("hidden", !local); $("newteacher").classList.toggle("hidden", local);
@@ -1251,6 +1335,8 @@ $("newteacher").onsubmit = async (e) => {
 let section = "sec-school", dirty = false;
 const SECTIONS = ["sec-school", "sec-server", "extsection", "sec-google", "sec-directory", "sec-security", "sec-screen", "sec-concerning", "sec-backups", "sec-activity", "sec-chatlog"];
 const leaveOk = () => !dirty || confirm("You have unsaved changes in this section. Leave without saving?");
+// Shows one settings section (ids in SECTIONS, matching the section ids in index.html) and runs its loader from the
+// table below, so every section always shows fresh values from the server. force skips the unsaved-changes question.
 function showSection(id, force) {
   if (!force && id !== section && !leaveOk()) return;
   section = id; dirty = false;
@@ -1277,6 +1363,7 @@ function setupState(id, isSetUp) {
   card.classList.toggle("hidden", show);
 }
 for (const b of document.querySelectorAll(".setupgo")) b.onclick = () => { const s = b.closest(".setsec"); s.dataset.reveal = "1"; setupState(s.id, true); };
+// saved()/failed(): the small result line next to a section's Save button (id = that line's element).
 const saved = (id, text = "Saved.") => { $(id).className = "muted ok"; $(id).textContent = text; dirty = false; setTimeout(() => ($(id).textContent = ""), 3000); };
 const failed = (id, err) => { $(id).className = "err"; $(id).textContent = err.message; };
 // All the dots at once, when Settings opens.
@@ -1295,6 +1382,9 @@ async function loadSettingsDots() {
 // ---- School and Server ----
 let curKey = "", keyShown = false;
 const renderKey = () => { $("skey").textContent = keyShown ? curKey : "••••••••"; $("skeyshow").textContent = keyShown ? "Hide" : "Show"; };
+// School and Server sections (GET/PUT /api/settings/server). A value set in the server's .env / Docker environment
+// wins and is shown read-only (lockedByEnvironment), see server/src/config.ts. The student key is the shared secret
+// the extension shows when it connects (the studentKey in the Google Admin policy).
 async function loadServerSettings() {
   const s = await api("GET", "/api/settings/server");
   $("sschool").value = s.schoolName; $("snotice").value = s.signinNotice || ""; $("slook").value = s.defaultLook || "light";
@@ -1331,6 +1421,9 @@ $("skeyrotate").onclick = async () => {
 };
 
 // ---- Chromebooks: install help and health ----
+// Chromebooks section: where the extension is published and the exact JSON policy to paste into Google Admin
+// (built by the server, server/src/extension.ts). With forBanner it only decides whether to show the "install the
+// extension" banner at the top (hidden once any student has connected, or when dismissed in this browser).
 async function loadExtensionSettings(forBanner) {
   const x = await api("GET", "/api/settings/extension");
   if (forBanner) {
@@ -1363,6 +1456,9 @@ document.querySelectorAll(".copy").forEach((b) => b.onclick = async () => {
 $("extbannerbtn").onclick = () => { showView("settings"); showSection("extsection", true); };
 $("extbannerx").onclick = () => { localStorage.setItem("bannerDismissed:" + me.email, "1"); $("extbanner").classList.add("hidden"); };
 const gb = (n) => (n >= 1e9 ? Math.round(n / 1e8) / 10 + " GB" : Math.round(n / 1e6) + " MB");
+// The health table: one row per connected Chromebook, from the "health" reports the extension sends every 30 seconds
+// (sendHealth in extension/background.js). "Recent errors" is that Chromebook's recentErrors list: start there
+// when one Chromebook misbehaves.
 async function loadHealth() {
   const box = $("hlthbox");
   box.textContent = "Loading…";
@@ -1388,6 +1484,7 @@ async function loadHealth() {
 $("hlthbtn").onclick = () => loadChromebooks().catch(showErr);
 
 // ---- Sign-in (Google) ----
+// Google sign-in for teachers (GET/PUT /api/settings/google). Empty client ID = Google sign-in off.
 async function loadGoogleSettings() {
   const g = await api("GET", "/api/settings/google");
   $("gclient").value = g.clientId; $("gdomain").value = g.domain;
@@ -1407,6 +1504,8 @@ $("googlesave").onclick = async () => {
 // ---- Google directory sync ----
 let dirOus = [], dirSel = { studentOus: new Set(), teacherOus: new Set() };
 const fmtTime = (t) => new Date(t).toLocaleString();
+// The org unit tree with tick boxes, for choosing which Google OUs are students and which are teachers. Ticking a
+// parent ticks everything under it, because the server treats a parent as including its children.
 function renderOuList(root, key) {
   root.replaceChildren();
   if (!dirOus.length) { root.append(el("span", { className: "muted", textContent: "Click “Load OUs from Google”." })); return; }
@@ -1424,6 +1523,8 @@ function renderOuList(root, key) {
     root.append(lab);
   }
 }
+// Google directory sync status (server/src/directory.ts): whether a service-account key is uploaded, the admin email
+// it acts as, and how the last sync went. "FAILED — ..." here is the message to look up first when a sync breaks.
 function renderDirState(d) {
   const st = d.status, k = d.key;
   const locked = k.lockedByEnvironment;
@@ -1493,6 +1594,9 @@ $("dirsync").onclick = async () => {
 };
 
 // ---- Security: verified sign-in and device keys ----
+// Security section (server/src/security.ts): verified sign-in (off / warn / required, and the Google client ID the
+// extension uses), and per-Chromebook device keys with open/closed registration. The redirect address shown is the
+// one to register with Google for the extension (deploy/VERIFIED-SIGNIN.md).
 async function loadSecurity() {
   const s = await api("GET", "/api/settings/security");
   $("secredirect").textContent = s.extensionId ? `https://${s.extensionId}.chromiumapp.org/` : "(set the server address first, then reload this page)";
@@ -1512,6 +1616,8 @@ $("secsave").onclick = async () => {
     saved("secmsg");
   } catch (err) { failed("secmsg", err); }
 };
+// Registered Chromebooks (device keys). Block = that Chromebook is refused (close code 4411); Remove = forget it, so
+// it registers again next time if registration is open.
 async function loadDeviceKeys() {
   const rows = await api("GET", "/api/settings/device-keys");
   const when = (t) => new Date(t).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -1529,12 +1635,15 @@ const SCREEN_KEYS = ["thumbMs", "thumbWidth", "thumbQuality", "fullMs", "fullWid
 let screenPresets = {};
 const screenFields = (v) => { for (const k of SCREEN_KEYS) $("sc-" + k).value = k.endsWith("Ms") ? v[k] / 1000 : v[k]; showScreenEstimate(); };
 const readScreen = () => Object.fromEntries(SCREEN_KEYS.map((k) => [k, k.endsWith("Ms") ? Math.round(Number($("sc-" + k).value) * 1000) : Number($("sc-" + k).value)]));
+// A rough "pictures per second" figure for the chosen rates, to help an admin see the load before saving.
 function showScreenEstimate() {
   const v = readScreen();
   if (!(v.thumbMs > 0) || !(v.fullMs > 0)) return ($("sc-estimate").textContent = "");
   const rate = (n) => Math.round((n * 1000) / v.thumbMs + 1000 / v.fullMs);
   $("sc-estimate").textContent = `Watching one class of 30 makes about ${rate(30)} pictures a second; a school of 1000 Chromebooks all watched at once, about ${rate(1000)}.`;
 }
+// Screen pictures section (server/src/screen.ts): rate, width and JPEG quality for thumbnails and the zoomed
+// student. Saved values reach watched Chromebooks at once in a {type:"monitor"} message.
 async function loadScreen() {
   const v = await api("GET", "/api/settings/screen");
   screenPresets = v.presets; screenFields(v); dirty = false;
@@ -1548,6 +1657,8 @@ $("scsave").onclick = async () => {
 
 // ---- Safety alerts (concerning content) ----
 const termsToText = (t) => Object.entries(t).map(([cat, words]) => `[${cat}]\n${words.join("\n")}`).join("\n\n");
+// The word-list box uses a simple text format: a "[category]" line, then one word or phrase per line.
+// termsToText()/textToTerms() convert between that and { category: [words] }.
 function textToTerms(text) {
   const out = {}; let cat = null;
   for (const line of text.split("\n")) {
@@ -1557,6 +1668,8 @@ function textToTerms(text) {
   }
   return out;
 }
+// Safety alerts section (server/src/concerning.ts): on/off, whether page titles are checked too, how long alerts are
+// kept, the word lists typed here, and imported lists (loadConcernSources).
 async function loadConcerningSettings() {
   const c = await api("GET", "/api/settings/concerning");
   $("conon").checked = c.enabled; $("contitles").checked = c.includeTitles; $("condays").value = c.retentionDays;
@@ -1631,6 +1744,7 @@ $("conlog").onclick = async () => {
 };
 
 // ---- Backups ----
+// Backups section (server/src/backup.ts): where they are kept and the latest ones, each a download link.
 function renderBackups(b) {
   $("bknow").disabled = !b.enabled;
   $("bkstate").textContent = b.enabled
@@ -1667,6 +1781,9 @@ const ACT_WORDS = {
   settings: "Changed settings",
 };
 let actOldest = null;
+// The activity log (GET /api/activity, server/src/activity.ts), 100 rows at a time; more = load the next older 100.
+// ACT_KINDS above filters by kind, ACT_WORDS turns action names into words (an unknown action shows its raw name,
+// which tells you which code wrote it).
 async function loadActivity(more) {
   const qs = new URLSearchParams({ limit: 100 });
   const kind = ACT_KINDS[$("actkind").value];
@@ -1694,6 +1811,8 @@ $("actmore").onclick = () => loadActivity(true).catch(showErr);
 
 // ---- Message log (teacher/student chat, admins only) ----
 let clOldest = 0;
+// The message log (GET /api/chat-log, server/src/chat.ts) and the permanent archive files (server/src/archive.ts).
+// A red line here means writing to the archive failed; the reason comes from the server (archive lastError).
 async function loadChatLog(more) {
   const qs = new URLSearchParams({ limit: 100 });
   if ($("clstudent").value.trim()) qs.set("student", $("clstudent").value.trim());
@@ -1741,6 +1860,9 @@ function addTeacherRow() {
   teacherRows.push({ email, name, pass, force });
   $("trows").append(row);
 }
+// The wizard has 5 steps (#s1..#s5 in index.html): setup code, first admin, server address and school, Chromebook
+// security, teachers. Only the last step saves anything (POST /api/setup, server/src/setup.ts); an error sends the
+// person back to the step it belongs to.
 function gotoStep(n) {
   setupStep = n;
   for (let i = 1; i <= 5; i++) $("s" + i).classList.toggle("hidden", i !== n);
@@ -1749,6 +1871,8 @@ function gotoStep(n) {
   $("snext").textContent = n === 5 ? "Finish setup" : "Next";
   $("seterr").textContent = "";
 }
+// Shown instead of everything else while the server has no admin yet (see start). The setup code is printed in the
+// server's log when it starts.
 function showSetup() {
   for (const id of ["app", "login", "pwbox"]) $(id).classList.add("hidden");
   $("setupwrap").classList.remove("hidden");
@@ -1800,6 +1924,8 @@ $("snext").onclick = async () => {
 
 // ---------- switching between Classes, Modes, Users and Settings ----------
 let view = "classes";
+// Switches the top-level page (classes, modes, users, settings, filters), loading what that page needs. Screen
+// pictures are paused while the live view isn't on screen.
 function showView(v) {
   if (view === "settings" && v !== "settings" && !leaveOk()) return;
   if (view === "settings") dirty = false;
