@@ -1,3 +1,27 @@
+// auth.ts: dashboard sign-in sessions and the "who may call this route" guards.
+//
+// How a dashboard user is recognised:
+//   1. They sign in (routes.ts: /api/auth/login for username+password via accounts.ts, /api/auth/google for Google).
+//   2. createSession() stores a random token in the `sessions` table (7 days) and setSessionCookie() sends it as the
+//      httpOnly cookie "sid".
+//   3. Every API request and the /ws/teacher WebSocket look the cookie up with userFromToken().
+//
+// Route guards (used as Fastify `preHandler`s in routes.ts and filter-routes.ts), from loosest to strictest:
+//   requireUserEvenIfMustChange  any session, even one that must still choose a new password (whoami, sign out...)
+//   requireSignedIn              any role, password already chosen
+//   requireUser                  teacher or admin (filter admins are turned away: they only get the Filters page)
+//   requireFilterAdmin           admin or filter admin (the Filters page API)
+//   requireAdmin                 admin only
+//
+// Roles: "teacher", "admin", "filter" (filter admin). See the User type in db.ts.
+//
+// Debugging sign-in problems:
+//   - 401 "not logged in": no cookie or an expired/deleted session (sessions are deleted when an admin resets the
+//     password, and the live socket is closed by revalidateTeachers in index.ts).
+//   - Cookie not kept over plain http: see cookieShouldBeSecure (COOKIE_SECURE forces it either way).
+//   - Google sign-in "wrong domain": ALLOWED_DOMAIN must match the account's Google Workspace domain (hd claim).
+//   - DEV_LOGIN=true enables a passwordless login for local development. Never set it on a real server.
+
 import { randomBytes } from "node:crypto";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { OAuth2Client } from "google-auth-library";
@@ -14,6 +38,7 @@ const adminEmails = () => getConfig("ADMIN_EMAILS").split(",").map(normEmail).fi
 const SESSION_MS = 7 * 24 * 60 * 60 * 1000;
 export const COOKIE = "sid";
 
+// One Google client, rebuilt only when the configured client ID changes (it can be set later from Settings).
 let googleClient: { id: string; client: OAuth2Client } | null = null;
 function google(): OAuth2Client | null {
   const id = googleClientId();
@@ -54,6 +79,7 @@ export function accountForGoogleEmail(email: string): string | undefined {
   return row?.email;
 }
 
+/** Starts a 7-day sign-in session for an account and returns its random token (the cookie value). */
 export function createSession(email: string): string {
   const token = randomBytes(32).toString("hex");
   db.prepare("INSERT INTO sessions (token, email, expires_at) VALUES (?, ?, ?)").run(
@@ -64,10 +90,12 @@ export function createSession(email: string): string {
   return token;
 }
 
+/** Signs out one session (the others of the same account stay). */
 export function destroySession(token: string) {
   db.prepare("DELETE FROM sessions WHERE token = ?").run(token);
 }
 
+/** The account behind a session token, or null if the session doesn't exist or has expired. Read on every request. */
 export function userFromToken(token: string | undefined): User | null {
   if (!token) return null;
   const row = db
@@ -103,6 +131,7 @@ export function setSessionCookie(reply: FastifyReply, token: string) {
   });
 }
 
+// Lets route handlers read `req.user` (set by the guards below) with the right type.
 declare module "fastify" {
   interface FastifyRequest {
     user?: User;
@@ -143,6 +172,7 @@ export async function requireFilterAdmin(req: FastifyRequest, reply: FastifyRepl
   if (req.user!.role !== "admin" && req.user!.role !== "filter") return reply.code(403).send({ error: "Only admins and filter admins can change the web filter." });
 }
 
+/** Admins only (accounts, Settings, school-wide records). */
 export async function requireAdmin(req: FastifyRequest, reply: FastifyReply) {
   await requireUser(req, reply);
   if (reply.sent) return;

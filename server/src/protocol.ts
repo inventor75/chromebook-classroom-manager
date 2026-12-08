@@ -1,4 +1,6 @@
-// The version of the conversation between the Chromebook extension and this server.
+// protocol.ts: the version of the conversation between the Chromebook extension and this server.
+// Used by index.ts (checks ?proto= when a Chromebook connects, sends `hello`) and routes.ts.
+// The extension's side of this is in extension/background.js.
 //
 // Extensions update themselves (the school's Google Admin pulls new versions from wherever the extension is hosted),
 // while a school's server only changes when its admin updates it. So the two are often on different versions.

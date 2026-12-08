@@ -1,3 +1,17 @@
+// db.ts: the one SQLite database connection, plus a few small helpers about classes and who may see which students.
+//
+// Importing this module OPENS AND MIGRATES the database (top-level code below), so any module that imports `db`
+// can assume the tables exist. The tables themselves are defined in migrations.ts; the upgrade runner is migrate.ts.
+// Uses Node's built-in `node:sqlite` (no native add-on to compile), which is why the server needs a recent Node.
+//
+// The class/visibility helpers here are the basis of the permission rules used all over the server:
+//   watchableStudents(user, classId)  -> may this user watch this class? (owner or admin)
+//   visibleStudentEmails(user)        -> which students may this user see at all? (admins: "all")
+// Chromebooks tied to a class (devices.ts) widen these in index.ts (classMembers / visibilityFor).
+//
+// Debugging: tests use an in-memory database (DB_PATH=":memory:"), so each run starts empty. To inspect a real
+// database while the server runs, open a copy; in WAL mode the newest writes may still be in classroom.db-wal.
+
 import { DatabaseSync } from "node:sqlite";
 import fs from "node:fs";
 import path from "node:path";
@@ -44,8 +58,10 @@ export interface ClassRow {
   owner_email: string;
 }
 
+/** Emails are always stored and compared trimmed and lower-case. */
 export const normEmail = (s: string) => s.trim().toLowerCase();
 
+/** Accepts a list or pasted text (separated by spaces, commas, semicolons or new lines); keeps valid-looking, unique emails. */
 export function parseEmails(input: unknown): string[] {
   const list = Array.isArray(input) ? input : String(input ?? "").split(/[\s,;]+/);
   const out = new Set<string>();
@@ -56,6 +72,7 @@ export function parseEmails(input: unknown): string[] {
   return [...out];
 }
 
+/** Replaces a class's whole student list in one transaction (all or nothing). Callers then run onRosterChange. */
 export function setClassStudents(classId: number, emails: string[]) {
   db.exec("BEGIN");
   try {
@@ -69,6 +86,7 @@ export function setClassStudents(classId: number, emails: string[]) {
   }
 }
 
+/** A class row plus its student emails, as the dashboard's class list expects it. */
 export function classWithStudents(c: ClassRow) {
   const students = db
     .prepare("SELECT student_email FROM class_students WHERE class_id = ? ORDER BY student_email")
@@ -76,6 +94,7 @@ export function classWithStudents(c: ClassRow) {
   return { ...c, students: students.map((s) => s.student_email) };
 }
 
+/** Classes a student is in by email (not counting classes they're in only because of the Chromebook they use). */
 export function classIdsForStudent(email: string): number[] {
   const rows = db.prepare("SELECT class_id AS id FROM class_students WHERE student_email = ?").all(email) as {
     id: number;

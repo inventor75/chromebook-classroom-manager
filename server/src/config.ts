@@ -1,3 +1,18 @@
+// config.ts: reading and saving settings.
+//
+// Two layers:
+//   getSetting/setSetting/deleteSetting  raw key/value rows in the `settings` table. Many modules keep their own keys
+//                                        here (filter.*, security.*, concerning.*, screen.*, ui.*, ...): search for
+//                                        `getSetting("` to find who owns which key.
+//   getConfig/setConfig                  named configuration values (PORT, PUBLIC_URL, GOOGLE_CLIENT_ID, STUDENT_KEY...).
+//                                        An environment variable (server/.env or Docker `environment:`) always wins
+//                                        over the copy saved in the database as `config.<NAME>`.
+//
+// Debugging: if a value changed on the Settings page "doesn't take", check whether the same name is set in the
+// environment; the page can't override it (see e.g. studentKeyLockedByEnvironment in secrets.ts). To look at the
+// stored values directly: `sqlite3 classroom.db "SELECT * FROM settings"` (secrets are stored there too, so be careful
+// where you paste the output).
+
 import { db } from "./db.js";
 
 /**

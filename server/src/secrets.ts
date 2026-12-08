@@ -1,3 +1,9 @@
+// secrets.ts: the shared "student key" that lets a Chromebook connect to /ws/student.
+// Used by index.ts (checks it on every connection, creates one on first start), routes.ts (Settings page shows and
+// rotates it) and extension.ts (puts it in the Google Admin policy JSON the Settings page offers).
+// Debugging: every Chromebook failing with close code 4401 right after a change usually means the key in the Google
+// Admin extension policy no longer matches this one (for example STUDENT_KEY changed in .env, or someone rotated it).
+
 import { randomBytes } from "node:crypto";
 import { getConfig, setConfig } from "./config.js";
 

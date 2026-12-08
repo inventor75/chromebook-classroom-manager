@@ -1,3 +1,38 @@
+// =====================================================================================================================
+// routes.ts: the HTTP API behind the dashboard (everything except the Filters page, which is filter-routes.ts)
+// =====================================================================================================================
+//
+// Called once from index.ts: registerRoutes(app, onRosterChange, liveHooks). All routes are JSON under /api/ and are
+// called by server/public/app.js (search there for the path, e.g. `"/api/classes"`). The static dashboard files
+// themselves (index.html, app.js...) are served by @fastify/static in index.ts.
+//
+// Route map (in file order). Guard in [brackets]; see auth.ts for what each guard allows.
+//   Sign-in        GET /api/config [public], POST /api/auth/login|google|dev [public], POST /api/logout,
+//                  GET /api/me, POST /api/account/password [even if must change]
+//   Setup wizard   GET /api/setup/status, POST /api/setup/code, POST /api/setup [public, need the setup code]
+//   Classes        GET|POST /api/classes, PATCH|DELETE /api/classes/:id, GET /api/classes/:id/restricted [user]
+//   Class modes    GET|POST /api/rule-sets, PUT|DELETE /api/rule-sets/:id [user]   (saved modes, rulesets.ts)
+//   Join codes     POST /api/classes/:id/join-code, DELETE .../join-code/:kind, DELETE .../devices/:deviceId,
+//                  PATCH /api/devices/:deviceId [user]                            (devices.ts)
+//   Students       GET /api/students, /api/students/groups [user]                 (students.ts)
+//   Directory      GET /api/directory/students|ous-in-use [user]; settings, key, admin-email, ous, sync [admin]
+//   Accounts       GET|POST /api/users, POST /api/users/local, POST /api/users/:email/password,
+//                  PATCH|DELETE /api/users/:email [admin]
+//   Settings       /api/settings/server|extension|chromebooks|security|device-keys|screen|chat-log|concerning|
+//                  backups|student-key|google [admin]; GET /api/extension-config [public, asked by the extension]
+//   Records        GET /api/chat-log, /api/chat-archive/:name, /api/concerning [admin]; GET /api/activity [user]
+//
+// Conventions:
+//   - Errors are { error: "message for the person" } with a 4xx code; the dashboard shows the message as-is.
+//   - Anything that changes class membership calls onRosterChange() so live connections update (index.ts).
+//   - Anything an admin or teacher changes is written to the activity log with logActivity (activity.ts).
+//   - Teachers get 404 (not 403) for classes that aren't theirs, so the API doesn't reveal which ids exist.
+//   - Settings that are also environment variables refuse changes with 409 while the variable is set (config.ts).
+//
+// Debugging: Fastify logs each request with its status code. To try a route by hand, sign in in a browser and copy
+// the "sid" cookie: curl -H "Cookie: sid=<token>" http://localhost:3000/api/me
+// =====================================================================================================================
+
 import type { FastifyInstance } from "fastify";
 import fs from "node:fs";
 import path from "node:path";
@@ -68,6 +103,7 @@ import {
   type JoinKind,
 } from "./devices.js";
 
+/** Untrusted input -> trimmed string of at most `max` characters (undefined/null become ""). */
 const clean = (s: unknown, max = 100) => String(s ?? "").trim().slice(0, max);
 
 /** A class as the dashboard sees it: students, Chromebooks tied to it, and join codes that still work. */
@@ -75,6 +111,7 @@ const withMembers = (c: ClassRow) => ({ ...classWithStudents(c), devices: classD
 const loadClass = (id: number) =>
   db.prepare("SELECT id, name, period, owner_email FROM classes WHERE id = ?").get(id) as unknown as ClassRow | undefined;
 
+/** Only the class's owner or an admin may change a class (and its codes and Chromebooks). */
 function canEdit(user: User, c: ClassRow) {
   return user.role === "admin" || c.owner_email === user.email;
 }
@@ -120,6 +157,7 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
     throw e;
   };
 
+  // Username + password sign-in (accounts.ts checks the password and the lockout).
   app.post("/api/auth/login", async (req, reply) => {
     const b = (req.body ?? {}) as any;
     try {
@@ -129,6 +167,7 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
     }
   });
 
+  // Google sign-in: the page gets a credential from Google's button (accounts.google.com/gsi) and posts it here.
   app.post("/api/auth/google", async (req, reply) => {
     let verified: { email: string; name?: string };
     try {
@@ -141,6 +180,7 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
     return startSession(id, verified.name, reply);
   });
 
+  // Development only (DEV_LOGIN=true): sign in as any existing account without a password. 404 otherwise.
   app.post("/api/auth/dev", async (req, reply) => {
     if (!devLoginEnabled()) return reply.code(404).send({ error: "not found" });
     return startSession(normEmail(clean((req.body as any)?.email, 200)), undefined, reply);
@@ -161,6 +201,7 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
     }
   });
 
+  // Last step of the wizard: everything at once (see completeSetup in setup.ts).
   app.post("/api/setup", async (req, reply) => {
     const b = (req.body ?? {}) as any;
     const acct = (x: any) => ({ username: x?.email, name: x?.name, password: x?.password, mustChange: x?.mustChange === true });
@@ -197,9 +238,11 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
     return { ok: true };
   });
 
+  // Who is signed in. The dashboard calls this first: 401 shows the sign-in card, mustChange shows "choose a password".
   app.get("/api/me", { preHandler: requireUserEvenIfMustChange }, async (req) => req.user);
 
   // ---- classes ----
+  // Teachers see and change only their own classes; admins see all and may set another teacher as owner.
   app.get("/api/classes", { preHandler: requireUser }, async (req) => {
     const u = req.user!;
     const rows = (
@@ -283,6 +326,9 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
   });
 
   // ---- saved website rule sets ("Testing", "Research", ...) ----
+  // These are saved class modes a teacher can start with one click; starting one happens over the WebSocket
+  // ({type:"rules"} in index.ts), not here. Admins can share one with every teacher (owner = null).
+  /** Validates a rule-set body; returns an error message string, or the cleaned values. */
   const ruleBody = (b: any) => {
     const name = String(b?.name ?? "").trim().slice(0, 60);
     const mode = b?.mode === "allow" || b?.mode === "block" || b?.mode === "open" ? b.mode : null;
@@ -335,6 +381,8 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
   });
 
   // ---- join codes and Chromebooks in a class ----
+  // A "students" code adds whoever types it; a "devices" code ties the Chromebook itself to the class (a classroom
+  // cart). Codes are typed into the extension's pop-up and redeemed over the WebSocket (onJoin in index.ts).
   const kindOf = (k: unknown): JoinKind | null => (k === "students" || k === "devices" ? k : null);
   app.post("/api/classes/:id/join-code", { preHandler: requireUser }, async (req, reply) => {
     const u = req.user!;
@@ -385,7 +433,7 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
   });
   app.get("/api/students/groups", { preHandler: requireUser }, async () => listGroups());
 
-  // ---- directory (students pulled from Google Admin OUs) ----
+  // ---- directory (students pulled from Google Admin OUs; see directory.ts and deploy/DIRECTORY.md) ----
   // Any signed-in teacher can search the synced students to build a class.
   app.get("/api/directory/students", { preHandler: requireUser }, async (req) => {
     const q = (req.query ?? {}) as any;
@@ -567,6 +615,7 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
     return { ok: true };
   });
 
+  // ---- admin: Settings page ----
   // Server address, school name and the student key (the shared secret the Chromebook extension uses).
   const serverSettings = () => ({
     publicUrl: getConfig("PUBLIC_URL"),
@@ -630,6 +679,7 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
     };
   });
 
+  // Settings -> Chromebook health: every connected Chromebook and its last health report (kept in memory in index.ts).
   app.get("/api/settings/chromebooks", { preHandler: requireAdmin }, async () => live.studentHealth());
 
   // ---- how Chromebooks prove who they are (verified Google sign-in, device keys) ----
@@ -710,6 +760,7 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
   });
 
   // Imported word lists for the safety alerts (from a web address, refreshed nightly, or pasted / uploaded once).
+  // See "imported lists" in concerning.ts. Each change re-sends the word lists to every Chromebook (concerningChanged).
   app.get("/api/settings/concerning/sources", { preHandler: requireAdmin }, async () => listSources());
   app.get("/api/settings/concerning/sources/:id", { preHandler: requireAdmin }, async (req, reply) => {
     const words = sourceWords(Number((req.params as any).id));
@@ -797,6 +848,7 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
     return { clientId: googleClientId(), domain: allowedDomain() };
   });
 
+  // Remove an account. Refused for yourself, for the last admin, and for anyone who still owns classes.
   app.delete("/api/users/:email", { preHandler: requireAdmin }, async (req, reply) => {
     const email = normEmail(decodeURIComponent((req.params as any).email));
     if (email === req.user!.email) return reply.code(400).send({ error: "you can't remove yourself" });

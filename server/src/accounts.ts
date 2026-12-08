@@ -1,3 +1,15 @@
+// accounts.ts: local (username + password) accounts for teachers, admins and filter admins.
+//
+// Accounts live in the `users` table. Its key column is called `email` for historical reasons: it is the account
+// id, and for local accounts it is the same as `username` (an email address used only as a login name). An
+// account can also have `google_email`, letting that Google account sign in to it (auth.ts).
+// Used by routes.ts (login, admin account management, own password change), setup.ts (wizard) and index.ts
+// (bootstrapLocalAdmin at startup). Password hashing is in password.ts.
+//
+// Debugging: "Too many wrong passwords" is a 5-minute lock after 5 wrong tries (failed_logins / locked_until
+// columns); an admin's "Set password" clears it. A locked-out only admin can also be recovered by starting the
+// server once with ADMIN_USERNAME/ADMIN_PASSWORD for a NEW username (bootstrapLocalAdmin never changes existing ones).
+
 import { db, normEmail } from "./db.js";
 import { getConfig } from "./config.js";
 import { checkPassword, checkUsername, hashPassword, normUsername, verifyPassword } from "./password.js";
@@ -143,6 +155,7 @@ export async function changeOwnPassword(id: string, current: unknown, next: unkn
   db.prepare("DELETE FROM sessions WHERE email = ? AND token != ?").run(id, keepToken ?? "");
 }
 
+/** Number of admin accounts (0 on a brand-new server, which is what makes the setup wizard appear). */
 export const adminCount = () => (db.prepare("SELECT COUNT(*) AS n FROM users WHERE role = 'admin'").get() as { n: number }).n;
 
 /**

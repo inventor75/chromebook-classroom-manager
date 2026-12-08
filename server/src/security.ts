@@ -1,4 +1,6 @@
-// How a Chromebook proves who it is.
+// security.ts: how a Chromebook proves who it is.
+// Used by index.ts (/ws/student checks keys and tokens on every connection), routes.ts (Settings -> Security, the
+// device-key list) and setup.ts (the wizard's security step). Guide for admins: deploy/VERIFIED-SIGNIN.md.
 //
 // Three layers, each optional and each switched on in Settings (or the setup wizard); with all of them off the
 // server behaves exactly as before (one shared student key, email reported by the extension):
@@ -8,6 +10,13 @@
 //   2. Device keys: after a Chromebook first connects with the shared key, the server gives it a private key of its
 //      own. With enrollment closed, the shared key alone no longer lets a new device in, and one device can be revoked.
 //   3. The shared student key itself (always).
+//
+// Debugging:
+//   - Students show as unverified in "warn" mode: the reason is in verifyGoogleToken's result (wrong client ID,
+//     account outside ALLOWED_DOMAIN, email mismatch, Google unreachable from the server...). Checks are cached for
+//     10 minutes per token, so a fix on the Google side can take that long to show.
+//   - A Chromebook closed with 4412 forgets its device key and registers again (while enrollment is open);
+//     4411 means an admin revoked it. Settings -> Security lists every registered device key.
 import { createHash, randomBytes } from "node:crypto";
 import { db, normEmail } from "./db.js";
 import { getConfig, getSetting, setSetting } from "./config.js";
@@ -45,6 +54,7 @@ export function checkSecuritySettings(b: Partial<{ verifyMode: unknown; verifyCl
   return null;
 }
 
+/** Saves only the fields given (undefined = leave as is). Returns a problem message instead of saving, or null. */
 export function saveSecuritySettings(b: Partial<{ verifyMode: unknown; verifyClientId: unknown; deviceKeys: unknown; enrollmentOpen: unknown }>): string | null {
   const problem = checkSecuritySettings(b);
   if (problem) return problem;
@@ -93,6 +103,8 @@ export async function verifyGoogleToken(token: string, claimed: string, fetchImp
 }
 
 // ---------- device keys ----------
+// Stored in the `device_tokens` table. Only a SHA-256 hash of each key is kept, so a copy of the database can't be
+// used to impersonate a Chromebook. The extension stores its key locally and offers it instead of the shared key.
 const DEVICE_PREFIX = "dk_";
 export const looksLikeDeviceKey = (s: unknown) => typeof s === "string" && s.startsWith(DEVICE_PREFIX) && s.length > 20;
 

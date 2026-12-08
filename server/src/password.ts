@@ -1,3 +1,7 @@
+// password.ts: password hashing and the rules for usernames and passwords of local accounts.
+// Used by accounts.ts (create, sign in, change/reset password). No database access here, so it is easy to test
+// (password.test.ts). Accounts that sign in with Google don't use any of this.
+
 import { randomBytes, scrypt as scryptCb, timingSafeEqual, type ScryptOptions } from "node:crypto";
 
 // scrypt is a deliberately slow, memory-hungry password hash that ships with Node, so there is no extra

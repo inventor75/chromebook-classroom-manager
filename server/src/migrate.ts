@@ -1,3 +1,9 @@
+// migrate.ts: the database upgrade runner (the list of upgrades itself is in migrations.ts). Called once at startup
+// by db.ts. Tested in migrate.test.ts.
+// Debugging a failed upgrade: the server refuses to start and prints "Database migration N (name) failed and was
+// undone". The database stays at the previous version, and db.ts saved a copy (classroom.db.before-vN-<time>.bak)
+// before the first change. Check the version with `sqlite3 classroom.db "PRAGMA user_version"`.
+
 import type { DatabaseSync } from "node:sqlite";
 
 /**

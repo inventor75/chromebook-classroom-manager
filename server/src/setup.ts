@@ -1,3 +1,10 @@
+// setup.ts: the first-run setup wizard's server side.
+// Used by index.ts (prints the setup code at startup while needsSetup() is true) and routes.ts (/api/setup/...
+// endpoints the wizard page in public/app.js calls). Creates the first admin (and optional teachers) through
+// accounts.ts, and saves the server address, school name and optional security choices.
+// Debugging: lost the setup code? It is printed in the server log at startup (`docker compose logs classroom`);
+// after 10 wrong tries the code stops working until the server restarts and prints a new one.
+
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import { AccountError, adminCount, createLocalAccount, validateNewAccount, type NewLocalAccount } from "./accounts.js";
 import { getSetting, setConfig, setSetting } from "./config.js";

@@ -1,3 +1,9 @@
+// paths.ts: where the server keeps its files on disk. Used by db.ts, backup.ts, archive.ts, directory.ts,
+// routes.ts and index.ts (the /ext/ static route). In Docker, DATA_DIR is the mounted volume (see docker-compose.yml);
+// in a plain install it is the folder the server was started from (usually server/).
+// Debugging "my data is gone after a restart": check which folder DATA_DIR / DB_PATH point at; when the database is
+// upgraded, db.ts logs the path of the copy it saved, which also shows where the database is.
+
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";

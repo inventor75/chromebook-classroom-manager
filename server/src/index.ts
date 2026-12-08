@@ -1,3 +1,70 @@
+// =====================================================================================================================
+// index.ts: the server's entry point and its live "switchboard"
+// =====================================================================================================================
+//
+// WHAT THIS FILE DOES
+//   Starts the web server (Fastify) and holds everything that is LIVE and IN MEMORY:
+//     - every connected Chromebook (the `students` map, keyed by the extension's deviceId)
+//     - every open teacher dashboard (the `teachers` map, keyed by its WebSocket)
+//     - class locks, class modes ("website rules"), timers and teacher-approved sites (all in memory on purpose:
+//       a server restart releases them, so nothing can get stuck on forever)
+//   and routes messages between the two kinds of WebSocket:
+//     /ws/student  one per Chromebook (extension/background.js connects here)
+//     /ws/teacher  one per open dashboard tab (server/public/app.js connects here)
+//
+//   Everything that is STORED (accounts, classes, filter policies, logs...) lives in the SQLite database and is
+//   handled by the other modules; the HTTP API for it is in routes.ts (dashboard/admin) and filter-routes.ts
+//   (Filters page). This file wires those in near the bottom (registerRoutes / registerFilterRoutes) and hands them
+//   callbacks so a change saved over HTTP is pushed to live connections at once.
+//
+// HOW TO READ IT (top to bottom)
+//   1. Types and in-memory state       Student, TeacherConn, locks, rules, timers, approvals
+//   2. "recompute*" functions          the core pattern (see below)
+//   3. handleTeacherMessage            every command a dashboard can send (watch, lock, rules, openUrl, announce...)
+//   4. Student message handlers        onStudentChat, onConcerning, onBlocked, onJoin, onFilterEvent, onCheck...
+//   5. School web filter + unblock     sendFilter / recomputeFilters, onCheck, approvals, onUnblockRequest/Answer
+//   6. Startup                         bootstrap accounts, Fastify plugins (cookie, helmet CSP, websocket, static)
+//   7. Routes                          registerFilterRoutes, registerRoutes, /health, /ws/student, /ws/teacher
+//   8. Shutdown                        SIGTERM/SIGINT handling
+//
+// THE "RECOMPUTE" PATTERN (most important idea in this file)
+//   State changes never send messages directly. Instead, a change updates the in-memory maps and then calls a
+//   recompute function (recomputeLocks, recomputeRules, recomputeMonitoring, recomputeHistory, recomputeFilters,
+//   recomputeApprovals). Each one works out what EVERY connected Chromebook should have, compares it with a "key"
+//   remembered on the Student (lockKey, rulesKey, historyKey, filterKey, approvedKey, classesKey...) and sends a
+//   message only when the key changed. A key of "?" means "this extension hasn't been told anything yet", which
+//   forces the first send after a (re)connect; that is what clears a lock an extension kept across a server restart.
+//   Debugging tip: if a Chromebook isn't getting an update, check that the change calls the right recompute*, and
+//   that the key string actually includes the field that changed.
+//
+// WEBSOCKET CLOSE CODES SENT TO CHROMEBOOKS (the extension reacts to these; see extension/background.js)
+//   4401 unauthorized / key changed     wrong student key, or the admin rotated the key
+//   4403 sign-in could not be verified  verified sign-in is "required" and Google didn't confirm the account
+//   4409 replaced                       the same deviceId connected again (a newer connection wins)
+//   4411 this Chromebook was blocked    its device key was revoked (security.ts)
+//   4412 unknown device key             a device key the server doesn't know (or device keys are off)
+//   4413 registration is closed         device keys are on and enrollment is closed; the shared key isn't enough
+//   4426 extension too old              protocol below MIN_EXTENSION_PROTOCOL (protocol.ts)
+//   1012 server restarting              clean shutdown; the extension reconnects by itself
+//   Close codes sent to DASHBOARDS: 4401 signed out / unauthorized, 4403 account changed or filter-admin account.
+//
+// MESSAGES FROM A CHROMEBOOK (/ws/student, handled at the bottom of this file)
+//   frame, nav, idle, health, blocked, join, chat/reply, concerning, filterApplied, filterEvent, check,
+//   unblockRequest, visit
+// MESSAGES TO A CHROMEBOOK
+//   hello, enrolled, monitor, lock, rules, history, concerning, classes, filter, checked, approved, timer, sound,
+//   openUrl, announce, closeTabs, mute, joinResult, chatResult, unblockResult, unblockDecision
+//
+// DEBUGGING
+//   - GET /health returns { ok, students: <connected Chromebooks> } (silent in the log, Docker polls it).
+//   - Fastify logs every HTTP request; the student key is redacted from URLs (redactUrl below).
+//   - Admin Settings -> Chromebook health shows each connection's version, idle state and last health report
+//     (studentHealth callback below), and Filters -> Overview shows which Chromebooks run the current filter
+//     (the `status` callback passed to registerFilterRoutes).
+//   - Timers in this file: pruneLocks every 15 s; sessions/unblock/chat/timer cleanup every 60 s; recomputeFilters
+//     every 60 s; revalidateTeachers every 60 s; log pruning every 6 h.
+// =====================================================================================================================
+
 import Fastify from "fastify";
 import cookie from "@fastify/cookie";
 import helmet from "@fastify/helmet";
@@ -48,18 +115,27 @@ import {
   redeemJoinCode,
 } from "./devices.js";
 
+// ---------- 1. Types and in-memory state ----------
+
 const PORT = Number(getConfig("PORT", "3000"));
+/** Constant-time comparison of the key a Chromebook offered with the real student key (hashing first evens out lengths). */
 const sameKey = (a: unknown, b: string) => {
   const x = createHash("sha256").update(String(a ?? "")).digest();
   return timingSafeEqual(x, createHash("sha256").update(b).digest());
 };
-const MAX_FRAME_CHARS = 600_000;
+const MAX_FRAME_CHARS = 600_000; // biggest screen picture (base64 data: URL) relayed to teachers; larger ones are dropped
 
+/** What a Chromebook is asked to capture: nothing, small thumbnails (class grid) or a big picture (zoomed-in view). */
 type MonitorMode = "off" | "thumb" | "full";
 
 /** Picture rate, size and sharpness from Settings → Screen pictures (see screen.ts). */
 const frameSettings = () => screenForExtension();
 
+/**
+ * One live Chromebook connection (/ws/student). Created in `proceed` inside the /ws/student handler and removed when
+ * the socket closes. Nothing here is saved: the fields ending in "Key" remember what this extension was last told
+ * (see "the recompute pattern" at the top), and the arrays/maps of times are per-connection rate limits.
+ */
 interface Student {
   deviceId: string; // the extension's own random ID for this Chromebook profile (one connection each)
   hw: string; // Google Admin's device ID for the Chromebook ("" if unknown); ties it to classes by hardware
@@ -113,6 +189,9 @@ interface Health {
   storage: { total: number; free: number } | null; // bytes, built-in storage
 }
 
+// Feature gates by extension version. Chromebooks update on their own schedule, so before sending a message an older
+// extension wouldn't understand, the server checks the version it reported when it connected (`?ext=`). Commands
+// skipped this way are counted as "old" in the teacher's "sent to N" reply (see sendToStudents).
 /** True if the student's extension is at least `min` (e.g. "0.7.0"). Unknown versions count as old. */
 function extAtLeast(s: Student, min: string) {
   if (s.version === "unknown") return false;
@@ -133,6 +212,7 @@ const SOUNDS: Record<string, string> = { ding: "Ding", chime: "Chime", buzzer: "
 /** Extension version with page history, concerning-content checks, device keys and verified sign-in. */
 const EXT_V10 = "0.10.0";
 
+/** One open dashboard tab (/ws/teacher). A teacher watches at most one class at a time per tab. */
 interface TeacherConn {
   user: User;
   token: string; // the login session this dashboard opened with; re-checked when accounts change
@@ -141,6 +221,9 @@ interface TeacherConn {
   focus: string | null; // student currently zoomed in on
 }
 
+// The two live registries. Note: `students` is keyed by deviceId (one entry per Chromebook profile), so the same
+// student signed in on two Chromebooks appears twice. Code that targets "a student" loops over students.values()
+// and matches on .email.
 const students = new Map<string, Student>();
 const teachers = new Map<WebSocket, TeacherConn>();
 
@@ -176,9 +259,12 @@ interface RulesInfo {
 const rules = new Map<number, RulesInfo>();
 const RULES_MAX_MS = 2 * 60 * 60 * 1000;
 
+/** Sends one JSON message if the socket is still open (readyState 1); silently skips closed sockets. */
 const send = (socket: WebSocket, msg: unknown) => {
   if (socket.readyState === 1) socket.send(JSON.stringify(msg));
 };
+
+// ---------- 2. Who sees whom, and the recompute* functions ----------
 
 /**
  * Who a teacher may see: students in their classes, plus whoever is on a Chromebook tied to one of their classes.
@@ -258,7 +344,12 @@ function refreshWatch(t: TeacherConn) {
   if (t.focus && !t.watching.has(t.focus)) t.focus = null;
 }
 
-/** Tell each student's extension whether it should be locked (only sends on change). */
+/**
+ * Tell each student's extension whether it should be locked (only sends on change).
+ * A student can be under several locks at once (a class lock for each of their classes, plus a single-student lock);
+ * the one that lasts longest wins. Debugging: a Chromebook that stays locked after "Unlock" usually means another of
+ * its classes (or a single-student lock from another class) is still locked; the `locks` message to dashboards shows both.
+ */
 function recomputeLocks() {
   for (const s of students.values()) {
     if (!locks.size && !studentLocks.size && !s.lockKey) continue;
@@ -291,7 +382,11 @@ function sendLocks(only?: [WebSocket, TeacherConn]) {
   }
 }
 
-/** Same as recomputeLocks, for website rules. */
+/**
+ * Same as recomputeLocks, for website rules (a teacher's "class mode"). The longest-lasting mode among the student's
+ * classes wins, and `rulesClassId` remembers which class that is (blocked-site alerts and unblock requests go to it).
+ * Class modes are separate from the school web filter (sendFilter below): the extension combines the two.
+ */
 function recomputeRules() {
   for (const s of students.values()) {
     if (!rules.size && !s.rulesKey) continue;
@@ -313,6 +408,7 @@ function recomputeRules() {
   }
 }
 
+/** Tells dashboards which of their classes have a mode running (so the live view shows it and offers "Stop"). */
 function sendRulesState(only?: [WebSocket, TeacherConn]) {
   for (const [socket, t] of only ? [only] : teachers) {
     const out: Record<number, { mode: string; name: string; sites: string[]; oneTab: boolean; mute: boolean }> = {};
@@ -342,6 +438,7 @@ function sendConcerningRules(only?: Student) {
   for (const s of only ? [only] : students.values()) if (extAtLeast(s, EXT_V10)) send(s.socket, msg);
 }
 
+/** Drops locks and class modes that have run out (or whose class was deleted), then tells everyone. Runs every 15 s. */
 function pruneLocks() {
   let locksChanged = false;
   for (const [id, l] of locks) {
@@ -373,6 +470,8 @@ function pruneLocks() {
   }
 }
 setInterval(pruneLocks, 15_000);
+// Once a minute: end class sessions nobody is watching any more (history.ts), move unanswered unblock requests on
+// to the admins when their class has ended, drop old chats and finished timers.
 setInterval(() => {
   const watched = [...teachers.values()].flatMap((t) => (t.watchClassId === null ? [] : [t.watchClassId]));
   if (pruneSessions(watched).length) recomputeHistory();
@@ -383,6 +482,8 @@ setInterval(() => {
   if (gone) sendTimerStates();
 }, 60_000).unref();
 setInterval(() => { try { pruneConcerning(); pruneChatLog(); } catch { /* not important */ } }, 6 * 3600_000).unref();
+
+// ---------- Messages, timers and class names (student side) ----------
 
 /**
  * A student wrote to their teacher: from the toolbar pop-up ("chat") or as a reply to a teacher's message ("reply").
@@ -432,6 +533,11 @@ function sendClassNames(s: Student) {
   send(s.socket, { type: "classes", names });
 }
 
+/**
+ * Called whenever class membership may have changed (a class was edited/deleted, a student joined with a code,
+ * a Chromebook was tied to a class...). routes.ts calls it after every roster change over HTTP. It re-runs every
+ * recompute so locks, modes, watching and approvals follow the new membership straight away.
+ */
 const onRosterChange = () => {
   recomputeApprovals();
   for (const s of students.values()) sendClassNames(s);
@@ -457,6 +563,24 @@ function safeUrl(raw: unknown): string | null {
   }
 }
 
+// ---------- 3. Commands from a teacher's dashboard (/ws/teacher) ----------
+
+/**
+ * Every live-view command a dashboard sends arrives here as JSON {type, ...}. The sending side is server/public/app.js
+ * (search there for `type: "lock"` etc.). Each branch checks the teacher may act on the class (via targets() or
+ * watchableStudents/classMembers), changes the in-memory state, calls the matching recompute*, records the action
+ * in the activity log (activity.ts) and usually answers {type:"sent", what, count, old} so the page can say
+ * "sent to N Chromebooks (M need an update)". Problems are answered with {type:"error", error} and shown to the teacher.
+ *
+ *   watch / focus     which class (and which zoomed-in student) this tab watches -> drives screen capture
+ *   lock              lock/unlock a class or chosen students          rules      start/stop a class mode
+ *   openUrl           open a page on students' Chromebooks            announce   pop-up message
+ *   chat / chatHistory one-to-one messages with a student             timer      countdown on screens
+ *   sound             play a sound                                    closeTabs  close tabs
+ *   mute              mute/unmute audio                               history    pages visited this session
+ *   unblockAnswer / unblockForward   answer a student's unblock request (see unblock.ts)
+ *   endClass          release everything this class set and forget its session data
+ */
 function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
   let m: any;
   try {
@@ -712,6 +836,8 @@ function sendToStudents(emails: Set<string>, msg: unknown, needs?: string) {
   return { count, old };
 }
 
+// ---------- 4. Reports from a Chromebook (/ws/student) ----------
+
 /** The extension matched something concerning in a search (or title). Logged for admins; teachers only see a red mark. */
 function onConcerning(s: Student, m: any) {
   const cfg = concerningSettings();
@@ -731,7 +857,9 @@ function onConcerning(s: Student, m: any) {
   for (const [ts, t] of teachers) if (t.watching.has(s.email)) send(ts, { type: "flag", email: s.email, at: now });
 }
 
+/** Clamps an untrusted number into 0..max (anything odd becomes 0). */
 const num = (x: unknown, max: number) => Math.max(0, Math.min(max, Math.round(Number(x) || 0)));
+/** Turns an extension's raw health report into a safe, size-limited Health object (never trust the Chromebook's JSON). */
 function cleanHealth(m: any): Health {
   const errors = Array.isArray(m.errors)
     ? m.errors.slice(-5).map((e: any) => ({ at: num(e?.at, 8.64e15), what: String(e?.what ?? "").slice(0, 160) }))
@@ -758,7 +886,13 @@ function cleanTabs(raw: unknown) {
   );
 }
 
-// ---------- school web filter ----------
+// ---------- 5. School web filter ----------
+// The filter policy for each student is worked out by filtering.ts (compileFor), from the settings saved on the
+// Filters page (filter-routes.ts). Here we only deliver it: each Chromebook gets {type:"filter", ...policy} when
+// the policy's version string `v` changes, and the extension answers {type:"filterApplied", v} once it has installed
+// the rules (extension/filter.js). Filters -> Overview compares the two to list Chromebooks not on the current rules.
+// Debugging: if a Chromebook ignores a filter change, compare its filterV with expectedV on that Overview; an
+// extension older than 0.13.0 never sends filterApplied, so its filterV stays "".
 /** Send this student's extension its web filter, if it changed since the last time (or "off"). */
 function sendFilter(s: Student, cache?: Map<string, ReturnType<typeof compileFor>>) {
   let p = cache?.get(s.email);
@@ -788,10 +922,7 @@ startOnlineListScheduler(recomputeFilters);
 // Imported safety-alert word lists: downloaded again every night.
 startSourceScheduler(() => sendConcerningRules());
 
-/**
- * The extension asks about sites it hasn't seen yet ({type:"check", hosts:[...]}), when the student's policy uses
- * online block lists. Answered with the ones that are blocked, and how hard; capped so one Chromebook can't flood it.
- */
+/** This server's own host name (from PUBLIC_URL), so a check never reports the server itself as blocked. */
 const serverHostName = () => {
   try {
     return new URL(getConfig("PUBLIC_URL")).hostname;
@@ -799,6 +930,12 @@ const serverHostName = () => {
     return "";
   }
 };
+/**
+ * The extension asks about sites it hasn't seen yet ({type:"check", hosts:[...]}), when the student's policy uses
+ * online block lists (online-lists.ts; the lists are far too big to send to a Chromebook). Answered with the ones
+ * that are blocked, and how hard ("tier"); capped at 120 hosts a minute so one Chromebook can't flood it. The answer
+ * carries the policy version `v` so the extension can ignore answers meant for an older policy.
+ */
 function onCheck(s: Student, m: any) {
   const p = s.filterPolicy;
   if (!p || !Array.isArray(m.hosts)) return;
@@ -821,12 +958,19 @@ function onCheck(s: Student, m: any) {
 }
 setInterval(() => { try { pruneFilterEvents(); unblock.pruneRequests(); } catch { /* not important */ } }, 6 * 3600_000).unref();
 
-// ---------- unblock requests (see unblock.ts) ----------
+// ---------- Unblock requests (see unblock.ts for the stored side, deploy/FILTER.md for the user-facing rules) ----------
+// Flow: block page (extension/blocked.js + unblock.js) -> {type:"unblockRequest"} -> onUnblockRequest. In class, the
+// request goes to the class's teacher (sendUnblockQueues -> dashboard pop-up) who answers with
+// {type:"unblockAnswer"} -> onUnblockAnswer, which adds the site to `approvals` below. Out of class (or when a teacher
+// didn't answer before class ended) it goes to Filters -> Unblock requests, answered over HTTP in filter-routes.ts,
+// which calls the `decided` callback below to tell the student.
 // Sites a teacher opened for the rest of the lesson, by class: for one student, or ("*") for the whole class.
 // In memory on purpose, like a class mode: they end with the class (End class, or the session timing out).
 const approvals = new Map<number, Map<string, Set<string>>>();
+/** A class counts as "in class now" while its session is running (a teacher has it open) or a class mode is on. */
 const inClassNow = (cid: number) => sessionRunning(cid) || rules.has(cid);
 
+/** Sites teachers opened for this student right now, from every class of theirs that is in class now. */
 function approvedFor(s: Student): string[] {
   const out = new Set<string>();
   for (const cid of classIdsFor(s)) {
@@ -836,6 +980,7 @@ function approvedFor(s: Student): string[] {
   }
   return [...out].sort();
 }
+/** Sends {type:"approved", sites} when the list changed; the extension lets these through both the filter and class mode. */
 function sendApproved(s: Student) {
   const sites = approvedFor(s);
   const key = sites.join(",");
@@ -843,6 +988,7 @@ function sendApproved(s: Student) {
   s.approvedKey = key;
   send(s.socket, { type: "approved", sites });
 }
+/** Forgets approvals of classes that are no longer in class, then re-sends every Chromebook's list if it changed. */
 function recomputeApprovals() {
   for (const cid of [...approvals.keys()]) if (!inClassNow(cid)) approvals.delete(cid);
   for (const s of students.values()) sendApproved(s);
@@ -879,13 +1025,19 @@ function tellStudent(r: unblock.UnblockRequest, by: string): boolean {
   }
   return told;
 }
+/** On connect: deliver decisions made while this Chromebook was offline, and mark them told so they aren't sent twice. */
 function tellDecisions(s: Student) {
   try {
     for (const r of unblock.untold(s.email)) if (tellStudent(r, "the school")) unblock.markTold(r.id);
   } catch { /* not important */ }
 }
 
-/** A student asked for a blocked site from the block page: {type:"unblockRequest", id, url, reason}. */
+/**
+ * A student asked for a blocked site from the block page: {type:"unblockRequest", id, url, reason}.
+ * Order of checks: valid page -> rate limit (5 per 10 min) -> already an open request for this site -> not on the
+ * Always-blocked list (unblock.requestable) -> in class or actually blocked by the filter. Every refusal is answered
+ * with {type:"unblockResult", ok:false, error} which the block page shows as-is.
+ */
 function onUnblockRequest(s: Student, m: any) {
   const answer = (r: object) => send(s.socket, { type: "unblockResult", id: m.id, ...r });
   const target = unblock.requestHost(m.url);
@@ -916,7 +1068,10 @@ function onUnblockRequest(s: Student, m: any) {
   answer({ ok: true, to: r.status === "teacher" ? "teacher" : "admins" });
 }
 
-/** The teacher's yes or no: {type:"unblockAnswer", id, answer: "student" | "class" | "no", note}. */
+/**
+ * The teacher's yes or no: {type:"unblockAnswer", id, answer: "student" | "class" | "no", note}.
+ * A yes is kept only in memory (`approvals`) and ends with the class; nothing is written into the filter settings.
+ */
 function onUnblockAnswer(socket: WebSocket, t: TeacherConn, m: any) {
   const r = unblock.getRequest(Number(m.id));
   if (!r || r.classId === null || watchableStudents(t.user, r.classId) === null) return send(socket, { type: "error", error: "no access to that request" });
@@ -973,7 +1128,10 @@ function onFilterEvent(s: Student, m: any) {
   logFilterEvent(s.email, kind, url, String(m.detail ?? ""), now);
 }
 
-/** A student's Chromebook reached a site the class's website rules don't allow: log it and tell their teachers. */
+/**
+ * A student's Chromebook reached a site the class's website rules don't allow: log it and tell their teachers.
+ * (Not the school filter: filter blocks arrive as {type:"filterEvent", kind:"blocked"} and go to onFilterEvent.)
+ */
 function onBlocked(s: Student, rawUrl: unknown) {
   if (!s.rulesKey || s.rulesKey === "?") return; // only while the server has rules in force for this student
   let host = "", url = "";
@@ -1018,6 +1176,10 @@ function onJoin(s: Student, m: any) {
   const out = { type: "joined", classId: r.classId, kind: r.kind, email: s.email, device: device?.label ?? "" };
   for (const [ts, t] of teachers) if (watchableStudents(t.user, r.classId) !== null) send(ts, out);
 }
+
+// ---------- 6. Startup ----------
+// Order matters: the database is already open and migrated (importing db.ts does that), then the first accounts and
+// the student key are made, then Fastify and its plugins start, then the routes are registered and we listen.
 
 bootstrapAdmins();
 await bootstrapLocalAdmin();
@@ -1095,6 +1257,10 @@ if (extDist) {
   app.log.info(`serving the self-hosted extension from ${extDist} at /ext/`);
 }
 
+// ---------- 7. Routes ----------
+// HTTP routes live in filter-routes.ts (Filters page) and routes.ts (everything else). They can't reach the live
+// maps in this file directly, so they get small callbacks: "something changed, push it out" or "tell me who's online".
+
 registerFilterRoutes(app, {
   changed: recomputeFilters,
   decided: (r) => {
@@ -1139,6 +1305,13 @@ registerRoutes(app, onRosterChange, {
 // Polled every 30 s by Docker's health check, so it's kept out of the log.
 app.get("/health", { logLevel: "silent" }, async () => ({ ok: true, students: students.size }));
 
+/**
+ * A Chromebook connects. Query string (set by extension/background.js): deviceId, email, ext (version), proto,
+ * hw/serial/asset/loc (Google Admin device info, managed Chromebooks only), group (optional OU label from policy).
+ * Steps: check the key (shared student key, or this Chromebook's own device key) -> optionally verify the Google
+ * sign-in (security.ts) -> enroll a device key if that feature is on -> `proceed` registers the Student and sends
+ * it everything it should have right now. If a Chromebook won't connect, its close code (top of file) says why.
+ */
 app.get("/ws/student", { websocket: true }, (socket, req) => {
   const q = req.query as Record<string, string>;
   // The key (or this Chromebook's own device key) and, when sign-in checking is on, the Google token travel in the
@@ -1232,6 +1405,8 @@ app.get("/ws/student", { websocket: true }, (socket, req) => {
   sendApproved(student); // sites a teacher opened for this lesson
   tellDecisions(student); // answers to unblock requests that came while this Chromebook was away
 
+  // Every message from this Chromebook. Unknown types are ignored on purpose (see protocol.ts), so a newer
+  // extension can send things this server doesn't know yet.
   socket.on("message", (data) => {
     let m: any;
     try {
@@ -1303,6 +1478,8 @@ app.get("/ws/student", { websocket: true }, (socket, req) => {
   });
   }; // end of proceed
 
+  // Verified sign-in (security.ts, deploy/VERIFIED-SIGNIN.md): "off" skips Google entirely; "warn" checks the
+  // token when one is sent and just marks the student verified or not; "required" refuses anyone not confirmed.
   const vmode = verifyMode();
   const begin = (verified: boolean) => {
     if (socket.readyState !== 1) return; // went away while we were checking
@@ -1360,6 +1537,11 @@ app.addHook("onResponse", async (req, reply) => {
 // ...and once a minute for sessions that simply expired.
 setInterval(revalidateTeachers, 60_000).unref();
 
+/**
+ * A dashboard tab connects (server/public/app.js). Authenticated by the login cookie (auth.ts), same-origin only.
+ * On connect it gets presence, locks, running modes and waiting unblock requests; then every message goes to
+ * handleTeacherMessage. Closing the tab stops any screen capture it caused.
+ */
 app.get("/ws/teacher", { websocket: true }, (socket, req) => {
   // Browsers send the login cookie on same-origin WebSockets; reject cross-site pages.
   const origin = req.headers.origin;
@@ -1388,6 +1570,7 @@ app.get("/ws/teacher", { websocket: true }, (socket, req) => {
 
 await app.listen({ port: PORT, host: "0.0.0.0" });
 
+// ---------- 8. Shutdown ----------
 // Clean shutdown (docker stop, systemctl stop, Ctrl+C): stop accepting connections, then close the database so
 // nothing is cut off halfway through a write. Chromebooks reconnect by themselves when the server is back.
 let stopping = false;
