@@ -24,6 +24,38 @@
 // ("check") and remembers the blocked answers ("learned" blocks) as rules of the right strength. Those stay on the
 // Chromebook, offline too, until the policy or the lists change. The first visit to a listed site can show for a
 // moment before the answer comes back and the tab is moved to the block page.
+//
+// MAP OF THIS FILE
+//   cleanFilter()                    checks every field of the {type:"filter"} policy message from the server
+//   learned / maybeCheck / onChecked online block lists: ask the server ({type:"check"}), remember blocked answers
+//   alwaysBlocks / filterBlocks      the same decision as decide() in server/src/filtering.ts, in JavaScript
+//   teacherBlocks / teacherOpens /   how the filter and a teacher's class mode (background.js) give way to each other
+//   teacherOverrideRules
+//   buildFilterRules()               the policy as Chrome dynamic network rules, layered by priority (FP below)
+//   installFilter / setFilter        put the rules in, move open tabs off blocked sites, tell the server ("filterApplied")
+//   filterReport / flushFilterOutbox blocked tries and bypass attempts sent to the server ({type:"filterEvent"})
+//   bypass tricks                    data: addresses, incognito, other extensions, proxy takeover
+//   school-wide records              {type:"visit"} reports, only when switched on in the Filters page
+//   restart                          last block of the file: reinstalls the stored policy after a browser/worker restart
+//
+// RULE PRIORITIES (FP below; higher wins). Reading from the top: Always blocked (200) > teacher's allowed sites
+// during a class (150) > the classroom server itself (120) > stricter blocks and bypass list (110) > blocked parts of
+// sites (105) > allowed parts of sites (104) > blocked sites inside allowed ones (101) > ordinary blocks (100) >
+// SafeSearch / YouTube restricted mode (1). Class mode session rules use 2 and 3, so the filter wins over them
+// except where background.js adds TEACHER-priority exceptions.
+//
+// DEBUGGING (in the background worker's DevTools console; see the header of background.js)
+//   - filterState                     the policy in force; filterState.v is the version the dashboard shows per device
+//   - learned, checked                online-list answers remembered on this Chromebook
+//   - chrome.declarativeNetRequest.getDynamicRules().then(console.log)   the rules Chrome actually has
+//   - filterBlocks("https://example.com/")   what this Chromebook would do with an address
+//   - chrome.storage.local.get(["filter","filterInstalled","learned"]).then(console.log)   what survives restarts
+//   - If a device reports "error" as its applied filter version ({type:"filterApplied"}), Chrome refused a rule:
+//     recentErrors holds the message ("filter rules: ..."), and the fallback in installFilter() installed only the
+//     plain site lists.
+//   - If a site is blocked on the Chromebook but the Filters page's site test (or a teacher's "Check a site") says
+//     allowed (or the reverse),
+//     filterBlocks() and decide() in server/src/filtering.ts have drifted apart: keep their steps in the same order.
 
 let filterState = null; // the compiled policy from the server, or null when filtering is off
 const FILTER_PAGE = BLOCKED_PAGE + "?by=filter";

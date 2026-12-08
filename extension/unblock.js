@@ -5,6 +5,18 @@
 // in class, otherwise to the school's admins (server/src/unblock.ts). A teacher's yes opens the site until the class
 // ends: the server sends the list of such sites ("approved"), and they go in as SESSION rules that beat the class mode
 // and the school filter, but never the Always blocked list (whose rules have a higher priority still).
+//
+// THE WHOLE TRIP OF ONE REQUEST
+//   blocked.js "Ask to unblock" -> runtime message {type:"unblockRequest"} -> background.js -> sendUnblockRequest() here
+//   -> WebSocket {type:"unblockRequest", id, url, reason} -> server/src/unblock.ts stores it and tells the teacher/admins
+//   -> the server answers at once with {type:"unblockResult", id, ok, to} (the block page says who it went to)
+//   -> later a teacher/admin decides on the dashboard -> the server sends {type:"unblockDecision"} (onUnblockDecision
+//      below) and, for a teacher's yes (this student or the whole class), a new {type:"approved", sites} list (setApproved below).
+//   An admin's yes (for the school or for this student) changes the filter policy on the server instead, which arrives
+//   as a new {type:"filter"} message (filter.js).
+//
+// DEBUGGING: approvedSites in the worker console; chrome.storage.session.get("decisions") for the answers the block
+// page shows; approved sites are session rules with ids from 5000 (see installRules in background.js).
 
 let approvedSites = []; // whole sites a teacher opened for this lesson
 chrome.storage.session.get("approved").then(({ approved }) => { if (Array.isArray(approved)) approvedSites = approved; });

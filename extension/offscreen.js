@@ -1,4 +1,7 @@
+// offscreen.js: the script of offscreen.html.
 // Hidden helper page. The extension's background worker can't read the battery or play audio, so it asks this page.
+// Created on demand by ensureOffscreen() in background.js; messages: {type:"battery"}, {type:"playSound", url, volume,
+// maxMs} and {type:"stopSound"}.
 let audio = null, cutoff = null;
 const stop = () => { clearTimeout(cutoff); if (audio) { audio.pause(); audio = null; } };
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {

@@ -1,4 +1,6 @@
-/* Shared look for the pages students see (same palette as the teacher dashboard). Red only for the lock icon, the
+/* student.css: used by every extension page a student sees (popup, block page, lock screen, teacher message,
+   identify). The timer pill (timer.js) has its own styles inside a closed shadow root, so this file never touches it.
+   Shared look for the pages students see (same palette as the teacher dashboard). Red only for the lock icon, the
    blocked icon and the one main button on a page. */
 :root { --nav: #2A0F55; --accent: #5B2BB5; --main: #E8183C; --page: #F4EFFB; --ink: #1E1530; --muted: #6B6480; --line: #E2DAF0; }
 * { box-sizing: border-box; }

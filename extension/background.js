@@ -1,5 +1,46 @@
 // Student extension service worker (MV3).
 //
+// WHAT THIS FILE IS
+//   The "brain" of the extension that runs on every student Chromebook. It keeps one WebSocket open to the classroom
+//   server (server/src/index.ts, path /ws/student), obeys the commands the server sends (lock, class modes, open a page,
+//   mute, timer, screen pictures...) and reports back what the teacher dashboard needs (screen pictures, open tabs,
+//   health, idle state, blocked attempts, class browsing history, safety alerts).
+//
+//   Chrome MV3 service workers are not long-lived: Chrome stops this worker when idle and starts it again on an event.
+//   So every piece of state that must survive (lock, class rules, mute, timer, filter...) is also kept in
+//   chrome.storage.session and restored at the top level when the worker starts. A 30-second alarm (bottom of the file)
+//   wakes the worker to reconnect and to check expiry/failsafe timers.
+//
+// HOW IT CONNECTS TO THE REST
+//   - filter.js and unblock.js are loaded at the very end with importScripts(); they share this global scope, so
+//     functions such as filterBlocks, teacherOpens, teacherOverrideRules, installFilter, approvedRules, onChecked,
+//     setApproved, sendUnblockRequest, alwaysBlocks and filterReport are defined there but called here (and vice versa:
+//     they use ws, rulesState, getConfig, BLOCKED_PAGE... from this file).
+//   - Extension pages talk to this worker with chrome.runtime.sendMessage: popup.js (status / join / chat),
+//     announce.js (reply), blocked.js (blocked / unblockRequest / canRequest), offscreen.js (battery / sounds),
+//     identify.js (writes typedEmail to storage), lock.js and timer.js (read chrome.storage.session).
+//   - The message vocabulary in both directions is listed in the header of server/src/index.ts; the version number
+//     of that conversation is PROTOCOL below and server/src/protocol.ts on the server.
+//
+// MAP OF THIS FILE (search for the "----------" markers)
+//   config + sign-in token + device ID + hardware IDs -> connect() -> handleCommand() (server -> extension messages)
+//   join a class / chat   website rules (class modes)   one tab only   mute   idle   class history
+//   concerning content (safety alerts)   offscreen helper   class timer   sounds   hardware status   health
+//   teacher message popup   close tabs   push a URL   screen lock   screen capture   messages from extension pages
+//   keepalive alarm   importScripts(filter.js, unblock.js)
+//
+// DEBUGGING
+//   - Open chrome://extensions, turn on Developer mode, and click "service worker" under this extension to get its
+//     DevTools console. Useful things to inspect there: ws.readyState, rulesState, lockState, muteState, filterState,
+//     concern, historyOn, recentErrors, frameCfg.
+//   - chrome.storage.session.get(null).then(console.log) shows everything that survives a worker restart.
+//   - chrome.declarativeNetRequest.getSessionRules().then(console.log) shows the blocking rules actually in force
+//     for class modes (ids below 1000 class mode, 1000+ teacher overrides, 5000+ approved unblock requests). The school
+//     filter uses DYNAMIC rules instead: chrome.declarativeNetRequest.getDynamicRules() (see filter.js).
+//   - If a Chromebook never shows up on the dashboard: check the WebSocket close code in the console. The server's
+//     codes are explained in the header of server/src/index.ts; the ones this file reacts to are in sock.onclose.
+//   - "recentErrors" is what an admin sees as this device's health errors on the dashboard.
+//
 // Config: when Google Admin pushes a managed policy (serverUrl set), ONLY the policy is used,
 // so students can't repoint or impersonate via the options page. Without a policy (local
 // development), settings come from the options page.
@@ -30,6 +71,9 @@ chrome.storage.onChanged.addListener((changes, area) => {
   if (area === "local" && changes.typedEmail) connect();
 });
 
+// ---------- configuration ----------
+// Where settings come from: the managed policy pushed by Google Admin (keys described in extension/schema.json:
+// serverUrl, studentKey, group, askForEmail...) or, on a test machine with no policy, the options page (options.js).
 async function getConfig() {
   const managed = await chrome.storage.managed.get(null).catch(() => ({}));
   if (managed.serverUrl) return { ...managed, emailOverride: "", managed: true };
@@ -69,6 +113,8 @@ async function getGoogleToken(cfg, email) {
   }
 }
 
+// A random ID made the first time this extension runs on this Chrome profile, kept in chrome.storage.local. The server
+// uses it (with the email) to tell two Chromebooks of the same student apart. Not the hardware ID: see getHardware.
 async function getDeviceId() {
   const { deviceId } = await chrome.storage.local.get("deviceId");
   if (deviceId) return deviceId;
@@ -100,6 +146,11 @@ async function getHardware(cfg) {
   return hardware;
 }
 
+// ---------- connect to the classroom server ----------
+// Opens the WebSocket if one isn't already open or opening. Safe to call as often as you like: the keepalive alarm,
+// browser startup, settings changes and the identify page all call it. Returns early (staying offline) when there is
+// no email to connect as, or no usable key. What the server checks on its side (key, device key, Google token,
+// protocol version) is in the WebSocket section of server/src/index.ts.
 async function connect() {
   if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) return;
   const cfg = await getConfig();
@@ -166,6 +217,10 @@ async function connect() {
   };
 }
 
+// ---------- messages from the server ----------
+// One branch per message type; each hands off to the function for that feature further down (or in filter.js /
+// unblock.js). To trace a teacher action end to end: dashboard (server/public/app.js) -> server (index.ts, which sends
+// the message) -> the branch here -> the feature's function.
 // Messages from the server. Anything this version doesn't recognise is ignored on purpose: a newer server may
 // send commands an older extension doesn't know, and that must never break it.
 function handleCommand(msg) {
@@ -843,6 +898,9 @@ async function downscale(dataUrl, maxW, quality) {
 
 // (No notice is drawn on students' pages. The toolbar popup and the red dot on the toolbar icon show when a teacher is
 // viewing the screen; see popup.js.)
+// ---------- messages from the extension's own pages ----------
+// Each kind of message is accepted only from the page that is meant to send it (checked with sender.url), so a web
+// page can never pretend to be the popup or the block page. Returning true keeps sendResponse open for an async answer.
 const POPUP_URL = chrome.runtime.getURL("popup.html");
 chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (sender.id === chrome.runtime.id && (sender.url || "").startsWith(POPUP_URL)) {
@@ -888,7 +946,10 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   }
 });
 
+// ---------- keepalive and startup ----------
 // MV3 workers sleep; an alarm wakes us to reconnect.
+// Every 30 seconds: release a lock / class mode / mute whose time is up or whose server has been gone longer than
+// FAILSAFE_MS, re-check one-tab mode and other extensions, send health and idle, and reconnect if needed.
 chrome.alarms.create("keepalive", { periodInMinutes: 0.5 });
 chrome.alarms.onAlarm.addListener(() => {
   checkLockExpiry();

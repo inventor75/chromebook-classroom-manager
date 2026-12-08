@@ -1,3 +1,7 @@
+// identify.js: the script of identify.html.
+// Writing typedEmail to chrome.storage.local makes background.js connect at once (its storage.onChanged listener).
+// To test it again, clear it from the worker console: chrome.storage.local.remove("typedEmail").
+//
 // Shown only when Chrome has no signed-in account to read the student's email from (see background.js).
 // The typed email is kept on this device and sent to the classroom server when the extension connects.
 document.getElementById("f").addEventListener("submit", async (e) => {

@@ -1,3 +1,5 @@
+// timer.js: a content script (listed in manifest.json) that runs on web pages; see setTimer in background.js.
+//
 // The countdown a teacher starts for the class. Runs on ordinary web pages and draws a small pill in the top-right
 // corner while a timer is running; it cannot be clicked, so it never gets in the way. The time itself lives in
 // chrome.storage.session (put there by background.js); nothing here talks to the server or reads the page.

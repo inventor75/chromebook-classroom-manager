@@ -1,3 +1,13 @@
+// blocked.js: the script of blocked.html, the page a student sees instead of a site that is not allowed.
+//
+// HOW A STUDENT GETS HERE: a Chrome network rule redirects the tab to blocked.html#<the blocked address>. Class mode
+// rules are built in buildRules (background.js); school filter rules in buildFilterRules (filter.js), which add
+// "?by=filter". Tabs already open on a blocked site are moved here by sweepOpenTabs / sweepForFilter.
+// WHAT IT DOES: shows which site was blocked and why, tells the background worker ({type:"blocked"}) so the teacher or
+// the Filters page sees the attempt, and offers "Ask to unblock" (see unblock.js for the whole trip of a request).
+// DEBUGGING: open the page's own DevTools (right-click > Inspect); the decision arrives through
+// chrome.storage.session "decisions", which you can watch from the background worker's console.
+//
 // The address that was blocked comes after the "#" (see buildRules in background.js). "?by=filter" means the school's
 // web filter blocked it (filter.js) rather than the class's mode.
 const byFilter = new URLSearchParams(location.search).get("by") === "filter";

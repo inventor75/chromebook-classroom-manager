@@ -1,6 +1,11 @@
+// announce.js: the script of announce.html, the pop-up window with a teacher's message.
+// background.js (showAnnouncementNow) stores the message in chrome.storage.session "announce" and opens this window;
+// the window re-renders when storage changes, so a newer message replaces the old one in place.
+//
 // Shows the latest message a teacher sent (stored by background.js). A newer message replaces it in place.
-// Replies ("Got it", "I need help", a short typed reply) go to background.js; sending them on to the teacher is not
-// built yet (front end only for now).
+// Replies ("Got it", "I need help", a short typed reply) go to background.js as {type:"reply"}, which sends them to
+// the server; the server treats them like a student chat message (onStudentChat in server/src/index.ts, stored by
+// server/src/chat.ts) and shows them to the student's teachers.
 const $ = (id) => document.getElementById(id);
 let current = null;
 function render(a) {

@@ -1,3 +1,10 @@
+// popup.js: the script of popup.html, the window that opens from the extension's toolbar icon.
+//
+// Asks the background worker for {type:"status"} (answered in the "messages from the extension's own pages" section
+// of background.js) and lists what is going on: connected or not (with the reason the server turned it away, if any),
+// locked, screen being viewed, class mode, timer, history recording, the student's classes. Also sends {type:"join"}
+// for a join code and {type:"chat"} for "Message my teacher". The popup has no connection of its own.
+//
 // Toolbar popup: shows whether this Chromebook is connected, and lets a student type a join code.
 // The background worker does the talking to the server (see joinClass in background.js).
 const $ = (id) => document.getElementById(id);
