@@ -163,13 +163,14 @@ function connectWs() {
       const now = Date.now();
       const next = new Set(m.students.map((s) => s.email));
       for (const em of next) { if (!online.has(em)) onlineSince.set(em, now); lastSeen.set(em, now); }
+      for (const em of online) if (!next.has(em)) lastSeen.set(em, now); // just dropped: the grace period starts now
       online = next;
       idleBy = new Map(m.students.filter((s) => s.idle && s.idle !== "active").map((s) => [s.email, s.idle]));
       lowBattery = new Set(m.students.filter((s) => s.low).map((s) => s.email));
       hwOnline = new Map(m.students.filter((s) => s.hw).map((s) => [s.hw, s.email]));
-      renderClasses();
-      // On a class with Chromebooks, who sits at which one changes the tiles; otherwise just their state.
-      if (watching && watching.devices.length && deviceKey() !== gridKey) buildGrid(); else updateTiles();
+      for (const [hw, em] of hwOnline) hwRecent.set(hw, { email: em, at: now });
+      onAnyHw = new Set(hwOnline.values());
+      schedulePresenceRedraw();
     }
     else if (m.type === "joined") onJoined(m);
     else if (m.type === "frame") onFrame(m);
@@ -548,6 +549,7 @@ function watchClass(c) {
   restricted = new Set();
   watching = { id: c.id, name: c.name, period: c.period, students: c.students, devices: c.devices || [] };
   frames.clear(); lastFrameAt.clear(); selected.clear(); alerts = []; alertsClearedAt = 0; renderAlerts();
+  tileCache = new Map(); placed = ""; $("grid").replaceChildren(); $("bars").replaceChildren();
   screensOn = true; $("screens").textContent = "Hide screens"; $("grid").classList.remove("noshots");
   $("livestatus").textContent = ""; $("lockmsg").value = ""; $("annmsg").value = ""; $("lockmsgbtn").textContent = "+ lock message";
   for (const b of boxes) $(b).classList.add("hidden");
@@ -586,13 +588,45 @@ $("stopwatch").onclick = stopWatching;
 // Everyone in the watched class right now: its students, plus whoever is signed in on its Chromebooks.
 function members() {
   const out = new Set(watching.students);
-  for (const dv of watching.devices) { const e = hwOnline.get(dv.id); if (e) out.add(e); }
+  for (const dv of watching.devices) { const e = seatEmail(dv.id); if (e) out.add(e); }
   return [...out];
 }
+// With a big class (or a whole school) on one page, someone's Chromebook is always dropping its connection for a few
+// seconds (Wi-Fi blips, the extension's worker waking up, lids closing). A student who drops stays where they are,
+// with their last picture, for this long before they move to "Not active", so tiles don't blink in and out.
+const GRACE_MS = 45_000;
+const inGrace = (email) => !!email && !online.has(email) && Date.now() - (lastSeen.get(email) || 0) < GRACE_MS;
+const hwRecent = new Map(); // Chromebook -> { email, at }: who was last signed in on it and when
+let onAnyHw = new Set(); // emails signed in on some Chromebook right now
+// Who sits at a Chromebook: whoever is on it now, or whoever just dropped off it (still in their grace period and not
+// back on another Chromebook).
+function seatEmail(hw) {
+  const now = hwOnline.get(hw);
+  if (now) return now;
+  const r = hwRecent.get(hw);
+  if (r && inGrace(r.email) && !onAnyHw.has(r.email)) return r.email;
+  return "";
+}
+// Presence can arrive many times a second with a big class (every sign-in, sign-out, idle and battery change, school
+// wide). Redraw at most every half second.
+let presenceTimer = 0;
+function schedulePresenceRedraw() {
+  if (presenceTimer) return;
+  presenceTimer = setTimeout(() => {
+    presenceTimer = 0;
+    renderClasses();
+    refreshGrid();
+  }, 500);
+}
+// On a class with Chromebooks, who sits at which one changes the tiles; otherwise just their state.
+function refreshGrid() {
+  if (watching && watching.devices.length && deviceKey() !== gridKey) buildGrid(); else updateTiles();
+}
+
 let gridKey = "";
-// A string that changes whenever someone signs in or out on one of the class's Chromebooks; buildGrid() runs again
-// only when it changes (see the "presence" handler in connectWs).
-const deviceKey = () => watching.devices.map((dv) => dv.id + "=" + (hwOnline.get(dv.id) || "")).join("|");
+// A string that changes whenever someone signs in or out on one of the class's Chromebooks (after the grace period);
+// buildGrid() runs again only when it changes (see refreshGrid).
+const deviceKey = () => watching.devices.map((dv) => dv.id + "=" + seatEmail(dv.id)).join("|");
 
 // Builds one student tile: tick box, badges (stricter filter / locked / tab count), the screen picture and a caption.
 // email "" = an empty Chromebook seat with nobody signed in.
@@ -621,6 +655,9 @@ function makeTile(email, title, sub) {
 }
 
 let tiles = []; // every tile of the watched class, active or not
+// Tiles kept between rebuilds (key: email + caption), so a rebuild reuses the same element and its picture instead of
+// blanking every screen back to "waiting…". Cleared when a different class is opened.
+let tileCache = new Map();
 // Rebuilds every tile of the watched class from scratch: one per class Chromebook (named by its seat label, showing
 // who is on it), then one per student not on one of those Chromebooks. updateTiles() then sorts them into the
 // "Active" grid and the "Not active" bar.
@@ -630,23 +667,31 @@ function buildGrid() {
   const all = new Set(members());
   for (const e of selected) if (!all.has(e)) selected.delete(e); // removed from the class, or left its Chromebook
   // The room's Chromebooks (named by seat) showing whoever is on each, then students not on one of them.
+  const old = tileCache;
+  tileCache = new Map();
+  const tile = (email, title, sub) => {
+    const k = email + "\n" + title;
+    const t = old.get(k) || makeTile(email, title, sub);
+    t.querySelector(".cap b").title = sub;
+    tileCache.set(k, t);
+    return t;
+  };
   tiles = [];
   const shown = new Set();
   for (const dv of watching.devices) {
-    const email = hwOnline.get(dv.id);
+    const email = seatEmail(dv.id);
     if (email && !shown.has(email)) {
       shown.add(email);
-      tiles.push(makeTile(email, `${dv.label} · ${shortName(email)}`, `${dv.label}\n${email}`));
+      tiles.push(tile(email, `${dv.label} · ${shortName(email)}`, `${dv.label}\n${email}`));
     } else if (!email) {
-      tiles.push(makeTile("", dv.label, dv.lastEmail ? `Last used by ${dv.lastEmail}` : dv.label));
+      tiles.push(tile("", dv.label, dv.lastEmail ? `Last used by ${dv.lastEmail}` : dv.label));
     }
   }
-  for (const email of watching.students) if (!shown.has(email)) tiles.push(makeTile(email, shortName(email), email));
+  for (const email of watching.students) if (!shown.has(email)) tiles.push(tile(email, shortName(email), email));
   tiles.sort((a, b) => byText(a.dataset.title, b.dataset.title));
-  $("grid").replaceChildren(); $("bars").replaceChildren();
-  placed = "";
   updateTiles();
-  for (const [, f] of frames) if (all.has(f.email)) paintTile(f);
+  // Only brand-new tiles need their last picture; reused ones still show it.
+  for (const [, f] of frames) if (all.has(f.email)) { const t = tileFor(f.email); if (t && t.querySelector("img").hidden) paintTile(f); }
   updateScopeUi();
 }
 function tileFor(email) { return tiles.find((t) => t.dataset.email === email); }
@@ -654,7 +699,7 @@ function tileFor(email) { return tiles.find((t) => t.dataset.email === email); }
 // Why a student is in "Not active", or "" when they are active.
 function inactiveReason(email) {
   if (!email) return "nobody signed in";
-  if (!online.has(email)) return "offline";
+  if (!online.has(email)) return inGrace(email) ? "" : "offline";
   const idle = idleBy.get(email);
   if (idle === "locked") return "screen locked";
   if (idle) return "away";
@@ -671,7 +716,7 @@ function updateTiles() {
   if (!watching) return;
   const active = [], idle = [];
   for (const t of tiles) {
-    const email = t.dataset.email, isOn = online.has(email);
+    const email = t.dataset.email, isOn = online.has(email) || inGrace(email);
     const why = inactiveReason(email);
     (why ? idle : active).push(t);
     t.classList.toggle("offline", !isOn);
@@ -680,19 +725,28 @@ function updateTiles() {
     t.classList.toggle("msg", chatUnread.has(email));
     const seen = lastSeen.get(email);
     t.querySelector(".meta").textContent = why ? why + (email && !isOn && seen ? ` · last seen ${clock(seen)}` : "") : "";
+    t.classList.toggle("reconnecting", inGrace(email));
     if (!isOn) t.querySelector(".shot span").textContent = email ? "offline" : "nobody signed in";
   }
   // Only move tiles when who is where changed, so screens don't flicker.
   const key = active.map((t) => t.dataset.title).join("|") + "#" + idle.map((t) => t.dataset.title).join("|");
   if (key !== placed) {
     placed = key;
-    $("grid").replaceChildren(...active);
-    $("bars").replaceChildren(...idle);
+    placeInOrder($("grid"), active);
+    placeInOrder($("bars"), idle);
   }
   $("activecount").textContent = String(active.length);
   $("idlecount").textContent = String(idle.length);
 }
-setInterval(updateTiles, 15_000); // students drift into "Not active" when their screen stops arriving
+// Puts exactly these nodes in parent, in this order, moving only the ones that are out of place. Taking a screen
+// picture out of the page and putting it back can make it blink, so tiles that stay put are never touched.
+function placeInOrder(parent, nodes) {
+  const want = new Set(nodes);
+  for (const c of [...parent.children]) if (!want.has(c)) c.remove();
+  nodes.forEach((n, i) => { if (parent.children[i] !== n) parent.insertBefore(n, parent.children[i] || null); });
+}
+// Students drift into "Not active" when their screen stops arriving or their grace period runs out.
+setInterval(() => { if (watching) refreshGrid(); }, 5_000);
 
 // {type:"frame", email, image, url, title, tabs}: a new screen picture from a student's Chromebook, relayed by the
 // server only while this teacher is watching. Updates the tile and, if that student is zoomed, the big view.
