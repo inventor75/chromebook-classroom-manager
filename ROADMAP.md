@@ -172,6 +172,23 @@ alongside it, so filtering starts OFF and an admin switches it on.
 - [ ] Policy labels as an OU source (for schools without directory sync).
 - [ ] A school default packed into the extension, for a Chromebook that has never reached the server.
 - [ ] Keyword blocks; time windows (school hours vs after hours); off-campus rules for schools that send Chromebooks home.
+- [ ] Close the gap on the first visit to a site on an online list (it can show for a moment before the Chromebook
+      hears back): a shared answer cache, or the most-visited sites of each list sent with the policy.
+- [ ] Before a big online list is switched on, check the server has the disk space (about 150 MB per million sites)
+      and warn on the Online lists page if it doesn't.
+- [ ] A page listing who holds the admin and filter-admin roles, since they can read the records (searches, visits).
+- [ ] Safety alerts: flag everyday words in an imported list (e.g. "ice" in drug slang) for a counselor to trim
+      before the list goes live.
+
+### Later: from the project owner's to-do list (2026-12-06 and 2026-12-08)
+- [ ] District calendar that knows A days and B days and the bell schedule, so classes start on their own on time.
+- [ ] Publish the Claude chat histories of this build, so other AIs (and people) can learn the codebase and change it.
+- [ ] Network and load test that measures bandwidth and server use, to tell new schools what computer can run it.
+- [ ] Fully local mode: only the extension hosted online, everything else on the school's own server; Chromebooks
+      use the local server first and fall back to the tunnel, to save bandwidth.
+- [ ] Off-campus mode for schools that send Chromebooks home (see Phase 9).
+- [ ] Keep future features in smaller pull requests than PR 2 (filter, online lists, unblock requests, Check a site
+      and safety-list imports landed together).
 
 ## Out of scope for now
 Recording or storing screens, keystroke logging, anything that runs outside school-managed accounts.
