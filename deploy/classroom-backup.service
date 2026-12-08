@@ -1,3 +1,5 @@
+# One run of deploy/backup.mjs (database path, backup folder, days to keep). Started by classroom-backup.timer.
+# Test it by hand: sudo systemctl start classroom-backup   then   journalctl -u classroom-backup
 [Unit]
 Description=Classroom Manager database backup
 

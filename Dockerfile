@@ -1,6 +1,11 @@
 # Chromebook Classroom Manager server.
 #   docker compose up -d        (see docker-compose.yml and deploy/DOCKER.md)
 # Everything the server keeps lives in /data: mount a volume or folder there.
+# Two stages: "build" compiles server/src (TypeScript) into server/dist; the final image holds only dist, production
+# node_modules, the dashboard (server/public) and the entrypoint. The extension is not in the image; a signed copy
+# can be put in /data/extension-dist (see server/src/paths.ts and tools/pack-extension.mjs).
+# Debugging: docker compose logs classroom (server log), docker inspect --format '{{.State.Health.Status}}' <container>
+# (the HEALTHCHECK below calls /health), docker compose exec classroom sh (a shell inside).
 
 # ---- build: compile the TypeScript server to JavaScript ----
 FROM node:24-bookworm-slim AS build

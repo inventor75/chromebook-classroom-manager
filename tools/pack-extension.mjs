@@ -13,6 +13,11 @@
 // --out   output folder (default ./extension-dist). Copy its contents to <install>/extension-dist/ on the server.
 //
 // The packaged copy gets an update_url pointing at --url; the manifest in the repo is left untouched.
+//
+// Where the output goes: the server serves <data folder>/extension-dist/ at /ext/ (server/src/index.ts, paths.ts),
+// and Google Admin installs the extension from <url>/ext/update.xml (with the default --prefix). Also run by .github/workflows/release-extension.yml.
+// Full steps: deploy/RELEASING-EXTENSION.md and deploy/EXTENSION.md. Raise "version" in extension/manifest.json before
+// packing, or Chromebooks won't take the update.
 import { createHash, createPrivateKey, createPublicKey, generateKeyPairSync, sign } from "node:crypto";
 import { crc32, deflateRawSync } from "node:zlib";
 import fs from "node:fs";

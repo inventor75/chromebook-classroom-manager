@@ -1,5 +1,7 @@
 #!/bin/sh
 # Container start-up: make sure the server can write to /data, then run it as the unprivileged "node" user.
+# Used by the Dockerfile (ENTRYPOINT); "$@" is the Dockerfile's CMD (node dist/index.js). The CI docker job
+# (.github/workflows/ci.yml) checks that the server really ends up running as "node".
 set -e
 
 if [ "$(id -u)" = "0" ]; then

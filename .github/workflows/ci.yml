@@ -1,3 +1,7 @@
+# Runs on every push and pull request. Three jobs:
+#   server       npm ci, typecheck and the test suite (server/src/*.test.ts), same as running them locally in server/
+#   docker       builds the image, runs it like docker-compose.yml does and checks login, backups, restart and health
+#   scrub-check  fails if text matching the repository variable SCRUB_PATTERN is committed (school identifiers)
 name: CI
 
 on:

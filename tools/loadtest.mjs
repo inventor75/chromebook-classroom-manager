@@ -1,5 +1,7 @@
 #!/usr/bin/env node
 // Load test for the Classroom Manager server: pretends to be many Chromebooks and many teachers.
+// (Not part of npm test. It speaks the same WebSocket messages as extension/background.js and server/public/app.js,
+// so if those messages change, this file may need the same change.)
 //
 // It starts its OWN throwaway server (temporary database, random port), so it never touches a real school server.
 // Simulated Chromebooks connect exactly like the extension does and send screen frames while a simulated teacher

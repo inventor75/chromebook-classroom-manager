@@ -1,3 +1,5 @@
+# Starts classroom-backup.service every night at about 02:30 (up to 5 minutes later, at random). Persistent=true
+# runs a missed backup at the next boot. Check it with: systemctl list-timers classroom-backup.timer
 [Unit]
 Description=Nightly Classroom Manager database backup
 

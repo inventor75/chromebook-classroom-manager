@@ -1,3 +1,6 @@
+# systemd unit for a plain (non-Docker) install in /opt/classroom, run as the "classroom" user. Install steps are in
+# deploy/DEPLOY.md; deploy/update.sh restarts this service after an update.
+# Debugging: systemctl status classroom   |   journalctl -u classroom -f   (the server's log, including setup codes)
 [Unit]
 Description=Classroom Manager server
 After=network-online.target

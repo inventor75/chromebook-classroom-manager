@@ -1,5 +1,11 @@
 // Nightly SQLite snapshot. Uses VACUUM INTO, which makes a consistent copy while the server keeps running.
 // Usage: node backup.mjs [dbPath] [backupDir] [keepDays]
+//
+// The OLDER stand-alone backup for systemd installs: run each night by classroom-backup.service, started by
+// classroom-backup.timer. The server now also makes its own daily backups (server/src/backup.ts, Settings ->
+// Backups), which is what Docker installs use. Both write classroom-<date>.db files and remove those older than
+// keepDays. To restore: stop the server, copy a backup over classroom.db (delete classroom.db-wal / -shm next to it),
+// start it again.
 import { DatabaseSync } from "node:sqlite";
 import { mkdirSync, readdirSync, statSync, unlinkSync, renameSync } from "node:fs";
 import path from "node:path";
