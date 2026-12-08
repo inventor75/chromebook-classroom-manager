@@ -75,7 +75,7 @@ export function userFromToken(token: string | undefined): User | null {
       `SELECT u.email, u.name, u.role, u.must_change_password AS mc FROM sessions s JOIN users u ON u.email = s.email
        WHERE s.token = ? AND s.expires_at > ?`,
     )
-    .get(token, Date.now()) as { email: string; name: string | null; role: "teacher" | "admin"; mc: number } | undefined;
+    .get(token, Date.now()) as { email: string; name: string | null; role: User["role"]; mc: number } | undefined;
   return row ? { email: row.email, name: row.name, role: row.role, mustChange: row.mc === 1 } : null;
 }
 
@@ -119,11 +119,28 @@ export async function requireUserEvenIfMustChange(req: FastifyRequest, reply: Fa
   req.user = user;
 }
 
-/** Requires a signed-in person who has no pending "choose a new password" step. */
-export async function requireUser(req: FastifyRequest, reply: FastifyReply) {
+/** Any signed-in account (any role) with no pending "choose a new password" step. */
+export async function requireSignedIn(req: FastifyRequest, reply: FastifyReply) {
   await requireUserEvenIfMustChange(req, reply);
   if (reply.sent) return;
   if (req.user!.mustChange) return reply.code(403).send({ error: "Choose a new password first.", code: "must_change_password" });
+}
+
+/**
+ * A teacher or admin. Filter admins are turned away: their account only reaches the Filters page (see
+ * requireFilterAdmin), never classes, screens or students' pages.
+ */
+export async function requireUser(req: FastifyRequest, reply: FastifyReply) {
+  await requireSignedIn(req, reply);
+  if (reply.sent) return;
+  if (req.user!.role === "filter") return reply.code(403).send({ error: "Your account can only use the Filters page.", code: "filter_only" });
+}
+
+/** An admin or a filter admin: the Filters page and its API. */
+export async function requireFilterAdmin(req: FastifyRequest, reply: FastifyReply) {
+  await requireSignedIn(req, reply);
+  if (reply.sent) return;
+  if (req.user!.role !== "admin" && req.user!.role !== "filter") return reply.code(403).send({ error: "Only admins and filter admins can change the web filter." });
 }
 
 export async function requireAdmin(req: FastifyRequest, reply: FastifyReply) {

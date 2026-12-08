@@ -8,7 +8,14 @@
   h1 { font-size: 1.5rem; margin: .25rem 0 0; overflow-wrap: anywhere; }
   p { margin: 0; max-width: 36ch; }
   #mode { font-weight: 600; color: var(--accent); }
+  [hidden] { display: none !important; }
   #back { margin-top: .5rem; }
+  .actions { display: flex; gap: .5rem; justify-content: center; flex-wrap: wrap; margin-top: .5rem; }
+  #askbox { width: 100%; max-width: 36ch; display: flex; flex-direction: column; gap: .5rem; }
+  #askbox textarea { font: inherit; border: 1px solid var(--line); border-radius: 8px; padding: .5rem .65rem; resize: vertical; min-height: 4.5rem; }
+  #askstate { font-weight: 600; }
+  #askstate.ok { color: #0d7a3e; }
+  #askstate.no { color: var(--main); }
 </style>
 <div class="center">
   <div class="card"><div class="body">
@@ -16,8 +23,18 @@
       <circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg></span>
     <h1><span id="site">This site</span> isn't allowed right now</h1>
     <p id="modeline" hidden>Your class is in <span id="mode"></span>.</p>
-    <p class="muted">Your teacher can see which sites were tried.</p>
-    <button id="back" class="main">Go back</button>
+    <p class="muted" id="who">Your teacher can see which sites were tried.</p>
+    <div id="askbox" hidden>
+      <label for="reason" class="muted">Why do you need this site? (helps your teacher decide)</label>
+      <textarea id="reason" maxlength="300" placeholder="For my health project…"></textarea>
+      <button id="send" class="main">Send request</button>
+    </div>
+    <p id="askstate" hidden></p>
+    <div class="actions">
+      <button id="ask" hidden>Ask to unblock</button>
+      <button id="open" class="main" hidden>Open the site</button>
+      <button id="back" class="main">Go back</button>
+    </div>
   </div></div>
 </div>
 <script src="blocked.js"></script>

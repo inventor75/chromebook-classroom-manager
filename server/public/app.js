@@ -143,6 +143,9 @@ function connectWs() {
     else if (m.type === "chatHistory") { chats.set(m.email, m.msgs); if (m.email === zoomEmail) renderChat(); }
     else if (m.type === "chatAwaiting") { chatUnread = new Set(m.emails); updateTiles(); }
     else if (m.type === "blocked") addAlert(m, true);
+    else if (m.type === "unblockRequests") setRequests(m.requests);
+    else if (m.type === "unblockAnswered") onAnswered(m);
+    else if (m.type === "unblockForwarded") { forwardAsks.delete(m.id); renderRequests(); }
     else if (m.type === "ended") { if (watching && watching.id === m.classId) stopWatching(); }
     else if (m.type === "error") { $("livestatus").textContent = ""; showErr(new Error(m.error)); }
   };
@@ -159,6 +162,110 @@ function connectWs() {
     }
     setTimeout(() => me && connectWs(), 3000);
   };
+}
+
+// ---------- unblock requests (students asking for a blocked site during class) ----------
+// The server sends the requests waiting on this teacher's classes. Yes opens the site for that student, or the
+// whole class, until the class ends. After a yes for a site the SCHOOL filter blocks, we ask whether to pass it on to
+// the admins to unblock it for the whole school.
+let requests = [], reqFolded = false, reqSeen = new Set();
+const forwardAsks = new Map(); // request id -> { host, email } waiting for "ask an admin?"
+function setRequests(list) {
+  const fresh = list.some((r) => !reqSeen.has(r.id));
+  requests = list;
+  for (const r of list) reqSeen.add(r.id);
+  if (fresh) reqFolded = false;
+  renderRequests();
+}
+function onAnswered(m) {
+  if (m.canForward) forwardAsks.set(m.id, { host: m.host, email: m.email });
+  renderRequests();
+}
+function renderRequests() {
+  const dock = $("reqdock");
+  const items = [];
+  for (const [id, f] of forwardAsks) {
+    const note = el("input", { placeholder: "Note for the admins (optional)", maxLength: 300, value: f.note || "" });
+    note.oninput = () => { f.note = note.value; }; // kept if the list redraws while typing
+    const yes = el("button", { className: "solid small", textContent: "Ask an admin" });
+    const no = el("button", { className: "quiet small", textContent: "No thanks" });
+    yes.onclick = () => { wsSend({ type: "unblockForward", id, note: note.value }); forwardAsks.delete(id); renderRequests(); };
+    no.onclick = () => { forwardAsks.delete(id); renderRequests(); };
+    items.push(el("div", { className: "req ask" }, el("div", {}, "Opened ", el("span", { className: "site" }, f.host), ` for ${shortName(f.email)} until class ends.`),
+      el("div", {}, "Ask an admin to unblock it for the whole school too?"), note, el("div", { className: "btns" }, yes, no)));
+  }
+  for (const r of requests) {
+    const act = (answer) => () => wsSend({ type: "unblockAnswer", id: r.id, answer });
+    const b = (text, cls, answer) => { const x = el("button", { className: cls, textContent: text }); x.onclick = act(answer); return x; };
+    items.push(el("div", { className: "req" },
+      el("div", {}, el("span", { className: "who", title: r.email }, shortName(r.email)), " asks for ", el("span", { className: "site", title: r.url }, r.host)),
+      el("div", { className: "muted" }, `${r.className ? r.className + " · " : ""}${clock(r.at)}${r.blockedBy === "filter" ? " · blocked by the school filter" : " · blocked by your class mode"}`),
+      r.reason ? el("div", { className: "why" }, `"${r.reason}"`) : null,
+      el("div", { className: "btns" }, b(`Yes, for ${shortName(r.email)}`, "solid small", "student"), b("Yes, whole class", "small", "class"), b("No", "quiet small", "no"))));
+  }
+  dock.classList.toggle("hidden", !items.length);
+  dock.classList.toggle("folded", reqFolded);
+  $("reqcount").textContent = requests.length ? String(requests.length) : "";
+  $("reqcount").hidden = !requests.length;
+  $("reqfold").textContent = reqFolded ? "Show" : "Hide";
+  $("reqbody").replaceChildren(...items);
+}
+$("reqfold").onclick = () => { reqFolded = !reqFolded; renderRequests(); };
+
+// ---------- "Check a site" (before class: is it blocked, and for whom?) ----------
+// On the classes page with a class picker, and in the live view for the class being watched. Uses the school
+// filter's own logic on the server (/api/check-site), so the answer matches what Chromebooks do.
+function checkSiteBox(box, fixedClassId) {
+  const input = el("input", { type: "search", placeholder: "Web address, e.g. kidshealth.org", maxLength: 300 });
+  const pick = fixedClassId ? null : el("select", {}, el("option", { value: "" }, "Whole school only"),
+    ...classes.filter((c) => me.role !== "admin" || c.owner_email === me.email).map((c) => el("option", { value: c.id }, classTitle(c))));
+  const go = el("button", { className: "solid small", textContent: "Check" });
+  const out = el("div");
+  const run = async () => {
+    const url = input.value.trim();
+    if (!url) return;
+    go.disabled = true;
+    try {
+      const classId = fixedClassId || pick?.value || "";
+      out.replaceChildren(renderCheck(await api("GET", `/api/check-site?url=${encodeURIComponent(url)}${classId ? `&classId=${classId}` : ""}`), !!classId));
+    } catch (e) { out.replaceChildren(el("p", { className: "err" }, e.message)); }
+    go.disabled = false;
+  };
+  go.onclick = run;
+  input.onkeydown = (e) => { if (e.key === "Enter") run(); };
+  box.replaceChildren(el("strong", {}, "Check a site"),
+    el("div", { className: "muted" }, "Before class, see whether the school filter blocks a site, and for which students or groups."),
+    el("div", { className: "row" }, input, pick, go), out);
+}
+function renderCheck(r, withClass) {
+  const host = (() => { try { return new URL(r.url).hostname.replace(/^www\./, ""); } catch { return r.url; } })();
+  if (!r.enabled) return el("p", { className: "verdict ok" }, `The school filter is switched off, so ${host} isn't blocked by it.`);
+  const parts = [];
+  const blockedOus = r.ous.filter((o) => !o.allowed), openOus = r.ous.filter((o) => o.allowed);
+  const blockedKids = r.students.filter((s) => !s.allowed);
+  const anyBlock = !r.school.allowed || blockedOus.length || r.groups.some((g) => !g.allowed) || blockedKids.length;
+  parts.push(el("p", { className: "verdict " + (anyBlock ? "no" : "ok") },
+    !anyBlock ? `${host} is open for everyone${withClass ? " in this class" : ""}.`
+      : !r.school.allowed && !openOus.length ? `${host} is blocked for the whole school.` : `${host} is blocked for some students.`));
+  if (!r.school.allowed) parts.push(el("div", { className: "muted" }, `School default: ${r.school.why}${r.school.from ? ` (${r.school.from})` : ""}`));
+  if (r.ous.length && (blockedOus.length && openOus.length)) {
+    parts.push(el("h4", {}, `Blocked in ${blockedOus.length} of ${r.ous.length} org units`),
+      el("ul", {}, ...blockedOus.map((o) => el("li", {}, `${o.ou}${o.from ? ` (${o.from})` : ""}`))));
+  }
+  const gBlock = r.groups.filter((g) => !g.allowed), gOpen = r.groups.filter((g) => g.allowed);
+  if (gBlock.length) parts.push(el("h4", {}, "Blocked by groups"), el("ul", {}, ...gBlock.map((g) => el("li", {}, `${g.name} (${plural(g.members, "student")})`))));
+  if (gOpen.length) parts.push(el("h4", {}, "Opened by groups"), el("ul", {}, ...gOpen.map((g) => el("li", {}, `${g.name} (${plural(g.members, "student")})`))));
+  if (withClass) {
+    parts.push(el("h4", {}, blockedKids.length ? `Blocked for ${blockedKids.length} of ${r.students.length} students in this class` : `Open for all ${r.students.length} students in this class`));
+    if (blockedKids.length) parts.push(el("ul", {}, ...blockedKids.map((s) => el("li", {}, `${shortName(s.email)}: ${s.from || s.why}${s.teacherCanOpen ? "" : " (can't be opened, even by a teacher)"}`))));
+  }
+  if (anyBlock) {
+    const always = !r.school.teacherCanOpen && !r.school.allowed || blockedKids.some((s) => !s.teacherCanOpen);
+    parts.push(el("p", { className: "muted", style: "margin:.4rem 0 0" }, always
+      ? "This site is on the school's Always blocked list, so nobody can open it. Ask the filter admin if you really need it."
+      : "To use it in class, add it to your mode's allowed sites, or say yes when a student asks for it. Ask a filter admin to unblock it for good."));
+  }
+  return el("div", {}, ...parts);
 }
 
 // ---------- screen 3: live class view ----------
@@ -287,6 +394,12 @@ $("rsapply").onclick = () => {
 };
 $("rsstop").onclick = () => { showErr(); wsSend({ type: "rules", classId: watching.id, mode: "off" }); };
 $("editmodes").onclick = () => showView("modes");
+$("livecheckbtn").onclick = () => {
+  const box = $("livecheck");
+  if (box.classList.toggle("hidden")) return;
+  if (box.dataset.cls !== String(watching.id)) { box.dataset.cls = String(watching.id); checkSiteBox(box, watching.id); }
+  box.querySelector("input")?.focus();
+};
 $("mutebtn").onclick = () => cmd("mute", { muted: true });
 $("unmutebtn").onclick = () => cmd("mute", { muted: false });
 
@@ -364,20 +477,33 @@ async function loadRecentAlerts(classId) {
 
 const classTitle = (c) => (c.period ? `${c.name} · Period ${c.period}` : c.name);
 function watchClass(c) {
+  restricted = new Set();
   watching = { id: c.id, name: c.name, period: c.period, students: c.students, devices: c.devices || [] };
   frames.clear(); lastFrameAt.clear(); selected.clear(); alerts = []; alertsClearedAt = 0; renderAlerts();
   screensOn = true; $("screens").textContent = "Hide screens"; $("grid").classList.remove("noshots");
   $("livestatus").textContent = ""; $("lockmsg").value = ""; $("annmsg").value = ""; $("lockmsgbtn").textContent = "+ lock message";
   for (const b of boxes) $(b).classList.add("hidden");
   $("historybox").classList.add("hidden");
+  $("livecheck").classList.add("hidden");
   wsSend({ type: "watch", classId: c.id });
   loadRuleSets();
   updateRulesUi();
   buildGrid();
   loadRecentAlerts(c.id);
+  loadRestricted(c.id);
   $("classessec").classList.add("hidden");
   $("live").classList.remove("hidden");
   window.scrollTo(0, 0);
+}
+// Students under a stricter school web filter (no reasons or group names), marked on their tiles.
+let restricted = new Set();
+async function loadRestricted(classId) {
+  try {
+    const list = await api("GET", `/api/classes/${classId}/restricted`);
+    if (!watching || watching.id !== classId) return;
+    restricted = new Set(list);
+    for (const t of tiles) { const b = t.querySelector(".b-strict"); if (b) b.hidden = !restricted.has(t.dataset.email); }
+  } catch { /* not important enough to show an error */ }
 }
 function stopWatching() {
   watching = null; closeZoom(false); selected.clear();
@@ -406,6 +532,8 @@ function makeTile(email, title, sub) {
     updateScopeUi();
   };
   const badges = el("div", { className: "badges" },
+    el("span", { className: "b-strict", textContent: "Stricter filter", hidden: !restricted.has(email),
+      title: "This student is under a stricter school web filter. If a lesson needs a site they can't open, add it to your class mode's allowed sites." }),
     el("span", { className: "b-lock", textContent: "Locked", hidden: true }),
     el("span", { className: "b-tabs", hidden: true }));
   const tile = el("div", { className: "tile" }, pick, badges, shot,
@@ -617,6 +745,8 @@ async function loadClasses() {
   classes = await api("GET", "/api/classes");
   if (editing && !editing.dirty) editing.node = null; // rebuild with the fresh data unless they're mid-edit
   renderClasses();
+  const ck = classes.map((c) => c.id + classTitle(c)).join("|");
+  if ($("checksite").dataset.key !== ck) { $("checksite").dataset.key = ck; checkSiteBox($("checksite")); }
   if (watching) {
     const c = classes.find((x) => x.id === watching.id);
     if (!c) stopWatching(); else { Object.assign(watching, { students: c.students, devices: c.devices || [], name: c.name, period: c.period }); buildGrid(); }
@@ -1000,7 +1130,9 @@ async function loadUsers() {
 function renderUsers() {
   const q = $("usearch").value.trim().toLowerCase();
   const admins = allUsers.filter((u) => u.role === "admin").length;
-  $("usercount").textContent = `${plural(allUsers.length, "account")}: ${plural(admins, "admin")}, ${plural(allUsers.length - admins, "teacher")}`;
+  const filters = allUsers.filter((u) => u.role === "filter").length;
+  $("usercount").textContent = `${plural(allUsers.length, "account")}: ${plural(admins, "admin")}, ${plural(allUsers.length - admins - filters, "teacher")}` +
+    (filters ? `, ${plural(filters, "filter admin")}` : "");
   const list = allUsers.filter((u) => (!ufilter || u.role === ufilter) &&
     (!q || `${u.name || ""} ${u.email} ${u.username || ""} ${u.googleEmail || ""}`.toLowerCase().includes(q)));
   $("ushown").textContent = list.length === allUsers.length ? "" : `showing ${list.length}`;
@@ -1032,8 +1164,10 @@ function userRows(u, admins) {
         const g = prompt("Google email for this account (leave empty to unlink):", u.googleEmail || "");
         if (g !== null) await api("PATCH", `/api/users/${enc}`, { googleEmail: g });
       }) }),
-      mine || lastAdmin ? null : el("button", { className: "small", textContent: u.role === "admin" ? "Make teacher" : "Make admin",
-        onclick: act(() => api("PATCH", `/api/users/${enc}`, { role: u.role === "admin" ? "teacher" : "admin" })) }),
+      ...(mine || lastAdmin ? [] : ["teacher", "admin", "filter"].filter((r) => r !== u.role).map((r) =>
+        el("button", { className: "small", textContent: { teacher: "Make teacher", admin: "Make admin", filter: "Make filter admin" }[r],
+          title: r === "filter" ? "Filter admins only see the Filters page" : "",
+          onclick: act(() => api("PATCH", `/api/users/${enc}`, { role: r })) }))),
       mine || lastAdmin ? null : el("button", { className: "small quiet", textContent: "Remove account", onclick: act(async () => {
         if (confirm(`Remove the account ${u.username || u.email}?`)) await api("DELETE", `/api/users/${enc}`);
       }) }),
@@ -1042,7 +1176,7 @@ function userRows(u, admins) {
   const row = el("tr", {},
     el("td", {}, el("b", { textContent: u.name || "" })),
     el("td", { textContent: u.username || u.email }),
-    el("td", {}, el("span", { className: "tag" + (u.role === "admin" ? " strong" : ""), textContent: u.role }), mine ? " (you)" : ""),
+    el("td", {}, el("span", { className: "tag" + (u.role === "admin" ? " strong" : ""), textContent: u.role === "filter" ? "filter admin" : u.role }), mine ? " (you)" : ""),
     el("td", {}, how || "—", u.mustChange ? el("div", { className: "muted", textContent: "must change password" }) : null),
     el("td", { className: "actions" }, el("button", { className: "ghost small", textContent: "•••", title: "More", onclick: () => {
       openStrip = openStrip === u.email ? null : u.email;
@@ -1392,8 +1526,56 @@ async function loadConcerningSettings() {
   $("conon").checked = c.enabled; $("contitles").checked = c.includeTitles; $("condays").value = c.retentionDays;
   $("conterms").value = termsToText(c.terms);
   setDot("sec-concerning", c.enabled); setupState("sec-concerning", c.enabled);
+  $("cscats").replaceChildren(...Object.keys(c.terms).map((k) => el("option", { value: k })));
+  await loadConcernSources();
   dirty = false;
 }
+// Imported word lists (see concerning.ts)
+async function loadConcernSources() {
+  const list = await api("GET", "/api/settings/concerning/sources");
+  if (!list.length) return $("consources").replaceChildren(el("p", { className: "muted" }, "No imported lists yet."));
+  $("consources").replaceChildren(el("table", { className: "list" },
+    el("thead", {}, el("tr", {}, ...["List", "Heading", "Words", "From", ""].map((h) => el("th", {}, h)))),
+    el("tbody", {}, ...list.map((x) => {
+      const view = el("button", { className: "small", textContent: "View" });
+      view.onclick = async () => {
+        try { const r = await api("GET", `/api/settings/concerning/sources/${x.id}`); alert(`${x.name} (${r.words.length} words):\n\n${r.words.slice(0, 400).join(", ")}${r.words.length > 400 ? " …" : ""}`); }
+        catch (e) { showErr(e); }
+      };
+      const again = x.url ? el("button", { className: "small", textContent: "Refresh now" }) : null;
+      if (again) again.onclick = async () => { again.disabled = true; try { await api("POST", `/api/settings/concerning/sources/${x.id}/refresh`); await loadConcernSources(); } catch (e) { showErr(e); } };
+      const del = el("button", { className: "quiet small", textContent: "Remove" });
+      del.onclick = async () => {
+        if (!confirm(`Remove ${x.name}? Its words stop being checked.`)) return;
+        try { await api("DELETE", `/api/settings/concerning/sources/${x.id}`); await loadConcernSources(); } catch (e) { showErr(e); }
+      };
+      const from = x.url
+        ? el("span", {}, el("a", { href: x.url, target: "_blank", rel: "noopener", textContent: new URL(x.url).hostname }),
+          x.updatedAt ? ` · updated ${new Date(x.updatedAt).toLocaleDateString()}` : "",
+          x.status === "error" ? el("span", { className: "err" }, ` · last download failed: ${x.error}`) : "")
+        : "Pasted or uploaded";
+      return el("tr", {}, el("td", {}, el("b", {}, x.name)), el("td", {}, x.category), el("td", {}, String(x.count)), el("td", {}, from),
+        el("td", { className: "actions" }, view, again, del));
+    }))));
+}
+$("csfile").onchange = async () => {
+  const f = $("csfile").files[0];
+  if (!f) return;
+  if (f.size > 2_000_000) { $("csfile").value = ""; return failed("csmsg", new Error("That file is too big (2 MB at most).")); }
+  $("cstext").value = await f.text();
+  if (!$("csname").value) $("csname").value = f.name.replace(/\.[a-z]+$/i, "");
+};
+$("csadd").onclick = async () => {
+  $("csadd").disabled = true;
+  try {
+    const src = await api("POST", "/api/settings/concerning/sources", { name: $("csname").value, category: $("cscat").value, url: $("csurl").value, text: $("cstext").value });
+    for (const id of ["csname", "cscat", "csurl", "cstext", "csfile"]) $(id).value = "";
+    await loadConcernSources();
+    if (src.status === "error") failed("csmsg", new Error(`Added, but the download failed: ${src.error}`));
+    else saved("csmsg", `Added ${src.count} words to ${src.category}.`);
+  } catch (err) { failed("csmsg", err); }
+  $("csadd").disabled = false;
+};
 $("consave").onclick = async () => {
   try {
     await api("PUT", "/api/settings/concerning", { enabled: $("conon").checked, includeTitles: $("contitles").checked,
@@ -1442,7 +1624,7 @@ const ACT_KINDS = {
 const ACT_WORDS = {
   lock: "Locked screens", unlock: "Unlocked screens", rules: "Started a mode", "rules-off": "Stopped a mode", mute: "Muted audio", unmute: "Unmuted audio", "ruleset-save": "Saved a mode", "ruleset-delete": "Deleted a mode",
   "open-url": "Opened a page", announce: "Sent a message", sound: "Played a sound", timer: "Started a timer", "close-tabs": "Closed tabs", "end-class": "Ended class",
-  "blocked-site": "Tried a blocked site", "class-create": "Created a class", "class-edit": "Changed a class",
+  "blocked-site": "Tried a blocked site", "unblock-allow": "Allowed a requested site", "unblock-deny": "Declined a requested site", "class-create": "Created a class", "class-edit": "Changed a class",
   "class-delete": "Deleted a class", "join-code": "Put up a join code", joined: "Joined with a code",
   "device-remove": "Removed a Chromebook", "device-rename": "Renamed a Chromebook", "user-create": "Added an account", "user-remove": "Removed an account",
   "user-role": "Changed a role", "user-password": "Set a password", "user-google": "Changed a Google link",
@@ -1591,7 +1773,8 @@ function showView(v) {
   $("modespanel").classList.toggle("hidden", v !== "modes");
   $("userspanel").classList.toggle("hidden", v !== "users");
   $("adminpanel").classList.toggle("hidden", v !== "settings");
-  for (const [id, name] of [["classesbtn", "classes"], ["modesbtn", "modes"], ["usersbtn", "users"], ["settingsbtn", "settings"]]) $(id).classList.toggle("on", v === name);
+  $("filterspanel").classList.toggle("hidden", v !== "filters");
+  for (const [id, name] of [["classesbtn", "classes"], ["modesbtn", "modes"], ["usersbtn", "users"], ["settingsbtn", "settings"], ["filtersbtn", "filters"]]) $(id).classList.toggle("on", v === name);
   // Screens are only captured while the live view is actually on screen.
   if (watching && screensOn) {
     if (v !== "classes") closeZoom(false);
@@ -1601,12 +1784,14 @@ function showView(v) {
   if (v === "classes" && watching) loadRuleSets().catch(showErr);
   if (v === "users") loadUsers().catch(showErr);
   if (v === "settings") { loadSettingsDots().catch(() => {}); showSection(section, true); }
+  if (v === "filters") loadFilters().catch(showErr); // filters.js
   window.scrollTo(0, 0);
 }
 $("classesbtn").onclick = () => { if (view === "classes" && watching) stopWatching(); showView("classes"); };
 $("modesbtn").onclick = () => showView("modes");
 $("usersbtn").onclick = () => showView("users");
 $("settingsbtn").onclick = () => showView("settings");
+$("filtersbtn").onclick = () => showView("filters");
 
 // ---------- page history, red flags and low battery in the class view ----------
 let flagged = new Map(); // email -> time of the last concerning-content mark (shown 30 minutes)
@@ -1638,10 +1823,18 @@ async function start() {
   if (me.mustChange) return showPasswordBox(true); // nothing else works until they choose a password
   $("pwbox").classList.add("hidden");
   $("app").classList.remove("hidden");
-  $("who").textContent = `${me.name || me.email}${me.role === "admin" ? " (admin)" : ""}`;
+  $("who").textContent = `${me.name || me.email}${me.role === "admin" ? " (admin)" : me.role === "filter" ? " (filter admin)" : ""}`;
   const admin = me.role === "admin";
   $("usersbtn").classList.toggle("hidden", !admin);
   $("settingsbtn").classList.toggle("hidden", !admin);
+  $("filtersbtn").classList.toggle("hidden", !admin && me.role !== "filter");
+  if (me.role === "filter") {
+    // A filter admin's account only reaches the Filters page: no classes, live view, modes, users or settings.
+    $("classesbtn").classList.add("hidden");
+    $("modesbtn").classList.add("hidden");
+    api("GET", "/api/config").then((cfg) => { if (cfg.defaultLook) { localStorage.setItem("schoolLook", cfg.defaultLook); applyLook(); } }).catch(() => {});
+    return showView("filters");
+  }
   document.querySelectorAll(".admin-only").forEach((n) => n.classList.toggle("hidden", !admin));
   api("GET", "/api/config").then((cfg) => { if (cfg.defaultLook) { localStorage.setItem("schoolLook", cfg.defaultLook); applyLook(); } }).catch(() => {});
   showView("classes");

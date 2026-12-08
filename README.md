@@ -18,6 +18,11 @@ can visit during class. The server runs on hardware you control.
 - **Lock screens** with a message. Locks expire on their own.
 - **Website rules** per class: allow-only or block lists, with automatic expiry. Students see a
   "not available right now" page for anything disallowed.
+- **School web filter** (optional, off until an admin switches it on): always-on rules per organizational unit, Looser
+  and Stricter groups, per-student exceptions with a reason and end date, an Always-blocked list, SafeSearch and YouTube
+  restricted mode, closing common bypass tricks, and nightly-updated online category lists (UT1, HaGeZi,
+  StevenBlack) picked per org unit or group. Managed on a Filters page that a *filter admin* account can use on
+  its own. See [deploy/FILTER.md](deploy/FILTER.md).
 - **Google Admin directory sync** (read-only): import students and teachers from the organizational
   units you choose. Teachers pick students from a searchable list instead of typing emails.
 - **Join codes**: a teacher puts a code on the board; students type it into the extension's toolbar popup.
@@ -75,14 +80,19 @@ in the US), and tell students and families. By design:
 - Screen capture only runs while a teacher is actively watching a class the student belongs to.
 - Students see an on-screen notice while they are being watched.
 - Screens are relayed live and are never stored.
-- Locks and website rules expire automatically, and release if a device loses the server.
+- Locks and a teacher's website rules expire automatically, and release if a device loses the server. (The school
+  web filter is different on purpose: it stays on, also offline.)
+- The web filter's optional records (school-wide site counts with no names, and student searches) are off until an
+  admin switches them on, and are pruned automatically.
 - A teacher can only watch, lock, or restrict their own classes.
 
 ### Extension permissions
 
 The extension asks for broad permissions because the features need them: `<all_urls>` and `tabs`
 (see and capture the current tab, and enforce website rules), `declarativeNetRequest` (block
-sites), `identity` and `identity.email` (know which student is signed in), `storage`, and `alarms`.
+sites), `identity` and `identity.email` (know which student is signed in), `storage`, and `alarms`. The web filter
+adds `management` (find and switch off VPN or proxy extensions the school didn't install) and `proxy` (notice when
+another extension takes over the proxy setting).
 If you publish it to the Chrome Web Store, you will need to justify each one; a private listing
 limited to your domain is the easiest route.
 

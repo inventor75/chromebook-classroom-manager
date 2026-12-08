@@ -122,13 +122,18 @@ Docker:
 - [x] Join codes (extension 0.8.0): a student code adds the student; a Chromebook code ties that Chromebook to the
       class (device ID from `chrome.enterprise.deviceAttributes`), so whoever uses it shows up there. A Chromebook can
       be in several classes. Class lists from a CSV file.
-- [ ] **Students request a blocked site** (asked for 2026-12-04): on the "blocked" page the student gets a "Request this
-      site" button (with an optional reason). It goes to the teacher running the class as a request they can approve
-      (for this class, for this lesson only, or as a permanent addition to a mode) or decline, and the student is told
-      the answer. Ideas to settle first: admin-level approval list for sites everyone should get; one request per
-      site per student per class to stop repeat clicking; requests and answers go in the message record
-      (`message-archive`) since they are teacher/student communication; needs an extension change (button on
-      `blocked.html`, a `request` message) and a server queue.
+- [x] **Students request a blocked site** (asked for 2026-12-04, built 2026-12-08, extension 0.15.0): "Ask to unblock"
+      on the block page with a reason. In class it goes to the teacher (yes for the student, yes for the whole class,
+      or no; a yes lasts until the class ends). After a yes for a site the school filter blocks, the teacher can pass
+      it on to the admins. Out of class, or unanswered when class ends, it goes to the admins' queue (Filters →
+      Unblock requests): allow for the whole school, for that student only, or deny, one at a time. The student is
+      told the answer. Always-blocked sites can't be requested.
+- [x] Teachers' "Check a site" (asked for 2026-12-08): before class, see where the school filter blocks a site (school
+      default, org units, groups, and which students in one of their classes), without private group names or reasons.
+- [ ] Unblock requests: a teacher's yes as a permanent addition to a mode; email or push alerts for the admin queue.
+- [x] Safety alerts: imported word lists (asked for 2026-12-08, extension 0.16.0). Admins add lists from a web
+      address (downloaded again nightly) or a pasted/uploaded file, each under a list heading; up to 5,000 words a heading.
+- [ ] Safety alerts: a local AI that reads searches for meaning instead of exact words (future; needs stronger hardware).
 - [ ] Saved website lists ("scenes") and timed focus sessions.
 - [ ] Class periods / schedule.
 - [ ] Optional: list every Chromebook the server knows (Settings), and import names/rooms from Google Admin.
@@ -138,6 +143,52 @@ Docker:
 - [ ] Logo and icons (16/48/128), store screenshots.
 - [ ] Privacy policy page; optional Chrome Web Store listing.
 - [ ] Verified student identity (Google token) and per-device tokens; CSV class-list import.
+
+### Phase 9: School web filter (asked for 2026-12-07)
+Plan agreed with the project owner. Meant to replace the school's current filter after a few weeks of running
+alongside it, so filtering starts OFF and an admin switches it on.
+- [x] Policies in layers: school default → org units from Google directory sync (a sub-OU inherits) → Looser groups →
+      per-student exceptions; Stricter groups and stricter exceptions beat any Looser allow. End dates on memberships
+      and exceptions.
+- [x] Teachers stay in charge of their class: a class mode's allowed sites open even if the filter blocks them. The
+      school's **Always blocked** list (starts with the bypass-tools list) is the one thing nobody can open.
+- [x] Filter admin role: an account that only reaches the Filters page.
+- [x] Filters page: Overview with a Google Admin hardening checklist, Always blocked, school/OU policies, groups,
+      student lookup with "where each rule comes from", test a site, site lists (built-in starters + the school's own).
+- [x] Records: blocked tries per student and school-wide, bypass attempts, school-wide sites visited (no names) and
+      student searches (both off until switched on), change log.
+- [x] Teachers see a "Stricter filter" mark on restricted students (no reasons or group names).
+- [x] Extension 0.13.0: persistent rules (survive restarts and the worker stopping, work offline), SafeSearch and
+      YouTube restricted mode, blocks for IP-address sites, typed-in data: pages, Translate proxy and page caches,
+      closes incognito tabs it can see, switches off VPN/proxy extensions, reports proxy takeovers.
+- [x] Online block lists (asked for 2026-12-07): UT1, HaGeZi and StevenBlack category lists, downloaded by the
+      school's server and refreshed nightly; picked per OU, group or student like any category, or put in Always
+      blocked. Chromebooks ask the server about new sites and remember the blocked answers.
+- [ ] Test at school alongside the current filter, then retire the old one.
+- [ ] **AI classifier for unknown sites** (future, needs stronger server hardware): look at sites that no list knows
+      (page title, text, links) and sort them into categories with a small local model, so new proxy and game sites
+      get caught before the lists add them. Suggestions go to the filter admin to confirm, not straight into blocks.
+      Should run on the school's own server, never sending students' browsing to an outside service.
+- [ ] Policy labels as an OU source (for schools without directory sync).
+- [ ] A school default packed into the extension, for a Chromebook that has never reached the server.
+- [ ] Keyword blocks; time windows (school hours vs after hours); off-campus rules for schools that send Chromebooks home.
+- [ ] Close the gap on the first visit to a site on an online list (it can show for a moment before the Chromebook
+      hears back): a shared answer cache, or the most-visited sites of each list sent with the policy.
+- [ ] Before a big online list is switched on, check the server has the disk space (about 150 MB per million sites)
+      and warn on the Online lists page if it doesn't.
+- [ ] A page listing who holds the admin and filter-admin roles, since they can read the records (searches, visits).
+- [ ] Safety alerts: flag everyday words in an imported list (e.g. "ice" in drug slang) for a counselor to trim
+      before the list goes live.
+
+### Later: from the project owner's to-do list (2026-12-06 and 2026-12-08)
+- [ ] District calendar that knows A days and B days and the bell schedule, so classes start on their own on time.
+- [ ] Publish the Claude chat histories of this build, so other AIs (and people) can learn the codebase and change it.
+- [ ] Network and load test that measures bandwidth and server use, to tell new schools what computer can run it.
+- [ ] Fully local mode: only the extension hosted online, everything else on the school's own server; Chromebooks
+      use the local server first and fall back to the tunnel, to save bandwidth.
+- [ ] Off-campus mode for schools that send Chromebooks home (see Phase 9).
+- [ ] Keep future features in smaller pull requests than PR 2 (filter, online lists, unblock requests, Check a site
+      and safety-list imports landed together).
 
 ## Out of scope for now
 Recording or storing screens, keystroke logging, anything that runs outside school-managed accounts.

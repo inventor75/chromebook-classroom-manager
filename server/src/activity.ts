@@ -33,6 +33,8 @@ export type ActivityAction =
   | "timer"
   | "close-tabs"
   | "end-class"
+  | "unblock-allow"
+  | "unblock-deny"
   | "blocked-site"
   | "class-create"
   | "class-edit"

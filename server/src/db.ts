@@ -11,8 +11,10 @@ if (DB_FILE !== ":memory:") fs.mkdirSync(path.dirname(DB_FILE), { recursive: tru
 /** The one shared database connection for the whole server. */
 export const db = new DatabaseSync(DB_FILE);
 
-// These must be set outside a transaction, so they are not part of the migrations.
-db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
+// These must be set outside a transaction, so they are not part of the migrations. Foreign keys are switched on
+// only after the migrations ran: a migration that rebuilds a table (SQLite's documented way to change a constraint)
+// must not trigger ON DELETE CASCADE in the tables that point at it.
+db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = OFF;");
 
 // Create or upgrade the tables. Before changing an existing database, save a copy next to it
 // (skipped for in-memory test databases) so a bad upgrade can always be undone by hand.
@@ -22,11 +24,15 @@ migrate(db, migrations, (from, to) => {
   db.exec(`VACUUM INTO '${copy.replace(/'/g, "''")}'`);
   console.log(`Database upgrade v${from} -> v${to}: saved a copy at ${copy}`);
 });
+db.exec("PRAGMA foreign_keys = ON;");
+const broken = db.prepare("PRAGMA foreign_key_check").all();
+if (broken.length) console.warn(`Database: ${broken.length} row(s) point at missing rows (foreign_key_check).`);
 
 export interface User {
   email: string;
   name: string | null;
-  role: "teacher" | "admin";
+  /** "filter" = filter admin: reaches only the Filters page. */
+  role: "teacher" | "admin" | "filter";
   /** True while the account must choose a new password before it can do anything else. */
   mustChange?: boolean;
 }
