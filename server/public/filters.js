@@ -33,6 +33,8 @@ const untilValue = (input) => (input.value ? new Date(input.value + "T23:59:59")
 const catName = (key) => F?.categories.find((c) => c.key === key)?.name ?? key;
 const fmsg = (node, text, isErr) => { node.textContent = text; node.className = isErr ? "err" : "muted"; if (!isErr) setTimeout(() => { if (node.textContent === text) node.textContent = ""; }, 4000); };
 
+// Loads everything the Filters page needs in one call (GET /api/filter) into F, then shows the open sub-page.
+// Most save buttons below call this endpoint again afterwards, so F is always what the server has.
 async function loadFilters() {
   F = await api("GET", "/api/filter");
   $("fenabled").checked = F.enabled;
@@ -48,6 +50,7 @@ $("fenabled").onchange = async () => {
   try { await api("PUT", "/api/filter/enabled", { enabled: on }); await loadFilters(); } catch (e) { showErr(e); $("fenabled").checked = !on; }
 };
 
+// Shows one sub-page of the Filters page and runs its loader (the table below maps section id -> function).
 function showFSection(id) {
   fsection = id;
   for (const s of FSECTIONS) $(s).classList.toggle("hidden", s !== id);
@@ -61,6 +64,9 @@ function showFSection(id) {
 for (const b of document.querySelectorAll("#fnav button")) b.onclick = () => showFSection(b.dataset.fsec);
 
 // ---------- overview ----------
+// Overview: how many connected Chromebooks run the current policy version. "Not running the current rules" lists
+// devices whose reported version (the extension's {type:"filterApplied"}) differs from the server's; "error" there
+// means Chrome refused the rules on that device (see the DEBUGGING notes in extension/filter.js).
 async function loadFStatus() {
   const s = await api("GET", "/api/filter/status");
   const box = $("fstatus");
@@ -76,6 +82,9 @@ async function loadFStatus() {
 
 // ---------- one layer's settings (school default, an org unit, a group, a student) ----------
 // kind: "default" | "ou" | "looser" | "stricter". Every field can be left at "no change" except on the school default.
+// Used for all four kinds of layer, so the settings object is the same shape everywhere (the server's FilterLayer in
+// server/src/filtering.ts). Returns { node, read }: read() gives only the fields that were set, so an empty field
+// means "inherit from the layer above". A stricter layer can only tighten, so its On/Off menus have no "Off".
 function layerEditor(s, kind) {
   s = s || {};
   const isDef = kind === "default", strict = kind === "stricter";
@@ -128,6 +137,8 @@ function layerEditor(s, kind) {
 }
 
 // ---------- always blocked ----------
+// Always blocked: sites and lists blocked for every student, which not even a teacher's class mode can open
+// (the highest-priority rules on the Chromebook, FP.ALWAYS in extension/filter.js). Saved with PUT /api/filter/always.
 function renderAlways() {
   const set = new Set(F.always.categories);
   $("falwayscats").replaceChildren(el("b", { style: "width:100%" }, "Lists"),
@@ -144,6 +155,9 @@ $("falwayssave").onclick = async () => {
 };
 
 // ---------- school default and org units ----------
+// School default and org units: a tree on the left (the default, then every Google OU known from directory sync or
+// that has a policy) and the layer editor for the chosen one on the right. An OU's rules also apply to the OUs
+// inside it; the most specific OU is applied last (layersFor in server/src/filtering.ts).
 function renderPolicies() {
   const has = new Map(F.policies.map((p) => [`${p.scope}|${p.target}`, p]));
   const btn = (scope, target, label, depth, n) => {
@@ -192,6 +206,7 @@ function renderPolicies() {
 }
 
 // ---------- groups ----------
+// Groups: named sets of students with their own looser or stricter rules (e.g. a club that needs extra sites).
 function renderGroups() {
   const list = $("fgrouplist");
   if (!F.groups.length) list.replaceChildren(el("p", { className: "muted" }, "No groups yet."));
@@ -205,6 +220,8 @@ function renderGroups() {
 }
 $("fgroupnew").onclick = () => { fgroup = { kind: "looser", settings: {} }; renderGroupEditor(); };
 
+// The editor for the group in fgroup (a new one has no id). Changing Looser/Stricter rebuilds the layer editor, keeping
+// what was filled in. Members can only be added once the group is saved.
 async function renderGroupEditor() {
   const box = $("fgroupedit");
   if (!fgroup) return box.replaceChildren();
@@ -240,6 +257,8 @@ async function renderGroupEditor() {
   box.replaceChildren(el("div", { className: "part" }, ...parts));
 }
 
+// A group's members: add by email list or a whole org unit (a one-time copy of who is in it now), with an optional end
+// date after which a student leaves the group automatically.
 async function membersPanel(g) {
   const members = await api("GET", `/api/filter/groups/${g.id}/members`);
   const emails = el("textarea", { placeholder: "Student emails, one per line or separated by commas", style: "min-height:3.5rem" });
@@ -271,6 +290,8 @@ async function membersPanel(g) {
 }
 
 // ---------- students ----------
+// Students: the list of students with their own exception, and a lookup (lookupStudent) that explains a student's
+// rules and lets you add or change their exception.
 function renderExceptions() {
   const box = $("fexceptions");
   if (!F.exceptions.length) return box.replaceChildren("None yet. Look up a student above to add one.");
@@ -296,6 +317,9 @@ $("fstuemail").oninput = () => {
 $("fstuemail").onkeydown = (e) => { if (e.key === "Enter") lookupStudent(); };
 $("fstulook").onclick = () => lookupStudent();
 
+// The heart of debugging "why is this blocked for this student?": GET /api/filter/explain shows the layers that
+// apply to the student (broad to specific) and, for each allowed/blocked entry and setting, which layer it came from.
+// The Test box runs the real decision for one address (GET /api/filter/test).
 async function lookupStudent() {
   const email = $("fstuemail").value.trim().toLowerCase();
   if (!email) return;
@@ -341,6 +365,8 @@ async function lookupStudent() {
   } catch (e) { out.replaceChildren(el("p", { className: "err" }, e.message)); }
 }
 
+// One student's own exception: looser or stricter, a required reason (only filter admins see it), an optional end
+// date, and the same layer settings as a group. PUT/DELETE /api/filter/students/:email.
 async function exceptionEditor(email) {
   const cur = F.exceptions.find((x) => x.email === email);
   const kind = el("select", {}, el("option", { value: "looser", textContent: "Looser: open extra sites for this student" }), el("option", { value: "stricter", textContent: "Stricter: restrict this student further" }));
@@ -367,6 +393,8 @@ async function exceptionEditor(email) {
 }
 
 // ---------- site lists ----------
+// Site lists: the built-in category lists (read-only, server/src/filter-categories.ts) and the school's own lists,
+// which policies and groups can block by ticking them. Online lists are on their own sub-page.
 function renderLists() {
   const rows = F.categories.filter((c) => !c.online).map((c) => {
     const open = el("button", { className: "small", textContent: c.builtIn ? "View" : "Edit" });
@@ -377,6 +405,7 @@ function renderLists() {
   renderListEditor();
 }
 $("flistnew").onclick = () => { flist = { builtIn: false, name: "", description: "", sites: [] }; renderListEditor(); };
+// View a built-in list, or edit/create one of the school's own (saved through /api/filter/lists).
 function renderListEditor() {
   const box = $("flistedit");
   if (!flist) return box.replaceChildren();
@@ -412,6 +441,7 @@ function renderListEditor() {
 // ---------- unblock requests ----------
 let freqWhich = "open";
 const REQ_DECISION = { school: "Allowed for the whole school", student: "Allowed for this student", denied: "Denied" };
+// One sentence on what happened to a request before it reached the admins (in class or not, what the teacher said).
 function requestStory(r) {
   const parts = [];
   if (r.className) parts.push(`In ${r.className}.`);
@@ -421,6 +451,9 @@ function requestStory(r) {
   if (r.teacherNote) parts.push(`Note: "${r.teacherNote}"`);
   return parts.join(" ");
 }
+// Unblock requests waiting on the admins ("open") or already decided ("done"). Approving writes to the school default
+// or the student's looser exception (adminDecide in server/src/unblock.ts); if another rule still blocks the site for
+// that student, the server says so (stillBlocked) and it is shown in an alert.
 async function loadRequests() {
   $("freqopen").className = "small" + (freqWhich === "open" ? " solid" : "");
   $("freqdone").className = "small" + (freqWhich === "done" ? " solid" : "");
@@ -470,6 +503,9 @@ $("freqdone").onclick = () => { freqWhich = "done"; loadRequests().catch(showErr
 
 // ---------- online block lists ----------
 let onlineTimer = null;
+// Online block lists (server/src/online-lists.ts): big lists downloaded by the server from their makers. Each can be
+// switched on, then ticked like any other list in a policy. The status refreshes every 5 seconds while one is
+// downloading. The lookup box tells which switched-on lists contain a site.
 async function loadOnline() {
   clearTimeout(onlineTimer);
   const r = await api("GET", "/api/filter/online");
@@ -513,6 +549,7 @@ $("fonhost").onkeydown = (e) => { if (e.key === "Enter") $("fonlook").click(); }
 
 // ---------- records ----------
 // Quick fixes from the records: allow a site for everyone (blocked by mistake) or block one (seen in use).
+// Puts one site into the school default's allowed or blocked sites (and out of the other list).
 async function changeDefault(host, how) {
   const def = F.policies.find((p) => p.scope === "default");
   const s = { ...(def?.settings || {}) };
@@ -522,6 +559,7 @@ async function changeDefault(host, how) {
   await api("PUT", "/api/filter/policies", { scope: "default", target: "", settings: s });
   F = await api("GET", "/api/filter");
 }
+// A small "Allow/Block for everyone" button for the records tables, using changeDefault.
 const quick = (host, how) => {
   const b = el("button", { className: "ghost small", textContent: how === "allow" ? "Allow for everyone" : "Block for everyone",
     title: how === "allow" ? "Adds it to the school default's allowed sites" : "Adds it to the school default's blocked sites" });
@@ -531,6 +569,8 @@ const quick = (host, how) => {
   };
   return b;
 };
+// Records: the most-blocked sites in the chosen days and the latest blocked tries ({type:"filterEvent"} kind "blocked"
+// from the Chromebooks, stored by the server).
 async function loadBlocked() {
   const days = $("fbdays").value, student = $("fbstudent").value.trim();
   const [top, latest] = await Promise.all([api("GET", `/api/filter/top-blocked?days=${days}`),
@@ -543,6 +583,8 @@ async function loadBlocked() {
 $("fbreload").onclick = () => loadBlocked().catch(showErr);
 $("fbdays").onchange = () => loadBlocked().catch(showErr);
 const EVENT_TEXT = { incognito: "Incognito tab", proxy: "Proxy setting", extension: "Extension", "data-url": "Typed-in data: page", "no-incognito-access": "Incognito not covered", tamper: "Tampering" };
+// Records: bypass attempts the extension noticed (incognito, another extension or proxy, data: pages...).
+// EVENT_TEXT above turns the kind into words; these are the filterReport() calls in extension/filter.js.
 async function loadBypass() {
   const student = $("fbystudent").value.trim();
   const list = await api("GET", `/api/filter/events?kind=bypass${student ? `&email=${encodeURIComponent(student)}` : ""}`);
@@ -550,6 +592,8 @@ async function loadBypass() {
     : [el("tr", {}, el("td", { colSpan: 4, className: "muted" }, "No bypass attempts recorded."))]));
 }
 $("fbyreload").onclick = () => loadBypass().catch(showErr);
+// Switches the school-wide records on or off: site visits and searches ({type:"visit"} from extension/filter.js).
+// Changing them sends a new policy to every Chromebook, since the policy says what to report.
 async function saveReport() {
   try { F.report = await api("PUT", "/api/filter/report", { visits: $("freportvisits").checked, searches: $("freportsearches").checked }); }
   catch (e) { showErr(e); }
@@ -559,6 +603,7 @@ $("freportsearches").onchange = () => {
   if ($("freportsearches").checked && !confirm("Record what students search for? Filter admins and admins can read it for 30 days.")) { $("freportsearches").checked = false; return; }
   saveReport();
 };
+// Records: most-visited sites (host names only), if counting visits is on.
 async function loadVisits() {
   $("freportvisits").checked = F.report.visits;
   const list = await api("GET", `/api/filter/top-visits?days=${$("fvdays").value}&q=${encodeURIComponent($("fvq").value.trim())}`);
@@ -568,6 +613,7 @@ async function loadVisits() {
 $("fvreload").onclick = () => loadVisits().catch(showErr);
 $("fvdays").onchange = () => loadVisits().catch(showErr);
 $("fvq").onkeydown = (e) => { if (e.key === "Enter") loadVisits().catch(showErr); };
+// Records: what students searched for on the main search engines and YouTube, if recording searches is on.
 async function loadSearches() {
   $("freportsearches").checked = F.report.searches;
   const student = $("fsstudent").value.trim();
@@ -584,6 +630,8 @@ const LOG_TEXT = {
   "list-save": "Changed a site list", "list-delete": "Deleted a site list", "report-save": "Changed records settings",
   "online-on": "Switched on an online list", "request-approve": "Approved an unblock request", "request-deny": "Denied an unblock request", "online-off": "Switched off an online list",
 };
+// The filter's change log: who changed which rule and when (logFilterChange in server/src/filtering.ts). LOG_TEXT
+// turns action names into words; an unknown one shows as its raw name.
 async function loadFLog() {
   const list = await api("GET", "/api/filter/log");
   $("floglist").replaceChildren(...(list.length ? list.map((r) => el("tr", {}, el("td", {}, when(r.at)), el("td", {}, r.actor), el("td", {}, LOG_TEXT[r.action] || r.action), el("td", {}, r.target), el("td", { className: "muted" }, r.detail)))
