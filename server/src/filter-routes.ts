@@ -9,6 +9,7 @@ import {
   addMembers,
   alwaysBlocked,
   listSearches,
+  logFilterChange,
   reportSettings,
   saveReportSettings,
   topBlocked,
@@ -39,6 +40,7 @@ import {
   testSite,
 } from "./filtering.js";
 import { FILTER_CATEGORIES } from "./filter-categories.js";
+import { CATALOG, enabledOnline, isRefreshing, listOnline, listsContaining, onlineName, refreshList, setOnlineEnabled } from "./online-lists.js";
 
 export interface FilterHooks {
   /** Something changed: send every connected Chromebook its (possibly new) rules. */
@@ -155,6 +157,33 @@ export function registerFilterRoutes(app: FastifyInstance, hooks: FilterHooks) {
   app.post("/api/filter/lists", { ...pre, bodyLimit: 4 * 1024 * 1024 }, async (req, reply) => change(reply, () => ({ id: saveList(null, req.body, by(req)) })));
   app.put("/api/filter/lists/:id", { ...pre, bodyLimit: 4 * 1024 * 1024 }, async (req, reply) => change(reply, () => ({ id: saveList(id(req), req.body, by(req)) })));
   app.delete("/api/filter/lists/:id", pre, async (req, reply) => change(reply, () => deleteList(id(req), by(req))));
+
+  // Online block lists (UT1, HaGeZi, StevenBlack): the catalog, switching one on or off, refreshing, looking a site up.
+  app.get("/api/filter/online", pre, async () => ({ lists: listOnline(), refreshing: isRefreshing() }));
+  app.put("/api/filter/online", pre, async (req, reply) => {
+    const b = req.body as any;
+    const key = String(b?.key ?? "");
+    const entry = CATALOG.find((c) => c.key === key);
+    if (!entry) return reply.code(404).send({ error: "No such list." });
+    const on = b?.enabled === true;
+    const listId = setOnlineEnabled(key, on);
+    logFilterChange(by(req), on ? "online-on" : "online-off", entry.name, on ? "will download it now and refresh it every night" : "stopped using it");
+    hooks.changed();
+    if (on) void refreshList(listId).then(hooks.changed);
+    return { id: listId };
+  });
+  app.post("/api/filter/online/:id/refresh", pre, async (req, reply) => {
+    const listId = id(req);
+    if (!enabledOnline().some((l) => l.id === listId)) return reply.code(404).send({ error: "That list isn't switched on." });
+    if (isRefreshing()) return reply.code(409).send({ error: "Lists are being refreshed right now. Try again in a few minutes." });
+    void refreshList(listId).then(hooks.changed);
+    return { ok: true };
+  });
+  app.get("/api/filter/online/lookup", pre, async (req) => {
+    const host = String((req.query as any).host ?? "").trim().toLowerCase().replace(/^[a-z]+:\/\//, "").replace(/[/:?#].*$/, "").slice(0, 253);
+    const ids = enabledOnline().map((l) => l.id);
+    return { host, lists: listsContaining(host, ids).map((h) => ({ id: h.id, name: onlineName(h.id), domain: h.domain })) };
+  });
 
   // Records: the change log, and students' blocked tries and bypass attempts.
   app.get("/api/filter/log", pre, async (req) => listFilterLog(Number((req.query as any).before) || undefined));

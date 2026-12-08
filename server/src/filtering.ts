@@ -17,13 +17,15 @@
 // The one exception is the school's "Always blocked" list, which nothing opens, not even a teacher.
 //
 // The server turns the layers into one compiled policy (compileFor) and sends it to the student's extension, which
-// installs it as persistent Chrome network rules (extension/background.js). The same matching logic runs here for
+// installs it as persistent Chrome network rules (extension/background.js). Online block lists (online-lists.ts) are
+// too big to send, so the policy only names them; the extension asks the server about each new site (checkHost). The same matching logic runs here for
 // "Test a site" on the Filters page (decide), so what the page says is what the Chromebook does.
 import { createHash } from "node:crypto";
 import { db, normEmail } from "./db.js";
 import { getSetting, setSetting } from "./config.js";
 import { normSites } from "./rulesets.js";
 import { FILTER_CATEGORIES } from "./filter-categories.js";
+import { enabledOnline, listsContaining, onlineEnabled, onlineGens, onlineName } from "./online-lists.js";
 
 export type FilterMode = "block" | "allowOnly";
 export type YoutubeMode = "off" | "moderate" | "strict";
@@ -40,7 +42,10 @@ export interface FilterLayer {
   mode?: FilterMode;
   allow?: string[];
   block?: string[];
-  /** Category keys to block: a built-in key (see filter-categories.ts) or "list:<id>" for one of the school's lists. */
+  /**
+   * Category keys to block: a built-in key (see filter-categories.ts), "list:<id>" for one of the school's lists or
+   * "online:<id>" for an online block list.
+   */
   categories?: string[];
   /** Category keys a more specific layer lifts again (an OU that needs games, for example). */
   unblockCategories?: string[];
@@ -67,7 +72,10 @@ export interface CompiledFilter {
   closeIncognito: boolean;
   extensions: ExtensionsMode;
   report: ReportSettings; // what the extension reports for the Filters page's records
+  /** Online block lists by id, at each strength; the extension asks the server about new sites when any are set. */
+  online: OnlineIds;
 }
+export interface OnlineIds { block: number[]; hard: number[]; always: number[]; gen: string }
 
 /** Where each part of a student's effective policy came from, for the Students view and "Test a site". */
 export interface Explained {
@@ -76,7 +84,7 @@ export interface Explained {
   label: string | null;
   layers: { kind: string; name: string; id?: number; reason?: string; until?: number | null }[];
   policy: CompiledFilter;
-  sources: { mode: string; allow: Record<string, string>; block: Record<string, string>; hard: Record<string, string>; always: Record<string, string>; settings: Record<string, string> };
+  sources: { mode: string; allow: Record<string, string>; block: Record<string, string>; hard: Record<string, string>; always: Record<string, string>; settings: Record<string, string>; online: Record<string, string> };
   categories: { key: string; name: string; hard: boolean; from: string }[];
 }
 
@@ -101,9 +109,16 @@ const parse = (s: string | null | undefined): any => {
 };
 const cut = (s: unknown, max: number) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 
-/** Category keys that exist right now: built-in ones and the school's own lists. */
+const onlineId = (key: string) => {
+  const m = /^online:(\d+)$/.exec(key);
+  return m ? Number(m[1]) : null;
+};
+
+/** Category keys that exist right now: built-in ones, the school's own lists and the online lists switched on. */
 function knownCategory(key: string) {
   if (FILTER_CATEGORIES.some((c) => c.key === key)) return true;
+  const o = onlineId(key);
+  if (o !== null) return onlineEnabled(o);
   const m = /^list:(\d+)$/.exec(key);
   return !!m && !!db.prepare("SELECT 1 FROM filter_lists WHERE id = ?").get(Number(m[1]));
 }
@@ -362,13 +377,15 @@ export function deleteList(id: number, actor: string) {
   logFilterChange(actor, "list-delete", r.name);
 }
 
-/** Every category the page can offer: built-in ones first, then the school's lists. */
+/** Every category the page can offer: built-in ones first, then the school's lists, then the online lists in use. */
 export function listCategories() {
   return [
     ...FILTER_CATEGORIES.map((c) => ({ key: c.key, name: c.name, description: c.description, count: c.sites.length, builtIn: true })),
     ...listLists().map((l) => ({ key: l.key, name: l.name, description: l.description, count: l.count, builtIn: false, id: l.id })),
+    ...enabledOnline().map((l) => ({ key: `online:${l.id}`, name: l.name, description: l.description, count: l.count, builtIn: false, online: true, id: l.id })),
   ];
 }
+/** The sites of a category. Online lists have none here: they are too big, and are looked up one site at a time. */
 function categorySites(key: string): string[] {
   const b = FILTER_CATEGORIES.find((c) => c.key === key);
   if (b) return b.sites;
@@ -378,6 +395,8 @@ function categorySites(key: string): string[] {
 function categoryName(key: string): string {
   const b = FILTER_CATEGORIES.find((c) => c.key === key);
   if (b) return b.name;
+  const o = onlineId(key);
+  if (o !== null) return onlineName(o);
   const m = /^list:(\d+)$/.exec(key);
   const r = m ? (db.prepare("SELECT name FROM filter_lists WHERE id = ?").get(Number(m[1])) as { name: string } | undefined) : undefined;
   return r?.name ?? key;
@@ -548,9 +567,15 @@ export function explain(emailRaw: string, now = Date.now()): Explained {
 
   // A stricter "only these sites" list replaces the allowed list: the looser layers' extra sites don't apply.
   const finalAllow = strictAllow ?? allow;
-  // Categories become sites. A category from a stricter layer is a hard block.
+  // Categories become sites. A category from a stricter layer is a hard block. Online lists stay lists (by id).
+  const onlineSoft = new Map<number, string>(), onlineHard = new Map<number, string>(), onlineAlways = new Map<number, string>();
   for (const [key, c] of cats) {
     const name = `${categoryName(key)} (${c.from})`;
+    const o = onlineId(key);
+    if (o !== null) {
+      if (onlineEnabled(o)) (c.hard ? onlineHard : onlineSoft).set(o, name);
+      continue;
+    }
     for (const site of categorySites(key)) {
       if (c.hard) hard.set(site, name);
       else if (!block.has(site)) block.set(site, name);
@@ -560,8 +585,20 @@ export function explain(emailRaw: string, now = Date.now()): Explained {
   const always = new Map<string, string>();
   const ab = alwaysBlocked();
   for (const e of ab.sites) always.set(e, "Always blocked");
-  for (const key of ab.categories) for (const site of categorySites(key)) if (!always.has(site)) always.set(site, `Always blocked: ${categoryName(key)}`);
+  for (const key of ab.categories) {
+    const o = onlineId(key);
+    if (o !== null) {
+      if (onlineEnabled(o)) onlineAlways.set(o, `Always blocked: ${categoryName(key)}`);
+      continue;
+    }
+    for (const site of categorySites(key)) if (!always.has(site)) always.set(site, `Always blocked: ${categoryName(key)}`);
+  }
   for (const e of always.keys()) hard.delete(e);
+  for (const o of onlineAlways.keys()) onlineHard.delete(o), onlineSoft.delete(o);
+  for (const o of onlineHard.keys()) onlineSoft.delete(o);
+  const ids = (m: Map<number, string>) => [...m.keys()].sort((a, b) => a - b);
+  const online: OnlineIds = { block: ids(onlineSoft), hard: ids(onlineHard), always: ids(onlineAlways), gen: "" };
+  online.gen = onlineGens([...online.block, ...online.hard, ...online.always]);
   // Nothing a stricter layer blocks can be allowed, not even part of it.
   for (const e of [...finalAllow.keys()]) if ([...hard.keys(), ...always.keys()].some((h) => entryInside(e, h))) finalAllow.delete(e);
   // An allowed entry wins over a blocked one that it covers exactly; anything wider stays in the block list and the
@@ -582,6 +619,7 @@ export function explain(emailRaw: string, now = Date.now()): Explained {
     closeIncognito: !!settings.closeIncognito,
     extensions: settings.extensions as ExtensionsMode,
     report: reportSettings(),
+    online,
   };
   const v = createHash("sha256").update(JSON.stringify(core)).digest("hex").slice(0, 12);
   const { ou, label: lbl } = whereIs(email);
@@ -591,7 +629,8 @@ export function explain(emailRaw: string, now = Date.now()): Explained {
     label: lbl,
     layers: layers.map((l) => ({ kind: l.kind, name: l.kind === "group" || l.kind === "student" ? label(l) : l.kind === "default" ? "School default" : l.name, id: l.id, reason: l.reason, until: l.until ?? null })),
     policy: { v, ...core },
-    sources: { mode: modeFrom, allow: Object.fromEntries(finalAllow), block: Object.fromEntries(block), hard: Object.fromEntries(hard), always: Object.fromEntries(always), settings: settingFrom },
+    sources: { mode: modeFrom, allow: Object.fromEntries(finalAllow), block: Object.fromEntries(block), hard: Object.fromEntries(hard), always: Object.fromEntries(always), settings: settingFrom,
+      online: Object.fromEntries([...onlineSoft, ...onlineHard, ...onlineAlways].map(([k, v]) => [String(k), v])) },
     categories: [...cats].map(([key, c]) => ({ key, name: categoryName(key), hard: c.hard, from: c.from })),
   };
 }
@@ -601,13 +640,68 @@ export function compileFor(email: string, now = Date.now()): CompiledFilter | nu
   return filteringEnabled() ? explain(email, now).policy : null;
 }
 
+export type OnlineTier = "block" | "hard" | "always";
+export interface OnlineVerdict { tier: OnlineTier; list: number; domain: string }
+
+/**
+ * Does an online block list block this address for a student with this policy? Same order as decide() and the
+ * extension's rules: an online list in "Always blocked" beats everything; one from a stricter layer beats the allowed
+ * list; an ordinary one is lifted by the allowed list (and by nothing being blocked in "only allowed sites" mode,
+ * where everything off the list is blocked anyway).
+ */
+export function onlineVerdict(p: CompiledFilter, rawUrl: string, serverHost = "", d = decide(p, rawUrl, serverHost)): OnlineVerdict | null {
+  const o = p.online;
+  if (!o || !(o.block.length + o.hard.length + o.always.length)) return null;
+  let u: URL;
+  try {
+    u = new URL(/^[a-z][a-z0-9+.-]*:/i.test(rawUrl) && !/^[^:/]+:\d/.test(rawUrl) ? rawUrl : "https://" + rawUrl);
+  } catch {
+    return null;
+  }
+  if (u.protocol !== "http:" && u.protocol !== "https:") return null;
+  const host = u.hostname.toLowerCase().replace(/\.$/, "");
+  if (IP_HOST.test(host) || (serverHost && host === serverHost) || ESSENTIAL.some((e) => hostMatches(host, e))) return null;
+  if (d.why.startsWith("On the school's Always blocked")) return null; // already blocked as hard as it gets
+  const hits = listsContaining(host, [...o.block, ...o.hard, ...o.always]);
+  const pick = (ids: number[]) => hits.find((h) => ids.includes(h.id));
+  const a = pick(o.always);
+  if (a) return { tier: "always", list: a.id, domain: a.domain };
+  if (!d.allowed && (d.why.startsWith("Blocked by a stricter") || d.why.startsWith("Sites opened by number"))) return null;
+  const h = pick(o.hard);
+  if (h) return { tier: "hard", list: h.id, domain: h.domain };
+  // An ordinary list only blocks what nothing else decided: not an allowed site, and not something already blocked.
+  if (!d.allowed || d.entry) return null;
+  const b = pick(o.block);
+  return b ? { tier: "block", list: b.id, domain: b.domain } : null;
+}
+
+const TIER_WHY: Record<OnlineTier, string> = {
+  always: "On an online block list in the school's Always blocked list. Nothing can open it, not even a class mode.",
+  hard: "On an online block list from a stricter rule, which no other filter rule can override.",
+  block: "On an online block list.",
+};
+
+/** The extension asks about a site it hasn't seen: is it on one of this student's online block lists? */
+export function checkHost(p: CompiledFilter | null, host: unknown, serverHost = ""): OnlineVerdict | null {
+  const h = String(host ?? "").toLowerCase().trim().slice(0, 253);
+  if (!p || !h || !/^[a-z0-9.-]+$/.test(h)) return null;
+  return onlineVerdict(p, "https://" + h + "/", serverHost);
+}
+
 /** "Test a site": the decision and which layer it came from. */
 export function testSite(email: string, url: string, serverHost = "") {
   const ex = explain(email);
-  const d = decide(ex.policy, url, serverHost);
-  const from = d.entry ? ex.sources.always[d.entry] ?? ex.sources.hard[d.entry] ?? ex.sources.allow[d.entry] ?? ex.sources.block[d.entry] : d.why.startsWith("Only allowed") ? ex.sources.mode : d.why.startsWith("Sites opened by number") ? ex.sources.settings.blockIpUrls : undefined;
+  let d = decide(ex.policy, url, serverHost);
+  let from = d.entry ? ex.sources.always[d.entry] ?? ex.sources.hard[d.entry] ?? ex.sources.allow[d.entry] ?? ex.sources.block[d.entry] : d.why.startsWith("Only allowed") ? ex.sources.mode : d.why.startsWith("Sites opened by number") ? ex.sources.settings.blockIpUrls : undefined;
+  let always = !!(d.entry && ex.sources.always[d.entry]);
+  const ov = onlineVerdict(ex.policy, url, serverHost, d);
+  if (ov) {
+    d = { allowed: false, why: TIER_WHY[ov.tier], entry: ov.domain };
+    from = ex.sources.online[String(ov.list)];
+    always = ov.tier === "always";
+  }
   // During class, a teacher's allowed-sites list opens anything except the Always blocked list.
-  const teacherCanOpen = !d.allowed && !(ex.policy.always.length && d.entry && ex.sources.always[d.entry]) && d.why !== "Pages typed in as data: addresses are blocked.";
+  const teacherCanOpen = !d.allowed && !always && d.why !== "Pages typed in as data: addresses are blocked.";
   return { ...d, from: from ?? null, enabled: filteringEnabled(), teacherCanOpen };
 }
 

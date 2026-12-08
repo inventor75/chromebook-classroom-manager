@@ -176,6 +176,7 @@ function handleCommand(msg) {
     sendIdle(true);
     reportFilterApplied();
     flushFilterOutbox();
+    flushChecks();
   }
   else if (msg.type === "enrolled") chrome.storage.local.set({ deviceKey: String(msg.key).slice(0, 80) }); // this Chromebook's own key
   else if (msg.type === "history") setHistory(msg.on === true);
@@ -194,6 +195,7 @@ function handleCommand(msg) {
   else if (msg.type === "openUrl") openUrl(msg.url);
   else if (msg.type === "rules") setRules(msg);
   else if (msg.type === "filter") setFilter(msg);
+  else if (msg.type === "checked") onChecked(msg);
   else if (msg.type === "announce") showAnnouncement(msg);
   else if (msg.type === "closeTabs") closeTabs(msg.tabIds);
   else if (msg.type === "mute") setMute(msg);

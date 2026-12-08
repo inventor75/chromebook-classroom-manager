@@ -19,7 +19,8 @@ import {
 } from "./db.js";
 import { registerRoutes } from "./routes.js";
 import { registerFilterRoutes } from "./filter-routes.js";
-import { compileFor, logFilterEvent, pruneFilterEvents, recordSearch, recordVisit, EVENT_KINDS, type EventKind } from "./filtering.js";
+import { startOnlineListScheduler } from "./online-lists.js";
+import { checkHost, compileFor, logFilterEvent, pruneFilterEvents, recordSearch, recordVisit, EVENT_KINDS, type EventKind } from "./filtering.js";
 import { startDirectoryScheduler } from "./directory.js";
 import { getConfig } from "./config.js";
 import { screenForExtension } from "./screen.js";
@@ -87,6 +88,8 @@ interface Student {
   incognitoAccess: boolean | null; // can the extension see incognito windows? (null = didn't say)
   filterEventTimes: number[]; // recent filter reports, to cap them per minute
   filterSeen: Map<string, number>; // "kind|host" -> last time it was logged (stops repeats)
+  filterPolicy?: ReturnType<typeof compileFor>; // the compiled policy last sent (answers online-list checks)
+  checkTimes: number[]; // recent online-list checks, to cap them per minute
   visitTimes: number[]; // recent visit reports, to cap them per minute
 }
 
@@ -750,6 +753,7 @@ function sendFilter(s: Student, cache?: Map<string, ReturnType<typeof compileFor
     }
     cache?.set(s.email, p);
   }
+  s.filterPolicy = p;
   const key = p ? p.v : "off";
   if (key === s.filterKey) return;
   s.filterKey = key;
@@ -761,6 +765,40 @@ function recomputeFilters() {
   for (const s of students.values()) sendFilter(s, cache);
 }
 setInterval(recomputeFilters, 60_000).unref();
+// Online block lists: downloaded when switched on, refreshed every night; students get the new version afterwards.
+startOnlineListScheduler(recomputeFilters);
+
+/**
+ * The extension asks about sites it hasn't seen yet ({type:"check", hosts:[...]}), when the student's policy uses
+ * online block lists. Answered with the ones that are blocked, and how hard; capped so one Chromebook can't flood it.
+ */
+const serverHostName = () => {
+  try {
+    return new URL(getConfig("PUBLIC_URL")).hostname;
+  } catch {
+    return "";
+  }
+};
+function onCheck(s: Student, m: any) {
+  const p = s.filterPolicy;
+  if (!p || !Array.isArray(m.hosts)) return;
+  const now = Date.now();
+  s.checkTimes = s.checkTimes.filter((x) => now - x < 60_000);
+  if (s.checkTimes.length >= 120) return;
+  const hosts = [...new Set(m.hosts.slice(0, 20).map((h: unknown) => String(h ?? "").toLowerCase()))] as string[];
+  s.checkTimes.push(...hosts.map(() => now));
+  const sh = serverHostName();
+  const results = hosts.map((host) => {
+    try {
+      const v = checkHost(p, host, sh);
+      return v ? { host, tier: v.tier, domain: v.domain, list: v.list } : { host, tier: null };
+    } catch (e) {
+      app.log.error(e, "online list check failed");
+      return { host, tier: null, error: true };
+    }
+  });
+  send(s.socket, { type: "checked", v: p.v, results });
+}
 setInterval(() => { try { pruneFilterEvents(); } catch { /* not important */ } }, 6 * 3600_000).unref();
 
 /**
@@ -1026,6 +1064,7 @@ app.get("/ws/student", { websocket: true }, (socket, req) => {
     incognitoAccess: null,
     filterEventTimes: [],
     filterSeen: new Map(),
+    checkTimes: [],
     visitTimes: [],
   };
   students.set(deviceId, student);
@@ -1056,6 +1095,7 @@ app.get("/ws/student", { websocket: true }, (socket, req) => {
       return;
     }
     if (m.type === "filterEvent") return onFilterEvent(student, m);
+    if (m.type === "check") return onCheck(student, m);
     if (m.type === "visit") {
       // School-wide records for the Filters page (only while switched on there; see filtering.ts).
       student.visitTimes = student.visitTimes.filter((x) => Date.now() - x < 60_000);

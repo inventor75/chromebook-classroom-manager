@@ -569,6 +569,7 @@
             <button type="button" data-fsec="f-groups"><span class="sdot none"></span>Groups</button>
             <button type="button" data-fsec="f-students"><span class="sdot none"></span>Students</button>
             <button type="button" data-fsec="f-lists"><span class="sdot none"></span>Site lists</button>
+            <button type="button" data-fsec="f-online"><span class="sdot none"></span>Online lists</button>
             <div class="grouplabel">Records</div>
             <button type="button" data-fsec="f-blocked"><span class="sdot none"></span>Blocked tries</button>
             <button type="button" data-fsec="f-bypass"><span class="sdot none"></span>Bypass attempts</button>
@@ -640,6 +641,19 @@
               <div class="row"><button id="flistnew" class="solid">+ New list</button></div>
               <div id="flistall"></div>
               <div id="flistedit"></div>
+            </div>
+
+            <div id="f-online" class="setsec hidden">
+              <h2>Online block lists</h2>
+              <p class="muted">Big category lists kept up to date by others, with thousands to millions of sites each. Switch on the ones you want: the
+                server downloads them and refreshes them every night at about 2 AM. A list that is on shows up as a category in policies, groups,
+                student exceptions and Always blocked, where you pick who it blocks. Switching a list on blocks nothing by itself.</p>
+              <p class="muted">Chromebooks don't get the whole list: the first time a student opens a site, the Chromebook asks the server and remembers the answer.
+                A teacher's allowed sites still open a site these lists block, unless the list is in Always blocked.</p>
+              <div class="row"><input id="fonhost" type="search" placeholder="Is a site on a list? e.g. example.com" size="34"><button id="fonlook" class="small">Look up</button>
+                <span id="fonlookout" class="muted"></span></div>
+              <div id="fonlists"></div>
+              <div class="part"><h3>Credits and licenses</h3><div id="foncredits" class="muted"></div></div>
             </div>
 
             <div id="f-blocked" class="setsec hidden">
@@ -734,6 +748,6 @@
     <p><button id="cvstop" class="quiet">Stop this code</button></p>
   </div>
   <script src="/app.js?v=14"></script>
-  <script src="/filters.js?v=1"></script>
+  <script src="/filters.js?v=2"></script>
 </body>
 </html>

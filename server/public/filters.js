@@ -1,13 +1,13 @@
 // The Filters page: the school web filter (server/src/filtering.ts). Admins and filter admins only. Uses the helpers
 // from app.js ($, el, api, showErr, plural, byText), which is loaded first.
-// Sections: Overview, Always blocked, School and org units, Groups, Students, Site lists, and the records.
+// Sections: Overview, Always blocked, School and org units, Groups, Students, Site lists, Online lists, and the records.
 let F = null; // everything from GET /api/filter
 let fsection = "f-overview";
 let fpolicy = { scope: "default", target: "" }; // which policy is open in "School and org units"
 let fgroup = null; // the group being edited (null = none, {} = new)
 let flist = null; // the list being edited or viewed
 
-const FSECTIONS = ["f-overview", "f-always", "f-policies", "f-groups", "f-students", "f-lists", "f-blocked", "f-bypass", "f-visits", "f-searches", "f-log"];
+const FSECTIONS = ["f-overview", "f-always", "f-policies", "f-groups", "f-students", "f-lists", "f-online", "f-blocked", "f-bypass", "f-visits", "f-searches", "f-log"];
 const when = (t) => new Date(t).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const dayText = (t) => new Date(t).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
 const lines = (t) => String(t || "").split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean);
@@ -35,7 +35,7 @@ function showFSection(id) {
   for (const b of document.querySelectorAll("#fnav button")) b.classList.toggle("on", b.dataset.fsec === id);
   const load = {
     "f-overview": loadFStatus, "f-always": renderAlways, "f-policies": renderPolicies, "f-groups": renderGroups, "f-students": renderExceptions,
-    "f-lists": renderLists, "f-blocked": loadBlocked, "f-bypass": loadBypass, "f-visits": loadVisits, "f-searches": loadSearches, "f-log": loadFLog,
+    "f-lists": renderLists, "f-online": loadOnline, "f-blocked": loadBlocked, "f-bypass": loadBypass, "f-visits": loadVisits, "f-searches": loadSearches, "f-log": loadFLog,
   }[id];
   if (load) Promise.resolve(load()).catch(showErr);
 }
@@ -71,7 +71,7 @@ function layerEditor(s, kind) {
   const block = el("textarea", { value: (s.block || []).join("\n"), placeholder: "example.com\nyoutube.com/shorts" });
   const cats = (key) => {
     const set = new Set(s[key] || []);
-    const boxes = F.categories.map((c) => el("label", { title: c.description }, el("input", { type: "checkbox", value: c.key, checked: set.has(c.key) }), `${c.name} (${c.count})`));
+    const boxes = F.categories.map((c) => el("label", { title: c.description }, el("input", { type: "checkbox", value: c.key, checked: set.has(c.key) }), `${c.name} (${c.count.toLocaleString()})`));
     return { node: el("div", { className: "catpick" }, ...boxes), read: () => boxes.map((b) => b.querySelector("input")).filter((i) => i.checked).map((i) => i.value) };
   };
   const blockCats = cats("categories");
@@ -112,7 +112,7 @@ function layerEditor(s, kind) {
 function renderAlways() {
   const set = new Set(F.always.categories);
   $("falwayscats").replaceChildren(el("b", { style: "width:100%" }, "Lists"),
-    ...F.categories.map((c) => el("label", { title: c.description }, el("input", { type: "checkbox", value: c.key, checked: set.has(c.key) }), `${c.name} (${c.count})`)));
+    ...F.categories.map((c) => el("label", { title: c.description }, el("input", { type: "checkbox", value: c.key, checked: set.has(c.key) }), `${c.name} (${c.count.toLocaleString()})`)));
   $("falwayssites").value = F.always.sites.join("\n");
 }
 $("falwayssave").onclick = async () => {
@@ -349,7 +349,7 @@ async function exceptionEditor(email) {
 
 // ---------- site lists ----------
 function renderLists() {
-  const rows = F.categories.map((c) => {
+  const rows = F.categories.filter((c) => !c.online).map((c) => {
     const open = el("button", { className: "small", textContent: c.builtIn ? "View" : "Edit" });
     open.onclick = async () => { flist = await api("GET", `/api/filter/categories/${encodeURIComponent(c.key)}`); renderListEditor(); };
     return el("tr", {}, el("td", {}, el("b", {}, c.name)), el("td", {}, c.builtIn ? "Built in" : "Yours"), el("td", {}, String(c.count)), el("td", { className: "muted" }, c.description), el("td", { className: "actions" }, open));
@@ -389,6 +389,49 @@ function renderListEditor() {
   box.replaceChildren(el("div", { className: "part" }, el("h3", { style: "margin-top:0" }, l.id ? l.name : "New list"),
     el("div", { className: "row", style: "margin:0" }, name, desc), sites, el("div", { className: "savebar" }, save, del, close, msg)));
 }
+
+// ---------- online block lists ----------
+let onlineTimer = null;
+async function loadOnline() {
+  clearTimeout(onlineTimer);
+  const r = await api("GET", "/api/filter/online");
+  const status = (l) => {
+    if (!l.enabled) return "Off";
+    if (l.status === "downloading") return "Downloading…";
+    if (l.status === "waiting") return "Waiting to download…";
+    const got = l.updatedAt ? `${l.count.toLocaleString()} sites, updated ${when(l.updatedAt)}` : "";
+    if (l.status === "error") return el("span", {}, got ? got + ". " : "", el("span", { className: "err" }, `Last download failed: ${l.error}`));
+    return got;
+  };
+  const rows = r.lists.map((l) => {
+    const sw = el("input", { type: "checkbox", checked: l.enabled, title: l.enabled ? "Stop using this list" : "Use this list" });
+    sw.onchange = async () => {
+      if (!sw.checked && !confirm(`Stop using ${l.name}? Policies and groups that use it stop blocking its sites, and its downloaded copy is deleted.`)) { sw.checked = true; return; }
+      try { await api("PUT", "/api/filter/online", { key: l.key, enabled: sw.checked }); F = await api("GET", "/api/filter"); await loadOnline(); }
+      catch (e) { showErr(e); sw.checked = !sw.checked; }
+    };
+    const refresh = l.enabled && l.status !== "downloading" ? el("button", { className: "small", textContent: "Refresh now" }) : null;
+    if (refresh) refresh.onclick = async () => { try { await api("POST", `/api/filter/online/${l.id}/refresh`); await loadOnline(); } catch (e) { showErr(e); } };
+    return el("tr", {}, el("td", {}, el("label", { className: "switch" }, sw)), el("td", {}, el("b", {}, l.name), el("div", { className: "muted" }, l.description)),
+      el("td", {}, status(l)), el("td", { className: "actions" }, refresh));
+  });
+  $("fonlists").replaceChildren(el("table", { className: "list" }, el("thead", {}, el("tr", {}, ...["On", "List", "Status", ""].map((h) => el("th", {}, h)))), el("tbody", {}, ...rows)));
+  const sources = new Map(r.lists.map((l) => [l.source, l]));
+  $("foncredits").replaceChildren(el("p", { style: "margin:0 0 .4rem" }, "Each list is downloaded straight from its makers by this server and is only used to answer \"is this site blocked?\". Thanks to:"),
+    el("ul", {}, ...[...sources.values()].map((l) => el("li", {}, el("a", { href: l.home, target: "_blank", rel: "noopener", textContent: l.source }), ", license ",
+      el("a", { href: l.licenseUrl, target: "_blank", rel: "noopener", textContent: l.license })))));
+  // Keep the status fresh while something downloads.
+  if (fsection === "f-online" && r.lists.some((l) => l.enabled && ["downloading", "waiting"].includes(l.status))) onlineTimer = setTimeout(() => loadOnline().catch(() => {}), 5000);
+}
+$("fonlook").onclick = async () => {
+  const host = $("fonhost").value.trim();
+  if (!host) return;
+  try {
+    const r = await api("GET", `/api/filter/online/lookup?host=${encodeURIComponent(host)}`);
+    $("fonlookout").textContent = r.lists.length ? `${r.host} is on: ${r.lists.map((x) => x.domain === r.host ? x.name : `${x.name} (as ${x.domain})`).join(", ")}` : `${r.host} isn't on any list that is switched on.`;
+  } catch (e) { showErr(e); }
+};
+$("fonhost").onkeydown = (e) => { if (e.key === "Enter") $("fonlook").click(); };
 
 // ---------- records ----------
 // Quick fixes from the records: allow a site for everyone (blocked by mistake) or block one (seen in use).
@@ -461,6 +504,7 @@ const LOG_TEXT = {
   "policy-delete": "Removed a policy", "group-save": "Changed a group", "group-delete": "Deleted a group", "group-add": "Added students to a group",
   "group-remove": "Removed a student from a group", "student-save": "Set a student exception", "student-delete": "Removed a student exception",
   "list-save": "Changed a site list", "list-delete": "Deleted a site list", "report-save": "Changed records settings",
+  "online-on": "Switched on an online list", "online-off": "Switched off an online list",
 };
 async function loadFLog() {
   const list = await api("GET", "/api/filter/log");

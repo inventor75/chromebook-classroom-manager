@@ -18,6 +18,12 @@
 // the proxy or act as a VPN, and SafeSearch / YouTube restricted mode being turned off. What an extension cannot
 // close on its own (developer tools, guest mode, removing the extension) is set in Google Admin: see the checklist on
 // the Filters page.
+//
+// Online block lists (UT1, HaGeZi...) hold millions of sites, far more than Chrome's rule limits, so they stay on the
+// server. When the policy uses any, the extension asks the server about each site the first time it is opened
+// ("check") and remembers the blocked answers ("learned" blocks) as rules of the right strength. Those stay on the
+// Chromebook, offline too, until the policy or the lists change. The first visit to a listed site can show for a
+// moment before the answer comes back and the tab is moved to the block page.
 
 let filterState = null; // the compiled policy from the server, or null when filtering is off
 const FILTER_PAGE = BLOCKED_PAGE + "?by=filter";
@@ -42,8 +48,85 @@ function cleanFilter(msg) {
     blockIpUrls: msg.blockIpUrls === true, blockDataUrls: msg.blockDataUrls === true, closeIncognito: msg.closeIncognito === true,
     extensions: ["report", "vpn", "all"].includes(msg.extensions) ? msg.extensions : "off",
     report: { visits: msg.report?.visits === true, searches: msg.report?.searches === true },
+    online: {
+      block: ids(msg.online?.block), hard: ids(msg.online?.hard), always: ids(msg.online?.always), gen: String(msg.online?.gen ?? "").slice(0, 200),
+    },
   };
 }
+const ids = (x) => (Array.isArray(x) ? x : []).filter((n) => Number.isInteger(n) && n > 0).slice(0, 100);
+const usesOnline = (f) => !!f?.online && f.online.block.length + f.online.hard.length + f.online.always.length > 0;
+
+// ---------- online block lists: learned blocks ----------
+// learned = { v: the policy version they belong to, sites: { "domain": "block" | "hard" | "always" } }
+let learned = { v: "", sites: {} };
+const LEARNED_MAX = 5000;
+const TIERS = ["block", "hard", "always"];
+/** How a learned block covers this host, if one does ("always" beats "hard" beats "block"). */
+function learnedTier(host) {
+  if (!filterState || learned.v !== filterState.v) return null;
+  let best = null;
+  for (const [d, t] of Object.entries(learned.sites)) if (hostMatches(host, d) && TIERS.indexOf(t) > TIERS.indexOf(best)) best = t;
+  return best;
+}
+const learnedOf = (tier) => (filterState && learned.v === filterState.v ? Object.keys(learned.sites).filter((d) => learned.sites[d] === tier) : []);
+
+// Sites asked about: host -> when (allowed answers are trusted for a while; blocked ones become learned blocks).
+const checked = new Map();
+const CHECK_TTL = 30 * 60_000;
+let pendingChecks = new Set();
+let checkTimer = null;
+/** Ask the server about this address's site, unless it was asked recently or the filter already decides it. */
+function maybeCheck(url) {
+  if (!usesOnline(filterState)) return;
+  let u;
+  try { u = new URL(url); } catch { return; }
+  if (u.protocol !== "http:" && u.protocol !== "https:") return;
+  const host = u.hostname.toLowerCase().replace(/\.$/, "");
+  if (!host.includes(".") || IP_HOST.test(host) || FILTER_ESSENTIAL.some((e) => hostMatches(host, e))) return;
+  if (learnedTier(host) === "always" || Date.now() - (checked.get(host) ?? 0) < CHECK_TTL) return;
+  pendingChecks.add(host);
+  if (pendingChecks.size > 50) pendingChecks = new Set([...pendingChecks].slice(-50));
+  if (!checkTimer) checkTimer = setTimeout(flushChecks, 40);
+}
+function flushChecks() {
+  checkTimer = null;
+  if (!pendingChecks.size || !ws || ws.readyState !== WebSocket.OPEN) return;
+  const hosts = [...pendingChecks].slice(0, 20);
+  for (const h of hosts) pendingChecks.delete(h);
+  ws.send(JSON.stringify({ type: "check", hosts }));
+  if (pendingChecks.size) checkTimer = setTimeout(flushChecks, 40);
+}
+let learnTimer = null;
+/** {type:"checked", v, results:[{host, tier, domain}]} from the server. */
+async function onChecked(msg) {
+  if (!filterState || msg.v !== filterState.v || !Array.isArray(msg.results)) return;
+  if (learned.v !== filterState.v) learned = { v: filterState.v, sites: {} };
+  let changed = false;
+  for (const r of msg.results.slice(0, 20)) {
+    const host = String(r?.host ?? "").toLowerCase();
+    if (!host) continue;
+    if (r.error) continue; // ask again next time
+    checked.set(host, Date.now());
+    const domain = String(r.domain ?? "").toLowerCase();
+    if (TIERS.includes(r.tier) && /^[a-z0-9.-]+$/.test(domain) && hostMatches(host, domain) && learned.sites[domain] !== r.tier) {
+      delete learned.sites[domain]; // re-added at the end, so the oldest are the first dropped when full
+      learned.sites[domain] = r.tier;
+      changed = true;
+    }
+  }
+  if (checked.size > 3000) for (const k of [...checked.keys()].slice(0, 1000)) checked.delete(k);
+  if (!changed) return;
+  const keys = Object.keys(learned.sites);
+  for (const k of keys.slice(0, Math.max(0, keys.length - LEARNED_MAX))) delete learned.sites[k];
+  await chrome.storage.local.set({ learned });
+  // Put the new blocks in, and move tabs off them (a few at once, if several answers come in together).
+  clearTimeout(learnTimer);
+  learnTimer = setTimeout(() => installFilter(), 150);
+}
+chrome.webNavigation.onBeforeNavigate.addListener((d) => {
+  if (d.frameId === 0) maybeCheck(d.url);
+});
+
 
 async function serverHostName() {
   try { return new URL((await getConfig()).serverUrl.replace(/^ws/, "http")).hostname; } catch { return ""; }
@@ -51,7 +134,9 @@ async function serverHostName() {
 
 /** Is this address on the school's Always blocked list (which not even a teacher can open)? */
 function alwaysBlocks(url) {
-  return !!filterState?.always?.length && matchesEntries(url, filterState.always);
+  if (!filterState) return false;
+  if (filterState.always?.length && matchesEntries(url, filterState.always)) return true;
+  try { return learnedTier(new URL(url).hostname.toLowerCase()) === "always"; } catch { return false; }
 }
 
 /** Does the school filter block this address? Same steps as decide() in server/src/filtering.ts. */
@@ -65,8 +150,9 @@ function filterBlocks(url, serverHost = "") {
   const host = u.hostname.toLowerCase();
   if ((serverHost && host === serverHost) || FILTER_ESSENTIAL.some((e) => hostMatches(host, e))) return false;
   const covers = (e) => matchesEntries(url, [e]);
-  if ((f.always || []).some(covers)) return true;
-  if (f.hard.some(covers)) return true;
+  const lt = learnedTier(host);
+  if ((f.always || []).some(covers) || lt === "always") return true;
+  if (f.hard.some(covers) || lt === "hard") return true;
   if (f.blockIpUrls && IP_HOST.test(host)) return true;
   if (f.block.filter(isPathEntry).some(covers)) return true;
   if (f.allow.filter(isPathEntry).some(covers)) return false;
@@ -74,7 +160,7 @@ function filterBlocks(url, serverHost = "") {
   if (f.block.some((b) => !isPathEntry(b) && allowWhole.some((a) => strictlyUnder(b, a)) && covers(b) && !allowWhole.some((a) => strictlyUnder(a, b) && covers(a)))) return true;
   if (allowWhole.some(covers)) return false;
   if (f.mode === "allowOnly") return true;
-  return f.block.some(covers);
+  return f.block.some(covers) || lt === "block";
 }
 
 /** Would the teacher's class rules block this address? (Used so the filter's own exceptions never open what a class mode closes.) */
@@ -167,6 +253,11 @@ async function buildFilterRules() {
   pathRules(FP.PATH_BLOCK, f.block.filter(isPathEntry), "block");
   // 4. Stricter blocks and bypass tricks beat everything.
   if (hardWhole.length) domainRules(FP.HARD, hardWhole, []);
+  // Sites the server said are on online block lists, each at its strength (an ordinary one gives way to allowed sites).
+  const learnedSoft = f.mode === "allowOnly" ? [] : learnedOf("block").filter((d) => !allowWhole.some((a) => hostMatches(d, a)));
+  if (learnedSoft.length) domainRules(FP.BLOCK, learnedSoft, allowWhole.filter((a) => learnedSoft.some((d) => strictlyUnder(a, d))));
+  const learnedHard = learnedOf("hard");
+  if (learnedHard.length) domainRules(FP.HARD, learnedHard, []);
   pathRules(FP.HARD, f.hard.filter(isPathEntry), "block");
   if (f.blockIpUrls) {
     add(FP.HARD, toPage, { regexFilter: "^https?://(\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}\\.\\d{1,3}|\\[[0-9a-fA-F:.]+\\])(:\\d+)?([/?#].*)?$", resourceTypes: ["main_frame"] });
@@ -176,6 +267,8 @@ async function buildFilterRules() {
   // The Always blocked list beats everything, a teacher's allowed sites included.
   const alwaysWhole = (f.always || []).filter((e) => !isPathEntry(e));
   if (alwaysWhole.length) domainRules(FP.ALWAYS, alwaysWhole, []);
+  const learnedAlways = learnedOf("always");
+  if (learnedAlways.length) domainRules(FP.ALWAYS, learnedAlways, []);
   patterns = Math.min(patterns, 500); // always leave room for the Always blocked parts of sites
   pathRules(FP.ALWAYS, (f.always || []).filter(isPathEntry), "block");
   if (serverHost) add(FP.SERVER, { type: "allow" }, { urlFilter: `||${serverHost}^`, resourceTypes: ["main_frame", "sub_frame"] });
@@ -240,6 +333,13 @@ async function reportFilterApplied(ok = true) {
 /** {type:"filter", ...policy} or {type:"filter", off:true} from the server. */
 async function setFilter(msg) {
   filterState = msg.off === true ? null : cleanFilter(msg);
+  if (!filterState || learned.v !== filterState.v) {
+    // A new policy (or a list refresh): learned blocks and answers start over, and open tabs are checked again.
+    learned = { v: filterState?.v ?? "", sites: {} };
+    checked.clear();
+    await chrome.storage.local.set({ learned });
+    if (usesOnline(filterState)) for (const t of await chrome.tabs.query({})) if (t.url) maybeCheck(t.url);
+  }
   await chrome.storage.local.set({ filter: filterState });
   await installFilter();
   if (filterState) checkOtherExtensions();
@@ -345,9 +445,10 @@ chrome.tabs.onUpdated.addListener((id, change, tab) => {
 });
 
 // After a restart (of the browser, or of this background worker): put the last policy back if Chrome lost the rules.
-chrome.storage.local.get(["filter", "filterInstalled"]).then(async ({ filter, filterInstalled }) => {
+chrome.storage.local.get(["filter", "filterInstalled", "learned"]).then(async ({ filter, filterInstalled, learned: l }) => {
   if (!filter) return;
   filterState = filter;
+  if (l && l.v === filter.v && l.sites && typeof l.sites === "object") learned = l;
   const have = await chrome.declarativeNetRequest.getDynamicRules();
   if (!have.length || filterInstalled !== filter.v) installFilter();
 });

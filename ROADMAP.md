@@ -156,7 +156,14 @@ alongside it, so filtering starts OFF and an admin switches it on.
 - [x] Extension 0.13.0: persistent rules (survive restarts and the worker stopping, work offline), SafeSearch and
       YouTube restricted mode, blocks for IP-address sites, typed-in data: pages, Translate proxy and page caches,
       closes incognito tabs it can see, switches off VPN/proxy extensions, reports proxy takeovers.
+- [x] Online block lists (asked for 2026-12-07): UT1, HaGeZi and StevenBlack category lists, downloaded by the
+      school's server and refreshed nightly; picked per OU, group or student like any category, or put in Always
+      blocked. Chromebooks ask the server about new sites and remember the blocked answers.
 - [ ] Test at school alongside the current filter, then retire the old one.
+- [ ] **AI classifier for unknown sites** (future, needs stronger server hardware): look at sites that no list knows
+      (page title, text, links) and sort them into categories with a small local model, so new proxy and game sites
+      get caught before the lists add them. Suggestions go to the filter admin to confirm, not straight into blocks.
+      Should run on the school's own server, never sending students' browsing to an outside service.
 - [ ] Policy labels as an OU source (for schools without directory sync).
 - [ ] A school default packed into the extension, for a Chromebook that has never reached the server.
 - [ ] Keyword blocks; time windows (school hours vs after hours); off-campus rules for schools that send Chromebooks home.

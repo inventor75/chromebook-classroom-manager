@@ -376,4 +376,32 @@ CREATE INDEX idx_filtersearch_at ON filter_searches (at);
       db.prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('filter.always', ?)").run(JSON.stringify({ sites: [], categories: ["bypass"] }));
     },
   },
+  {
+    version: 11,
+    name: "Web filter: online block lists",
+    // online_lists: the big category lists (UT1, HaGeZi, StevenBlack; see online-lists.ts) this school switched on.
+    //   gen is the copy in use: a refresh writes gen + 1 next to it and switches over only when it is complete.
+    // online_list_domains: their sites. Only looked up one host at a time, never sent to Chromebooks.
+    up: (db) => {
+      db.exec(`
+CREATE TABLE online_lists (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  key        TEXT NOT NULL UNIQUE,
+  enabled    INTEGER NOT NULL DEFAULT 0,
+  count      INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER,
+  status     TEXT NOT NULL DEFAULT 'off',
+  error      TEXT NOT NULL DEFAULT '',
+  gen        INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE online_list_domains (
+  domain  TEXT NOT NULL,
+  list_id INTEGER NOT NULL,
+  gen     INTEGER NOT NULL,
+  PRIMARY KEY (domain, list_id, gen)
+) WITHOUT ROWID;
+CREATE INDEX idx_online_domains_list ON online_list_domains (list_id, gen);
+`);
+    },
+  },
 ];

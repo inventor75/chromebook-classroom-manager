@@ -20,7 +20,8 @@ can visit during class. The server runs on hardware you control.
   "not available right now" page for anything disallowed.
 - **School web filter** (optional, off until an admin switches it on): always-on rules per organizational unit, Looser
   and Stricter groups, per-student exceptions with a reason and end date, an Always-blocked list, SafeSearch and YouTube
-  restricted mode, and closing common bypass tricks. Managed on a Filters page that a *filter admin* account can use on
+  restricted mode, closing common bypass tricks, and nightly-updated online category lists (UT1, HaGeZi,
+  StevenBlack) picked per org unit or group. Managed on a Filters page that a *filter admin* account can use on
   its own. See [deploy/FILTER.md](deploy/FILTER.md).
 - **Google Admin directory sync** (read-only): import students and teachers from the organizational
   units you choose. Teachers pick students from a searchable list instead of typing emails.

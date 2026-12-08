@@ -27,7 +27,7 @@ says whether an address opens for them and which rule decided.
 
 Teachers see a **Stricter filter** mark on students under a Stricter group or exception, with no group name or reason.
 
-## What the extension does (0.13.0 and later)
+## What the extension does (0.13.0 and later; online lists need 0.14.0)
 
 - Installs the rules as Chrome's own network rules that **persist**: they survive browser restarts, extension updates
   and the background worker being stopped, and keep working when the server can't be reached.
@@ -59,3 +59,38 @@ block other extensions, turn off DNS-over-HTTPS (if you also run a DNS filter), 
 
 Built-in lists are short starters of well-known sites (bypass tools, games, social media, video, music, shopping, AI
 chatbots). Add your own by pasting sites, for example from a blocklist you trust; a list can hold 20,000 sites.
+
+## Online block lists
+
+For the rest of the internet, switch on maintained category lists under **Filters → Online lists**. The server
+downloads each list straight from its makers when you switch it on, then refreshes it every night at about 2 AM
+(server time). A list that is on shows up as a category everywhere you pick categories, at the strength of that place:
+
+- picked in the school default, an org unit, a Looser group or a looser exception: an ordinary block, lifted by
+  allowed sites;
+- picked in a Stricter group or stricter exception: a stricter block that no allowed site lifts;
+- picked in **Always blocked**: nothing opens it, not even a teacher's class mode.
+
+A teacher's allowed sites still open anything on a list, unless the list is in Always blocked, as with every other block.
+
+| Source | Lists | License |
+|---|---|---|
+| [UT1 blacklists](https://dsi.ut-capitole.fr/blacklists/), Université Toulouse Capitole | adult, mixed adult, dating, gambling, games, social networks, chat, audio/video, drugs, hate/violence, hacking, piracy, proxies/redirectors, VPN, exam cheating, malware, phishing, cryptomining | CC BY-SA 4.0 |
+| [HaGeZi DNS blocklists](https://github.com/hagezi/dns-blocklists) | NSFW, gambling, threat intelligence, DoH/VPN/proxy bypass | GPL-3.0 |
+| [StevenBlack hosts](https://github.com/StevenBlack/hosts) | porn, gambling, social (category extensions) | MIT (built from sources with their own licenses) |
+
+The lists are not copied into this repository or sent anywhere: each school's server downloads them for its own use
+and only answers "is this site blocked?" for its Chromebooks. The Filters page shows the credits and licenses.
+
+**How Chromebooks use them.** The lists are far too big for Chrome's rule limits (UT1's adult list alone has about 2
+million sites), so they stay on the server. The first time a student opens a site, the extension asks the server and
+remembers a "blocked" answer as a Chrome rule of the right strength, which keeps working offline. The very first visit
+to a listed site can show for a moment before the tab moves to the block page. Learned answers start over when the
+student's policy changes or a list is refreshed.
+
+**Server size.** Storage is about 150 MB per million sites (UT1 adult: about 300 MB). A refresh of a million-site list
+takes a few seconds and runs in small steps, so the server keeps answering Chromebooks meanwhile. If a download fails,
+the old copy stays in use and the error shows next to the list; it is tried again an hour later.
+
+Use **Is a site on a list?** on the same page to see which lists hold a site, and **Test a site** on the Students page
+to see what a particular student gets.
