@@ -176,6 +176,7 @@ main { max-width: 1200px; margin: 1.25rem auto 3rem; padding: 0 1.25rem; }
 .tile .shot { aspect-ratio: 16/10; background: var(--screen); display: flex; align-items: center; justify-content: center; color: #9b8bbb; font-size: .85rem; }
 .tile img { width: 100%; height: 100%; object-fit: contain; display: block; }
 .tile img[hidden], .tile span[hidden] { display: none; }
+.tile.reconnecting img { opacity: .55; } /* dropped off for a moment: last picture, dimmed (see GRACE_MS in app.js) */
 .tile .cap { padding: .4rem .6rem; font-size: .82rem; }
 .tile .cap b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tile .cap .page { display: block; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
