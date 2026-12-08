@@ -2,6 +2,36 @@
 // inline scripts: any script injected into the page is then refused by the browser.
 // The screens follow docs/UI-REDESIGN.md (1 sign-in, 2 class list, 3 live class, 4 zoomed student, 5 modes,
 // 6 users, 7 settings).
+//
+// HOW IT CONNECTS TO THE REST
+//   - The page itself is index.html (all screens are in it, shown and hidden with the "hidden" class); styles are in
+//     app.css; theme.js picks light/dark before anything draws; filters.js (loaded AFTER this file and sharing its
+//     globals: $, el, api, showErr, plural, byText, wsSend...) runs the Filters page.
+//   - Everything comes from the server in two ways:
+//       1. api(method, url, body): JSON calls to the HTTP routes (server/src/routes.ts, filter-routes.ts and friends).
+//          The session cookie set at sign-in (server/src/auth.ts) is sent automatically.
+//       2. One WebSocket to /ws/teacher (connectWs below): live presence, screen pictures, locks, class mode state,
+//          chat, alerts and unblock requests arrive here; classroom commands go out through cmd() / wsSend().
+//          The server side of both directions is the "teacher sockets" part of server/src/index.ts.
+//   - The server, in turn, passes classroom commands on to the Chromebooks (extension/background.js).
+//
+// MAP OF THIS FILE (search for the "----------" markers)
+//   helpers (api, el, showErr...)   look (light/dark)   screen 1 sign-in   change password   live presence (connectWs)
+//   unblock requests   "Check a site"   screen 3 live class (controls, timer, modes, alerts, tiles, screen pictures)
+//   chat with one student   screen 4 zoomed student   screen 2 class list   join codes   student picker
+//   screen 5 modes   screen 6 users   screen 7 settings (one "----" block per settings section)
+//   first-run setup wizard   switching views (showView)   history, flags and low battery   boot (start)
+//
+// DEBUGGING
+//   - Open the browser's DevTools. The Network tab shows every api() call and its JSON answer; the WebSocket
+//     /ws/teacher entry has a Messages tab with every live message in both directions.
+//   - Useful globals in the console: me (who is signed in), classes, watching (the class open in the live view),
+//     online (emails connected now), frames, selected, view.
+//   - An error message at the top of the page comes from showErr(): the text is the server's "error" field.
+//   - The page is cached with ?v= numbers in index.html (app.js?v=..., filters.js?v=...). After changing this file,
+//     raise its number there, or browsers may keep running the old copy.
+//   - The content security policy (helmet settings in server/src/index.ts) forbids inline scripts and onclick=""
+//     attributes, so every handler is attached here in JavaScript.
 const $ = (id) => document.getElementById(id);
 let me = null, classes = [], online = new Set(), ws = null;
 let hwOnline = new Map(); // Chromebook (Google Admin device ID) -> email of whoever is signed in on it now
@@ -113,6 +143,9 @@ $("whobtn").onclick = (e) => { e.stopPropagation(); $("usermenu").classList.togg
 document.addEventListener("click", (e) => { if (!e.target.closest(".menuwrap")) $("usermenu").classList.add("hidden"); });
 
 // ---------- live presence ----------
+// The teacher's live connection. Opened once after sign-in (start) and reopened 3 seconds after any drop. Each
+// message type is handed to its own function below; the server sends them from server/src/index.ts. Close codes:
+// 4401 = no longer signed in, 4403 = role changed (the page reloads in both cases, see ws.onclose).
 function connectWs() {
   const proto = location.protocol === "https:" ? "wss" : "ws";
   ws = new WebSocket(`${proto}://${location.host}/ws/teacher`);
@@ -282,6 +315,7 @@ let alerts = [], alertsClearedAt = 0; // students who tried a blocked site, and 
 
 const scopeText = () => (selected.size ? plural(selected.size, "selected student") : "the whole class");
 // Every classroom command names the class and, when tiles are ticked, just those students.
+// The server checks the teacher may control that class, then answers with {type:"sent"} (showSent) or {type:"error"}.
 const cmd = (type, extra = {}) => {
   showErr();
   $("livestatus").textContent = "";
@@ -476,6 +510,8 @@ async function loadRecentAlerts(classId) {
 }
 
 const classTitle = (c) => (c.period ? `${c.name} · Period ${c.period}` : c.name);
+// Opens the live view of a class: resets everything from the previous class, tells the server {type:"watch"} (which
+// starts screen pictures from its students' Chromebooks), and loads modes, alerts and the stricter-filter marks.
 function watchClass(c) {
   restricted = new Set();
   watching = { id: c.id, name: c.name, period: c.period, students: c.students, devices: c.devices || [] };
@@ -1816,6 +1852,9 @@ function showHistory(m) {
 }
 
 // ---------- boot ----------
+// Order on page load: first-run setup if the server has no admin yet -> sign-in if there is no session -> forced
+// password change -> the app (buttons shown by role; a filter admin goes straight to the Filters page; everyone else
+// gets the class list, the "install the extension" banner for admins, and the live connection).
 async function start() {
   try { if ((await api("GET", "/api/setup/status")).needsSetup) return showSetup(); } catch {}
   try { me = await api("GET", "/api/me"); } catch { return showLogin(); }

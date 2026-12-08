@@ -1,6 +1,24 @@
 // The Filters page: the school web filter (server/src/filtering.ts). Admins and filter admins only. Uses the helpers
 // from app.js ($, el, api, showErr, plural, byText), which is loaded first.
 // Sections: Overview, Always blocked, School and org units, Groups, Students, Site lists, Online lists, and the records.
+//
+// HOW IT CONNECTS
+//   - HTML: the "Filters" section of index.html (#filterspanel); each sub-page is one id in FSECTIONS below, and
+//     showFSection() picks the loader for it. Opened by showView("filters") in app.js.
+//   - Server: every call goes to /api/filter/... (server/src/filter-routes.ts, which has a full route map), backed by
+//     server/src/filtering.ts (policies and the decide() rules), online-lists.ts (Online lists), unblock.ts (Unblock
+//     requests) and filter-categories.ts (the category names in catName()).
+//   - Chromebooks: saving any policy makes the server send a new {type:"filter"} to each student's Chromebook
+//     (extension/filter.js), usually within seconds.
+//   - User guide for admins: deploy/FILTER.md.
+//
+// DEBUGGING
+//   - F (in the DevTools console) holds everything GET /api/filter returned: policies, groups, exceptions, lists,
+//     categories, request count.
+//   - On a student's page, "Test" (GET /api/filter/test) runs the server's decide() for that student, and the rule
+//     list above it (GET /api/filter/explain) shows which layer each rule came from. The Chromebook copies decide() in
+//     filterBlocks() (extension/filter.js), so this explains what the student sees.
+//   - After changing this file, raise filters.js?v= in index.html so browsers load the new copy.
 let F = null; // everything from GET /api/filter
 let fsection = "f-overview";
 let fpolicy = { scope: "default", target: "" }; // which policy is open in "School and org units"

@@ -1,4 +1,15 @@
 <!doctype html>
+<!--
+  The whole teacher/admin dashboard is this one page. Every screen is already in the HTML below and app.js shows or
+  hides it (class="hidden"), so there are no other pages to look for.
+    Scripts: theme.js (head, picks light/dark) -> app.js (everything except the web filter) -> filters.js (Filters).
+    Styles: app.css. No inline scripts or onclick attributes: the content security policy (server/src/index.ts)
+    refuses them, so handlers are attached by id in app.js / filters.js.
+    Order of the screens below: sign-in, setup wizard, change password, the app (header, class list, live class,
+    modes, users, settings, filters), then overlays (zoomed student, join code, unblock requests).
+  The ?v= numbers on the script and style links are cache busters: raise one when its file changes.
+  Served as a static file by @fastify/static from server/public (see server/src/index.ts).
+-->
 <html lang="en" data-theme="light">
 <head>
   <meta charset="utf-8">

@@ -1,6 +1,10 @@
 /* Classroom Manager dashboard. Colours follow docs/UI-REDESIGN.md: deep purple header, purple for selection and
    secondary buttons, red only for the main action on a screen and for alerts. Light is the default; dark is chosen
    with the header toggle (theme.js sets data-theme on <html> before the page draws). */
+/* Layout of this file: colour variables (light, then dark) -> controls -> header -> one block per screen, in the
+   order of docs/UI-REDESIGN.md -> join code on the projector -> the web filter page (used by filters.js).
+   Every colour is a variable, so a new rule should use var(--...) to work in both looks. Screens are shown and
+   hidden with the "hidden" class (set by app.js). After changing this file, raise app.css?v= in index.html. */
 :root, :root[data-theme="light"] {
   --nav: #2A0F55; --nav-text: #fff; --nav-muted: #cdbdf0;
   --accent: #5B2BB5; --accent-soft: #ECE3FA; --accent-text: #4a1f9c;
