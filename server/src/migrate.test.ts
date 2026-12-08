@@ -1,3 +1,5 @@
+// Tests for migrate.ts (node:test, run through tsx). Run all: cd server && npm test.
+// Run just this file: npx tsx --test src/migrate.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";

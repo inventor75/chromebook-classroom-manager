@@ -1,3 +1,5 @@
+// Tests for chat.ts (node:test, run through tsx). Run all: cd server && npm test.
+// Run just this file: npx tsx --test src/chat.test.ts   (uses a fresh in-memory database, never classroom.db)
 import { test } from "node:test";
 import assert from "node:assert/strict";
 

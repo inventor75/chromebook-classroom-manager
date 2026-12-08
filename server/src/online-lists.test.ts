@@ -1,3 +1,5 @@
+// Tests for online-lists.ts (node:test, run through tsx). Run all: cd server && npm test.
+// Run just this file: npx tsx --test src/online-lists.test.ts   (uses a fresh in-memory database, never classroom.db)
 import { test, beforeEach } from "node:test";
 import assert from "node:assert/strict";
 import { gzipSync } from "node:zlib";

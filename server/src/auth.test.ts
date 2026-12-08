@@ -1,3 +1,5 @@
+// Tests for auth.ts (node:test, run through tsx). Run all: cd server && npm test.
+// Run just this file: npx tsx --test src/auth.test.ts   (uses a fresh in-memory database, never classroom.db)
 import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
 

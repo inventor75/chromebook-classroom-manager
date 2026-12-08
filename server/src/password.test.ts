@@ -1,3 +1,5 @@
+// Tests for password.ts (node:test, run through tsx). Run all: cd server && npm test.
+// Run just this file: npx tsx --test src/password.test.ts
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { checkPassword, checkUsername, hashPassword, normUsername, verifyPassword } from "./password.js";
