@@ -88,3 +88,13 @@ test("a denial is recorded and the student is told", () => {
   assert.deepEqual(u.adminList("done").map((x) => x.id), [r.id]);
   assert.equal(u.untold(KID).length, 1);
 });
+
+test("allowing for one student whose old exception has ended starts a fresh exception", () => {
+  f.saveException(KID, { kind: "stricter", reason: "old", settings: { block: ["x.test"] } }, A);
+  db.prepare("UPDATE filter_students SET expires_at = ? WHERE email = ?").run(Date.now() - 1000, KID); // it has ended
+  const r = u.createRequest({ ...base, classId: null, className: "" });
+  const out = u.adminDecide(r.id, A, "student", "", "");
+  assert.equal(out.stillBlocked, null);
+  const ex = f.listExceptions().find((e) => e.email === KID)!;
+  assert.deepEqual([ex.kind, ex.expiresAt, ex.settings.allow], ["looser", null, ["games.test"]]);
+});

@@ -643,7 +643,13 @@ async function sendHealth() {
 
 // ---------- message from the teacher (pops up on screen) ----------
 const ANNOUNCE_URL = chrome.runtime.getURL("announce.html");
-async function showAnnouncement(msg) {
+// One at a time, so several messages arriving together reuse one window instead of opening several.
+let announceChain = Promise.resolve();
+function showAnnouncement(msg) {
+  announceChain = announceChain.then(() => showAnnouncementNow(msg)).catch(() => {});
+  return announceChain;
+}
+async function showAnnouncementNow(msg) {
   if (lockState) return; // the lock screen stays on top; the message would be hidden behind it
   const text = String(msg.message ?? "").slice(0, 500);
   if (!text) return;
@@ -652,7 +658,7 @@ async function showAnnouncement(msg) {
   const wins = await chrome.windows.getAll({ populate: true });
   const open = wins.find((w) => w.tabs?.some((t) => (t.url || t.pendingUrl || "").startsWith(ANNOUNCE_URL)));
   if (open) return chrome.windows.update(open.id, { focused: true, drawAttention: true }).catch(() => {});
-  chrome.windows.create({ url: ANNOUNCE_URL, type: "popup", width: 520, height: 400, focused: true }).catch(() => {});
+  await chrome.windows.create({ url: ANNOUNCE_URL, type: "popup", width: 520, height: 400, focused: true }).catch(() => {});
 }
 
 // ---------- close tabs ----------

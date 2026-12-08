@@ -139,8 +139,9 @@ export function adminDecide(id: number, actor: string, decision: Decision, entry
       s.block = (s.block ?? []).filter((e) => e !== entry);
       savePolicy("default", "", s, actor);
     } else {
-      const ex = db.prepare("SELECT kind, reason, settings, expires_at FROM filter_students WHERE email = ?").get(r.email) as
+      let ex = db.prepare("SELECT kind, reason, settings, expires_at FROM filter_students WHERE email = ?").get(r.email) as
         { kind: string; reason: string; settings: string; expires_at: number | null } | undefined;
+      if (ex?.expires_at && ex.expires_at <= now) ex = undefined; // an exception that has ended starts over
       if (ex?.kind === "stricter") throw new FilterError("This student has a stricter exception, which can't open sites. Change it on the Students page instead.", 409);
       const settings = ex ? JSON.parse(ex.settings || "{}") : {};
       settings.allow = [...new Set([...(settings.allow ?? []), entry])];

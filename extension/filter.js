@@ -410,16 +410,27 @@ if (chrome.management) {
   chrome.management.onInstalled.addListener(() => checkOtherExtensions());
   chrome.management.onEnabled.addListener(() => checkOtherExtensions());
 }
-// Another extension that took over the browser's proxy setting.
-async function checkProxy() {
+// Another extension that took over the browser's proxy setting. Not reported when an extension the school installed
+// can set the proxy (another school filter running alongside this one, for example), and only once until it changes.
+let proxyReported = false;
+async function schoolProxyExtension() {
+  try {
+    return (await chrome.management.getAll()).some((e) => e.enabled && e.installType === "admin" && e.id !== chrome.runtime.id && (e.permissions || []).includes("proxy"));
+  } catch { return false; }
+}
+async function checkProxy(changed = false) {
   if (!filterState || !chrome.proxy) return;
   try {
     const s = await chrome.proxy.settings.get({ incognito: false });
-    if (s.levelOfControl === "controlled_by_other_extensions") filterReport("proxy", "", "another extension controls the proxy setting");
+    const other = s.levelOfControl === "controlled_by_other_extensions";
+    if (!other) { proxyReported = false; return; }
+    if ((proxyReported && !changed) || (await schoolProxyExtension())) return;
+    proxyReported = true;
+    filterReport("proxy", "", changed ? "another extension changed the proxy setting" : "another extension controls the proxy setting");
   } catch { /* not available */ }
 }
 chrome.proxy?.settings.onChange.addListener((d) => {
-  if (d.levelOfControl === "controlled_by_other_extensions") { filterReport("proxy", "", "another extension changed the proxy setting"); checkOtherExtensions(); }
+  if (d.levelOfControl === "controlled_by_other_extensions") { checkProxy(true); checkOtherExtensions(); }
 });
 
 // ---------- school-wide records (only when switched on in the Filters page) ----------
