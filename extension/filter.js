@@ -172,6 +172,7 @@ async function teacherBlocks(url) {
 
 /** Does a running class mode open this address despite the filter? (Its allowed-sites list, but never Always blocked.) */
 async function teacherOpens(url) {
+  if (approvedOpens(url)) return true; // a teacher said yes to the student's request (unblock.js)
   if (rulesState?.mode !== "allow" || alwaysBlocks(url)) return false;
   return matchesEntries(url, cleanEntries(rulesState.sites));
 }

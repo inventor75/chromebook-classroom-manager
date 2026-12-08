@@ -122,13 +122,13 @@ Docker:
 - [x] Join codes (extension 0.8.0): a student code adds the student; a Chromebook code ties that Chromebook to the
       class (device ID from `chrome.enterprise.deviceAttributes`), so whoever uses it shows up there. A Chromebook can
       be in several classes. Class lists from a CSV file.
-- [ ] **Students request a blocked site** (asked for 2026-12-04): on the "blocked" page the student gets a "Request this
-      site" button (with an optional reason). It goes to the teacher running the class as a request they can approve
-      (for this class, for this lesson only, or as a permanent addition to a mode) or decline, and the student is told
-      the answer. Ideas to settle first: admin-level approval list for sites everyone should get; one request per
-      site per student per class to stop repeat clicking; requests and answers go in the message record
-      (`message-archive`) since they are teacher/student communication; needs an extension change (button on
-      `blocked.html`, a `request` message) and a server queue.
+- [x] **Students request a blocked site** (asked for 2026-12-04, built 2026-12-08, extension 0.15.0): "Ask to unblock"
+      on the block page with a reason. In class it goes to the teacher (yes for the student, yes for the whole class,
+      or no; a yes lasts until the class ends). After a yes for a site the school filter blocks, the teacher can pass
+      it on to the admins. Out of class, or unanswered when class ends, it goes to the admins' queue (Filters →
+      Unblock requests): allow for the whole school, for that student only, or deny, one at a time. The student is
+      told the answer. Always-blocked sites can't be requested.
+- [ ] Unblock requests: a teacher's yes as a permanent addition to a mode; email or push alerts for the admin queue.
 - [ ] Saved website lists ("scenes") and timed focus sessions.
 - [ ] Class periods / schedule.
 - [ ] Optional: list every Chromebook the server knows (Settings), and import names/rooms from Google Admin.
@@ -167,7 +167,6 @@ alongside it, so filtering starts OFF and an admin switches it on.
 - [ ] Policy labels as an OU source (for schools without directory sync).
 - [ ] A school default packed into the extension, for a Chromebook that has never reached the server.
 - [ ] Keyword blocks; time windows (school hours vs after hours); off-campus rules for schools that send Chromebooks home.
-- [ ] Students request a blocked site (see Phase 8) should cover filter blocks too.
 
 ## Out of scope for now
 Recording or storing screens, keystroke logging, anything that runs outside school-managed accounts.

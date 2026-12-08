@@ -564,6 +564,7 @@
         <div class="settings">
           <div class="setnav" id="fnav">
             <button type="button" data-fsec="f-overview"><span class="sdot none"></span>Overview</button>
+            <button type="button" data-fsec="f-requests"><span class="sdot none"></span>Unblock requests <span id="freqcount" class="tag"></span></button>
             <button type="button" data-fsec="f-always"><span class="sdot none"></span>Always blocked</button>
             <button type="button" data-fsec="f-policies"><span class="sdot none"></span>School and org units</button>
             <button type="button" data-fsec="f-groups"><span class="sdot none"></span>Groups</button>
@@ -598,6 +599,14 @@
                   <li>Keep ChromeOS up to date: most "turn off the extension" tricks only work on old versions.</li>
                 </ul>
               </div>
+            </div>
+
+            <div id="f-requests" class="setsec hidden">
+              <h2>Unblock requests</h2>
+              <p class="muted">Students ask for a blocked site from the block page. In class the request goes to their teacher first, who can open it
+                for the lesson and pass it on here for the whole school. Out of class it comes straight here. Sites on the Always blocked list can't be requested.</p>
+              <div class="row"><button id="freqopen" class="small solid">Waiting</button><button id="freqdone" class="small">Decided</button></div>
+              <div id="freqlist"></div>
             </div>
 
             <div id="f-always" class="setsec hidden">
@@ -747,7 +756,13 @@
     <p id="cvjoined"></p>
     <p><button id="cvstop" class="quiet">Stop this code</button></p>
   </div>
-  <script src="/app.js?v=14"></script>
-  <script src="/filters.js?v=2"></script>
+  <!-- Students asking for a blocked site during class (teachers; see app.js, "unblock requests") -->
+  <aside id="reqdock" class="hidden" aria-live="polite">
+    <div class="reqhead"><strong>Unblock requests</strong> <span id="reqcount" class="tag"></span><span class="sp"></span>
+      <button id="reqfold" type="button" class="ghost small">Hide</button></div>
+    <div id="reqbody"></div>
+  </aside>
+  <script src="/app.js?v=15"></script>
+  <script src="/filters.js?v=3"></script>
 </body>
 </html>

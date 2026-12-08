@@ -27,7 +27,7 @@ says whether an address opens for them and which rule decided.
 
 Teachers see a **Stricter filter** mark on students under a Stricter group or exception, with no group name or reason.
 
-## What the extension does (0.13.0 and later; online lists need 0.14.0)
+## What the extension does (0.13.0 and later; online lists need 0.14.0, unblock requests 0.15.0)
 
 - Installs the rules as Chrome's own network rules that **persist**: they survive browser restarts, extension updates
   and the background worker being stopped, and keep working when the server can't be reached.
@@ -94,3 +94,21 @@ the old copy stays in use and the error shows next to the list; it is tried agai
 
 Use **Is a site on a list?** on the same page to see which lists hold a site, and **Test a site** on the Students page
 to see what a particular student gets.
+
+## Unblock requests
+
+The block page has an **Ask to unblock** button, with a box for the reason. Sites on the Always blocked list don't get
+the button, and the server refuses them too.
+
+- **In class** (a class the student is in is in session, or has a mode running), the request pops up in the teacher's
+  dashboard. The teacher can say **yes for this student**, **yes for the whole class**, or **no**. A yes opens the site
+  until the class ends, even when the school filter blocks it. After a yes for a site the school filter blocks, the
+  teacher is asked whether to pass it on to the admins so it can be unblocked for the whole school.
+- **Out of class**, the request goes straight to **Filters → Unblock requests**. A request that the teacher hasn't
+  answered by the end of class goes there too, if the school filter blocks the site.
+- In the queue, an admin or filter admin handles one request at a time. **Allow for the whole school** adds the site
+  to the school default's allowed sites. **Allow for this student only** adds it to the student's own looser exception.
+  **Deny** closes the request. The site box can be edited first (for example, to allow only part of a site), and a
+  note goes to the student. If an org unit or stricter rule still blocks the site for that student, the page says so.
+- The student sees the answer on the block page, or in a message window if the page has been closed. Students can
+  have one open request per site, and at most five requests in ten minutes. Requests are kept for a year.

@@ -7,7 +7,7 @@ let fpolicy = { scope: "default", target: "" }; // which policy is open in "Scho
 let fgroup = null; // the group being edited (null = none, {} = new)
 let flist = null; // the list being edited or viewed
 
-const FSECTIONS = ["f-overview", "f-always", "f-policies", "f-groups", "f-students", "f-lists", "f-online", "f-blocked", "f-bypass", "f-visits", "f-searches", "f-log"];
+const FSECTIONS = ["f-overview", "f-requests", "f-always", "f-policies", "f-groups", "f-students", "f-lists", "f-online", "f-blocked", "f-bypass", "f-visits", "f-searches", "f-log"];
 const when = (t) => new Date(t).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const dayText = (t) => new Date(t).toLocaleDateString([], { month: "short", day: "numeric", year: "numeric" });
 const lines = (t) => String(t || "").split(/[\s,;]+/).map((s) => s.trim()).filter(Boolean);
@@ -20,6 +20,7 @@ async function loadFilters() {
   $("fenabled").checked = F.enabled;
   $("fstate").textContent = F.enabled ? "On" : "Off";
   $("fstate").className = "tag" + (F.enabled ? " ok" : "");
+  $("freqcount").textContent = F.requests ? String(F.requests) : "";
   showFSection(fsection);
 }
 
@@ -34,7 +35,7 @@ function showFSection(id) {
   for (const s of FSECTIONS) $(s).classList.toggle("hidden", s !== id);
   for (const b of document.querySelectorAll("#fnav button")) b.classList.toggle("on", b.dataset.fsec === id);
   const load = {
-    "f-overview": loadFStatus, "f-always": renderAlways, "f-policies": renderPolicies, "f-groups": renderGroups, "f-students": renderExceptions,
+    "f-overview": loadFStatus, "f-requests": loadRequests, "f-always": renderAlways, "f-policies": renderPolicies, "f-groups": renderGroups, "f-students": renderExceptions,
     "f-lists": renderLists, "f-online": loadOnline, "f-blocked": loadBlocked, "f-bypass": loadBypass, "f-visits": loadVisits, "f-searches": loadSearches, "f-log": loadFLog,
   }[id];
   if (load) Promise.resolve(load()).catch(showErr);
@@ -390,6 +391,65 @@ function renderListEditor() {
     el("div", { className: "row", style: "margin:0" }, name, desc), sites, el("div", { className: "savebar" }, save, del, close, msg)));
 }
 
+// ---------- unblock requests ----------
+let freqWhich = "open";
+const REQ_DECISION = { school: "Allowed for the whole school", student: "Allowed for this student", denied: "Denied" };
+function requestStory(r) {
+  const parts = [];
+  if (r.className) parts.push(`In ${r.className}.`);
+  else parts.push("Out of class.");
+  if (r.teacherAnswer && r.teacherAnswer !== "no") parts.push(`${r.teacher} opened it for ${r.teacherAnswer === "class" ? "the class" : "the student"} during the lesson${r.forwarded ? " and asked for it to be unblocked for the school" : ""}.`);
+  else if (r.teacherAnswer === "no") parts.push(`${r.teacher} said no.`);
+  if (r.teacherNote) parts.push(`Note: "${r.teacherNote}"`);
+  return parts.join(" ");
+}
+async function loadRequests() {
+  $("freqopen").className = "small" + (freqWhich === "open" ? " solid" : "");
+  $("freqdone").className = "small" + (freqWhich === "done" ? " solid" : "");
+  const list = await api("GET", `/api/filter/requests?which=${freqWhich}`);
+  if (freqWhich === "open") { F.requests = list.length; $("freqcount").textContent = list.length ? String(list.length) : ""; }
+  if (!list.length) return $("freqlist").replaceChildren(el("p", { className: "muted" }, freqWhich === "open" ? "No requests waiting." : "No decided requests yet."));
+  if (freqWhich === "done") {
+    return $("freqlist").replaceChildren(el("div", { className: "scrollbox" }, el("table", { className: "list" },
+      el("thead", {}, el("tr", {}, ...["Asked", "Student", "Site", "Reason", "Answer"].map((h) => el("th", {}, h)))),
+      el("tbody", {}, ...list.map((r) => el("tr", {}, el("td", {}, when(r.at)), el("td", {}, r.email), el("td", { title: r.url }, r.host), el("td", {}, r.reason),
+        el("td", {}, r.decision ? `${REQ_DECISION[r.decision]} by ${r.decidedBy}${r.entry && r.entry !== r.host ? ` (${r.entry})` : ""}`
+          : r.status === "expired" ? "Lapsed when the class ended" : r.teacherAnswer === "no" ? `${r.teacher} said no` : `${r.teacher} opened it for the lesson`)))))));
+  }
+  $("freqlist").replaceChildren(...list.map((r) => {
+    const entry = el("input", { value: r.host, size: 28, title: "What to allow. Shorten it to the main site, or add a path to open only part of it." });
+    const note = el("input", { placeholder: "Note to the student (optional)", maxLength: 300, style: "flex:1;min-width:12rem" });
+    const msg = el("div", { className: "muted" });
+    const decide = (decision) => async () => {
+      if (decision === "school" && !confirm(`Allow ${entry.value} for every student in the school?`)) return;
+      try {
+        const out = await api("POST", `/api/filter/requests/${r.id}`, { decision, entry: entry.value, note: note.value });
+        if (out.stillBlocked) {
+          alert(`Saved. But ${r.email} still can't open it: ${out.stillBlocked.why}${out.stillBlocked.from ? ` (${out.stillBlocked.from})` : ""}. Change that rule to open it for them.`);
+        }
+        await loadRequests();
+      } catch (e) { fmsg(msg, e.message, true); }
+    };
+    const btn = (text, cls, d) => { const b = el("button", { className: cls, textContent: text }); b.onclick = decide(d); return b; };
+    const test = el("button", { className: "quiet small", textContent: "Test for this student" });
+    test.onclick = async () => {
+      try {
+        const t = await api("GET", `/api/filter/test?email=${encodeURIComponent(r.email)}&url=${encodeURIComponent(r.url)}`);
+        fmsg(msg, `${t.allowed ? "Opens" : "Blocked"}: ${t.why}${t.from ? ` (${t.from})` : ""}`);
+      } catch (e) { fmsg(msg, e.message, true); }
+    };
+    return el("div", { className: "part" },
+      el("div", {}, el("b", {}, r.email), " asked for ", el("b", { title: r.url }, r.host), el("span", { className: "muted" }, ` · ${when(r.at)}`)),
+      el("div", { className: "muted", style: "margin:.2rem 0" }, requestStory(r)),
+      r.reason ? el("p", { style: "margin:.3rem 0;font-style:italic" }, `"${r.reason}"`) : el("p", { className: "muted", style: "margin:.3rem 0" }, "No reason given."),
+      el("div", { className: "row", style: "margin:.3rem 0" }, el("span", { className: "muted" }, "Allow:"), entry, note),
+      el("div", { className: "row", style: "margin:0" }, btn("Allow for the whole school", "primary", "school"), btn(`Allow for ${r.email.split("@")[0]} only`, "solid", "student"),
+        btn("Deny", "quiet", "denied"), test), msg);
+  }));
+}
+$("freqopen").onclick = () => { freqWhich = "open"; loadRequests().catch(showErr); };
+$("freqdone").onclick = () => { freqWhich = "done"; loadRequests().catch(showErr); };
+
 // ---------- online block lists ----------
 let onlineTimer = null;
 async function loadOnline() {
@@ -504,7 +564,7 @@ const LOG_TEXT = {
   "policy-delete": "Removed a policy", "group-save": "Changed a group", "group-delete": "Deleted a group", "group-add": "Added students to a group",
   "group-remove": "Removed a student from a group", "student-save": "Set a student exception", "student-delete": "Removed a student exception",
   "list-save": "Changed a site list", "list-delete": "Deleted a site list", "report-save": "Changed records settings",
-  "online-on": "Switched on an online list", "online-off": "Switched off an online list",
+  "online-on": "Switched on an online list", "request-approve": "Approved an unblock request", "request-deny": "Denied an unblock request", "online-off": "Switched off an online list",
 };
 async function loadFLog() {
   const list = await api("GET", "/api/filter/log");

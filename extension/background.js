@@ -196,6 +196,9 @@ function handleCommand(msg) {
   else if (msg.type === "rules") setRules(msg);
   else if (msg.type === "filter") setFilter(msg);
   else if (msg.type === "checked") onChecked(msg);
+  else if (msg.type === "approved") setApproved(msg.sites);
+  else if (msg.type === "unblockResult") onUnblockResult(msg);
+  else if (msg.type === "unblockDecision") onUnblockDecision(msg);
   else if (msg.type === "announce") showAnnouncement(msg);
   else if (msg.type === "closeTabs") closeTabs(msg.tabIds);
   else if (msg.type === "mute") setMute(msg);
@@ -332,14 +335,15 @@ async function installRules() {
   const old = await chrome.declarativeNetRequest.getSessionRules();
   await chrome.declarativeNetRequest.updateSessionRules({
     removeRuleIds: old.map((r) => r.id),
-    addRules: rulesState && rulesState.mode !== "open" ? await buildRules() : [],
+    // plus the sites a teacher opened after a student asked (unblock.js), which apply with or without a class mode
+    addRules: [...(rulesState && rulesState.mode !== "open" ? await buildRules() : []), ...approvedRules(5000)],
   });
 }
 
 // Does this address break the class rules in force? (The school filter is checked in filter.js; where the two
 // disagree, the school filter's own block page is shown, see the rule priorities there.)
 async function violates(url) {
-  if (!/^https?:/.test(url || "")) return false;
+  if (!/^https?:/.test(url || "") || approvedOpens(url)) return false;
   return teacherBlocks(url);
 }
 
@@ -863,6 +867,14 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     if (sent) ws.send(JSON.stringify({ type: "reply", text, at: Number.isFinite(msg.at) ? msg.at : 0 }));
     sendResponse({ ok: sent });
   }
+  // The blocked page asks to unblock its site, and whether it can.
+  else if (msg.type === "unblockRequest" && sender.id === chrome.runtime.id && (sender.url || "").startsWith(BLOCKED_PAGE)) {
+    sendUnblockRequest(String(msg.url), msg.reason).then(sendResponse);
+    return true;
+  }
+  else if (msg.type === "canRequest" && sender.id === chrome.runtime.id && (sender.url || "").startsWith(BLOCKED_PAGE)) {
+    sendResponse({ can: /^https?:/.test(String(msg.url)) && !alwaysBlocks(String(msg.url)) });
+  }
   // The blocked page tells us which site it replaced; pass it on so the teacher sees who tried what.
   else if (msg.type === "blocked" && sender.id === chrome.runtime.id && (sender.url || "").startsWith(BLOCKED_PAGE)) {
     if (msg.filter === true) filterReport("blocked", String(msg.url));
@@ -894,4 +906,4 @@ chrome.storage.onChanged.addListener((_c, area) => {
 connect();
 
 // The school web filter (always on, separate from class modes) lives in its own file.
-importScripts("filter.js");
+importScripts("filter.js", "unblock.js");

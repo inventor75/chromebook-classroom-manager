@@ -143,6 +143,9 @@ function connectWs() {
     else if (m.type === "chatHistory") { chats.set(m.email, m.msgs); if (m.email === zoomEmail) renderChat(); }
     else if (m.type === "chatAwaiting") { chatUnread = new Set(m.emails); updateTiles(); }
     else if (m.type === "blocked") addAlert(m, true);
+    else if (m.type === "unblockRequests") setRequests(m.requests);
+    else if (m.type === "unblockAnswered") onAnswered(m);
+    else if (m.type === "unblockForwarded") { forwardAsks.delete(m.id); renderRequests(); }
     else if (m.type === "ended") { if (watching && watching.id === m.classId) stopWatching(); }
     else if (m.type === "error") { $("livestatus").textContent = ""; showErr(new Error(m.error)); }
   };
@@ -160,6 +163,54 @@ function connectWs() {
     setTimeout(() => me && connectWs(), 3000);
   };
 }
+
+// ---------- unblock requests (students asking for a blocked site during class) ----------
+// The server sends the requests waiting on this teacher's classes. Yes opens the site for that student, or the
+// whole class, until the class ends. After a yes for a site the SCHOOL filter blocks, we ask whether to pass it on to
+// the admins to unblock it for the whole school.
+let requests = [], reqFolded = false, reqSeen = new Set();
+const forwardAsks = new Map(); // request id -> { host, email } waiting for "ask an admin?"
+function setRequests(list) {
+  const fresh = list.some((r) => !reqSeen.has(r.id));
+  requests = list;
+  for (const r of list) reqSeen.add(r.id);
+  if (fresh) reqFolded = false;
+  renderRequests();
+}
+function onAnswered(m) {
+  if (m.canForward) forwardAsks.set(m.id, { host: m.host, email: m.email });
+  renderRequests();
+}
+function renderRequests() {
+  const dock = $("reqdock");
+  const items = [];
+  for (const [id, f] of forwardAsks) {
+    const note = el("input", { placeholder: "Note for the admins (optional)", maxLength: 300, value: f.note || "" });
+    note.oninput = () => { f.note = note.value; }; // kept if the list redraws while typing
+    const yes = el("button", { className: "solid small", textContent: "Ask an admin" });
+    const no = el("button", { className: "quiet small", textContent: "No thanks" });
+    yes.onclick = () => { wsSend({ type: "unblockForward", id, note: note.value }); forwardAsks.delete(id); renderRequests(); };
+    no.onclick = () => { forwardAsks.delete(id); renderRequests(); };
+    items.push(el("div", { className: "req ask" }, el("div", {}, "Opened ", el("span", { className: "site" }, f.host), ` for ${shortName(f.email)} until class ends.`),
+      el("div", {}, "Ask an admin to unblock it for the whole school too?"), note, el("div", { className: "btns" }, yes, no)));
+  }
+  for (const r of requests) {
+    const act = (answer) => () => wsSend({ type: "unblockAnswer", id: r.id, answer });
+    const b = (text, cls, answer) => { const x = el("button", { className: cls, textContent: text }); x.onclick = act(answer); return x; };
+    items.push(el("div", { className: "req" },
+      el("div", {}, el("span", { className: "who", title: r.email }, shortName(r.email)), " asks for ", el("span", { className: "site", title: r.url }, r.host)),
+      el("div", { className: "muted" }, `${r.className ? r.className + " · " : ""}${clock(r.at)}${r.blockedBy === "filter" ? " · blocked by the school filter" : " · blocked by your class mode"}`),
+      r.reason ? el("div", { className: "why" }, `"${r.reason}"`) : null,
+      el("div", { className: "btns" }, b(`Yes, for ${shortName(r.email)}`, "solid small", "student"), b("Yes, whole class", "small", "class"), b("No", "quiet small", "no"))));
+  }
+  dock.classList.toggle("hidden", !items.length);
+  dock.classList.toggle("folded", reqFolded);
+  $("reqcount").textContent = requests.length ? String(requests.length) : "";
+  $("reqcount").hidden = !requests.length;
+  $("reqfold").textContent = reqFolded ? "Show" : "Hide";
+  $("reqbody").replaceChildren(...items);
+}
+$("reqfold").onclick = () => { reqFolded = !reqFolded; renderRequests(); };
 
 // ---------- screen 3: live class view ----------
 let watching = null; // { id, name, period, students: [emails], devices: [{ id, label, ... }] }
@@ -1460,7 +1511,7 @@ const ACT_KINDS = {
 const ACT_WORDS = {
   lock: "Locked screens", unlock: "Unlocked screens", rules: "Started a mode", "rules-off": "Stopped a mode", mute: "Muted audio", unmute: "Unmuted audio", "ruleset-save": "Saved a mode", "ruleset-delete": "Deleted a mode",
   "open-url": "Opened a page", announce: "Sent a message", sound: "Played a sound", timer: "Started a timer", "close-tabs": "Closed tabs", "end-class": "Ended class",
-  "blocked-site": "Tried a blocked site", "class-create": "Created a class", "class-edit": "Changed a class",
+  "blocked-site": "Tried a blocked site", "unblock-allow": "Allowed a requested site", "unblock-deny": "Declined a requested site", "class-create": "Created a class", "class-edit": "Changed a class",
   "class-delete": "Deleted a class", "join-code": "Put up a join code", joined: "Joined with a code",
   "device-remove": "Removed a Chromebook", "device-rename": "Renamed a Chromebook", "user-create": "Added an account", "user-remove": "Removed an account",
   "user-role": "Changed a role", "user-password": "Set a password", "user-google": "Changed a Google link",

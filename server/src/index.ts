@@ -20,6 +20,7 @@ import {
 import { registerRoutes } from "./routes.js";
 import { registerFilterRoutes } from "./filter-routes.js";
 import { startOnlineListScheduler } from "./online-lists.js";
+import * as unblock from "./unblock.js";
 import { checkHost, compileFor, logFilterEvent, pruneFilterEvents, recordSearch, recordVisit, EVENT_KINDS, type EventKind } from "./filtering.js";
 import { startDirectoryScheduler } from "./directory.js";
 import { getConfig } from "./config.js";
@@ -90,6 +91,8 @@ interface Student {
   filterSeen: Map<string, number>; // "kind|host" -> last time it was logged (stops repeats)
   filterPolicy?: ReturnType<typeof compileFor>; // the compiled policy last sent (answers online-list checks)
   checkTimes: number[]; // recent online-list checks, to cap them per minute
+  requestTimes: number[]; // recent unblock requests, to cap them
+  approvedKey: string; // the sites a teacher opened for this student, as last sent
   visitTimes: number[]; // recent visit reports, to cap them per minute
 }
 
@@ -373,6 +376,7 @@ setInterval(pruneLocks, 15_000);
 setInterval(() => {
   const watched = [...teachers.values()].flatMap((t) => (t.watchClassId === null ? [] : [t.watchClassId]));
   if (pruneSessions(watched).length) recomputeHistory();
+  endedRequests();
   pruneChat();
   let gone = false;
   for (const [e, x] of timers) if (x.endsAt < Date.now() - 60_000) { timers.delete(e); gone = true; }
@@ -429,6 +433,7 @@ function sendClassNames(s: Student) {
 }
 
 const onRosterChange = () => {
+  recomputeApprovals();
   for (const s of students.values()) sendClassNames(s);
   for (const t of teachers.values()) refreshWatch(t);
   broadcastPresence();
@@ -630,6 +635,17 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
     const h = readHistory(id, only ? new Set([...only].filter((e) => list.includes(e))) : new Set(list));
     send(socket, { type: "historyData", classId: id, startedAt: h?.startedAt ?? null, students: h?.students ?? {} });
     logActivity({ actor: t.user.email, action: "history-view", classId: id, target: only && only.size === 1 ? [...only][0] : "class" });
+  } else if (m.type === "unblockAnswer") {
+    onUnblockAnswer(socket, t, m);
+  } else if (m.type === "unblockForward") {
+    const r = unblock.getRequest(Number(m.id));
+    if (!r || r.classId === null || watchableStudents(t.user, r.classId) === null) return send(socket, { type: "error", error: "no access to that request" });
+    try {
+      unblock.forwardToAdmins(r.id, t.user.name ?? t.user.email, m.note);
+    } catch (e) {
+      return send(socket, { type: "error", error: (e as Error).message });
+    }
+    send(socket, { type: "unblockForwarded", id: r.id });
   } else if (m.type === "endClass") {
     // One click at the end of the lesson: release every lock and website rule this class set.
     const id = Number(m.classId);
@@ -637,6 +653,7 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
     locks.delete(id);
     for (const [e, l] of studentLocks) if (l.classId === id) studentLocks.delete(e);
     rules.delete(id);
+    approvals.delete(id); // sites the teacher opened for the lesson
     sendToStudents(new Set(classMembers(t.user, id) ?? []), { type: "mute", muted: false }, EXT_MODES);
     endSession(id); // forget this class's browsing history
     clearChat(classMembers(t.user, id) ?? []); // and its chats
@@ -649,6 +666,7 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
     recomputeRules();
     sendLocks();
     sendRulesState();
+    endedRequests();
     logActivity({ actor: t.user.email, action: "end-class", classId: id });
     send(socket, { type: "ended", classId: id });
   }
@@ -799,7 +817,131 @@ function onCheck(s: Student, m: any) {
   });
   send(s.socket, { type: "checked", v: p.v, results });
 }
-setInterval(() => { try { pruneFilterEvents(); } catch { /* not important */ } }, 6 * 3600_000).unref();
+setInterval(() => { try { pruneFilterEvents(); unblock.pruneRequests(); } catch { /* not important */ } }, 6 * 3600_000).unref();
+
+// ---------- unblock requests (see unblock.ts) ----------
+// Sites a teacher opened for the rest of the lesson, by class: for one student, or ("*") for the whole class.
+// In memory on purpose, like a class mode: they end with the class (End class, or the session timing out).
+const approvals = new Map<number, Map<string, Set<string>>>();
+const inClassNow = (cid: number) => sessionRunning(cid) || rules.has(cid);
+
+function approvedFor(s: Student): string[] {
+  const out = new Set<string>();
+  for (const cid of classIdsFor(s)) {
+    const a = approvals.get(cid);
+    if (!a || !inClassNow(cid)) continue;
+    for (const h of [...(a.get("*") ?? []), ...(a.get(s.email) ?? [])]) out.add(h);
+  }
+  return [...out].sort();
+}
+function sendApproved(s: Student) {
+  const sites = approvedFor(s);
+  const key = sites.join(",");
+  if (key === s.approvedKey) return;
+  s.approvedKey = key;
+  send(s.socket, { type: "approved", sites });
+}
+function recomputeApprovals() {
+  for (const cid of [...approvals.keys()]) if (!inClassNow(cid)) approvals.delete(cid);
+  for (const s of students.values()) sendApproved(s);
+}
+
+/** Each teacher's dashboard gets the requests waiting on classes it can see. */
+function sendUnblockQueues(only?: [WebSocket, TeacherConn]) {
+  const running = [...new Set([...runningSessions(), ...rules.keys()])];
+  for (const [socket, t] of only ? [only] : teachers) {
+    const mine = running.filter((cid) => watchableStudents(t.user, cid) !== null);
+    send(socket, { type: "unblockRequests", requests: unblock.teacherQueue(mine) });
+  }
+}
+/** Requests whose class has ended move on to the admins (or lapse); teachers' lists and students' sites update. */
+function endedRequests() {
+  try {
+    if (unblock.expireTeacherRequests(inClassNow).length) sendUnblockQueues();
+  } catch (e) {
+    app.log.error(e, "moving unblock requests on failed");
+  }
+  recomputeApprovals();
+}
+
+/** Tell a student (if their Chromebook is connected) how their request was answered. */
+function tellStudent(r: unblock.UnblockRequest, by: string): boolean {
+  let told = false;
+  for (const s of students.values()) {
+    if (s.email !== r.email) continue;
+    send(s.socket, {
+      type: "unblockDecision", id: r.id, host: r.host, url: r.url, approved: r.status === "approved", by,
+      scope: r.decision ?? r.teacherAnswer, note: r.decision ? r.note : r.teacherNote,
+    });
+    told = true;
+  }
+  return told;
+}
+function tellDecisions(s: Student) {
+  try {
+    for (const r of unblock.untold(s.email)) if (tellStudent(r, "the school")) unblock.markTold(r.id);
+  } catch { /* not important */ }
+}
+
+/** A student asked for a blocked site from the block page: {type:"unblockRequest", id, url, reason}. */
+function onUnblockRequest(s: Student, m: any) {
+  const answer = (r: object) => send(s.socket, { type: "unblockResult", id: m.id, ...r });
+  const target = unblock.requestHost(m.url);
+  if (!target) return answer({ ok: false, error: "That page can't be requested." });
+  const now = Date.now();
+  s.requestTimes = s.requestTimes.filter((x) => now - x < 10 * 60_000);
+  if (s.requestTimes.length >= 5) return answer({ ok: false, error: "You've sent a lot of requests. Wait a few minutes and try again." });
+  const open = unblock.openRequestFor(s.email, target.host);
+  if (open) return answer({ ok: true, again: true, to: open.status === "teacher" ? "teacher" : "admins" });
+  let check: { ok: boolean; filterBlocks: boolean };
+  try {
+    check = unblock.requestable(s.email, target.url);
+  } catch (e) {
+    app.log.error(e, "checking an unblock request failed");
+    return answer({ ok: false, error: "Something went wrong. Try again later." });
+  }
+  if (!check.ok) return answer({ ok: false, error: "This site is blocked for everyone at school and can't be unblocked." });
+  // In class: the class whose mode is in force, else any class of theirs that is in session.
+  const running = classIdsFor(s).filter(inClassNow);
+  const classId = s.rulesClassId !== null && running.includes(s.rulesClassId) ? s.rulesClassId : running[0] ?? null;
+  if (classId === null && !check.filterBlocks) return answer({ ok: false, error: "This site isn't blocked any more. Try opening it again." });
+  s.requestTimes.push(now);
+  const r = unblock.createRequest({
+    email: s.email, url: target.url, host: target.host, reason: m.reason, classId, className: classId !== null ? classLabel(classId) : "",
+    blockedBy: check.filterBlocks ? "filter" : "class", now,
+  });
+  if (r.status === "teacher") sendUnblockQueues();
+  answer({ ok: true, to: r.status === "teacher" ? "teacher" : "admins" });
+}
+
+/** The teacher's yes or no: {type:"unblockAnswer", id, answer: "student" | "class" | "no", note}. */
+function onUnblockAnswer(socket: WebSocket, t: TeacherConn, m: any) {
+  const r = unblock.getRequest(Number(m.id));
+  if (!r || r.classId === null || watchableStudents(t.user, r.classId) === null) return send(socket, { type: "error", error: "no access to that request" });
+  const ans = m.answer === "student" || m.answer === "class" || m.answer === "no" ? m.answer : null;
+  if (!ans) return;
+  let done: unblock.UnblockRequest;
+  try {
+    done = unblock.teacherAnswer(r.id, t.user.name ?? t.user.email, ans, m.note);
+  } catch (e) {
+    sendUnblockQueues([socket, t]);
+    return send(socket, { type: "error", error: (e as Error).message });
+  }
+  if (ans !== "no") {
+    let a = approvals.get(r.classId);
+    if (!a) approvals.set(r.classId, (a = new Map()));
+    const who = ans === "class" ? "*" : r.email;
+    if (!a.has(who)) a.set(who, new Set());
+    a.get(who)!.add(r.host);
+    openSession(r.classId);
+    recomputeApprovals();
+  }
+  tellStudent(done, t.user.name ?? t.user.email);
+  sendUnblockQueues();
+  // After a yes for a site the school filter blocks, the dashboard asks whether to pass it on to the admins.
+  send(socket, { type: "unblockAnswered", id: r.id, answer: ans, host: r.host, email: r.email, canForward: ans !== "no" && r.blockedBy === "filter" });
+  logActivity({ actor: t.user.email, action: ans === "no" ? "unblock-deny" : "unblock-allow", classId: r.classId, target: r.email, detail: r.host });
+}
 
 /**
  * The extension reports a blocked try or a bypass attempt (incognito window, another extension changing the proxy,
@@ -953,6 +1095,9 @@ if (extDist) {
 
 registerFilterRoutes(app, {
   changed: recomputeFilters,
+  decided: (r) => {
+    if (tellStudent(r, "the school")) unblock.markTold(r.id);
+  },
   status: () => {
     const cache = new Map<string, string>();
     return [...students.values()].map((s) => {
@@ -1065,6 +1210,8 @@ app.get("/ws/student", { websocket: true }, (socket, req) => {
     filterEventTimes: [],
     filterSeen: new Map(),
     checkTimes: [],
+    requestTimes: [],
+    approvedKey: "",
     visitTimes: [],
   };
   students.set(deviceId, student);
@@ -1080,6 +1227,8 @@ app.get("/ws/student", { websocket: true }, (socket, req) => {
   sendTimer(student); // ...and a running timer
   sendClassNames(student);
   sendFilter(student); // the school web filter, which applies all the time
+  sendApproved(student); // sites a teacher opened for this lesson
+  tellDecisions(student); // answers to unblock requests that came while this Chromebook was away
 
   socket.on("message", (data) => {
     let m: any;
@@ -1096,6 +1245,7 @@ app.get("/ws/student", { websocket: true }, (socket, req) => {
     }
     if (m.type === "filterEvent") return onFilterEvent(student, m);
     if (m.type === "check") return onCheck(student, m);
+    if (m.type === "unblockRequest") return onUnblockRequest(student, m);
     if (m.type === "visit") {
       // School-wide records for the Filters page (only while switched on there; see filtering.ts).
       student.visitTimes = student.visitTimes.filter((x) => Date.now() - x < 60_000);
@@ -1226,6 +1376,7 @@ app.get("/ws/teacher", { websocket: true }, (socket, req) => {
   sendPresence(socket, t);
   sendLocks([socket, t]);
   sendRulesState([socket, t]);
+  sendUnblockQueues([socket, t]);
   socket.on("message", (data) => handleTeacherMessage(socket, t, data.toString()));
   socket.on("close", () => {
     teachers.delete(socket);

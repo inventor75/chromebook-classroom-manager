@@ -305,3 +305,17 @@ details summary { cursor: pointer; font-weight: 600; }
 .checklist { line-height: 1.6; padding-left: 1.2rem; }
 .srclist { font-size: .85rem; columns: 2 18rem; }
 .tile .badges .b-strict { background: #7a2b9b; }
+
+/* Unblock requests from students (teachers) */
+#reqdock { position: fixed; right: 1rem; bottom: 1rem; width: min(26rem, calc(100vw - 2rem)); max-height: 60vh; overflow: auto; z-index: 40;
+  background: var(--card); border: 2px solid var(--accent); border-radius: 14px; box-shadow: 0 10px 30px rgba(42, 15, 85, .25); padding: .7rem .85rem; }
+#reqdock.folded #reqbody { display: none; }
+#reqdock .reqhead { display: flex; align-items: center; gap: .5rem; }
+#reqdock .reqhead .sp { flex: 1; }
+.req { border-top: 1px solid var(--line); padding: .55rem 0 .2rem; }
+.req .who { font-weight: 600; }
+.req .site { font-weight: 700; color: var(--accent); overflow-wrap: anywhere; }
+.req .why { font-style: italic; margin: .2rem 0; overflow-wrap: anywhere; }
+.req .btns { display: flex; gap: .35rem; flex-wrap: wrap; margin-top: .35rem; }
+.req.ask { background: var(--main-soft); border-radius: 10px; padding: .55rem .6rem; border-top: 0; margin-top: .4rem; }
+.req input { width: 100%; margin-top: .35rem; }

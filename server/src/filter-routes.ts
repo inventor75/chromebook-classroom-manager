@@ -40,6 +40,7 @@ import {
   testSite,
 } from "./filtering.js";
 import { FILTER_CATEGORIES } from "./filter-categories.js";
+import { adminCount, adminDecide, adminList, requestsBy, type UnblockRequest } from "./unblock.js";
 import { CATALOG, enabledOnline, isRefreshing, listOnline, listsContaining, onlineName, refreshList, setOnlineEnabled } from "./online-lists.js";
 
 export interface FilterHooks {
@@ -47,6 +48,8 @@ export interface FilterHooks {
   changed: () => void;
   /** Connected Chromebooks and whether each runs the current rules. */
   status: () => { email: string; version: string; filterV: string; expectedV: string; incognitoAccess: boolean | null }[];
+  /** An admin decided an unblock request: tell the student. */
+  decided: (r: UnblockRequest) => void;
 }
 
 const id = (req: any) => Number(req.params.id);
@@ -87,6 +90,7 @@ export function registerFilterRoutes(app: FastifyInstance, hooks: FilterHooks) {
     places: knownPlaces(),
     always: alwaysBlocked(),
     report: reportSettings(),
+    requests: adminCount(),
   }));
   app.put("/api/filter/report", pre, async (req, reply) => change(reply, () => saveReportSettings(req.body, by(req))));
   // School-wide records: most-blocked sites, most-visited sites, and searches.
@@ -183,6 +187,23 @@ export function registerFilterRoutes(app: FastifyInstance, hooks: FilterHooks) {
     const host = String((req.query as any).host ?? "").trim().toLowerCase().replace(/^[a-z]+:\/\//, "").replace(/[/:?#].*$/, "").slice(0, 253);
     const ids = enabledOnline().map((l) => l.id);
     return { host, lists: listsContaining(host, ids).map((h) => ({ id: h.id, name: onlineName(h.id), domain: h.domain })) };
+  });
+
+  // Unblock requests waiting on the admins (out of class, or passed on by a teacher), and the decided ones.
+  app.get("/api/filter/requests", pre, async (req) => {
+    const q = req.query as any;
+    if (q.email) return requestsBy(String(q.email));
+    return adminList(q.which === "done" ? "done" : "open", Number(q.before) || undefined);
+  });
+  app.post("/api/filter/requests/:id", pre, async (req, reply) => {
+    const b = req.body as any;
+    const decision = b?.decision === "school" || b?.decision === "student" || b?.decision === "denied" ? b.decision : null;
+    if (!decision) return reply.code(400).send({ error: "Choose allow for the school, allow for this student, or deny." });
+    return change(reply, () => {
+      const out = adminDecide(id(req), by(req), decision, b?.entry, b?.note);
+      hooks.decided(out.request);
+      return out;
+    });
   });
 
   // Records: the change log, and students' blocked tries and bypass attempts.

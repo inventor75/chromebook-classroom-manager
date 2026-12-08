@@ -404,4 +404,40 @@ CREATE INDEX idx_online_domains_list ON online_list_domains (list_id, gen);
 `);
     },
   },
+  {
+    version: 12,
+    name: "Unblock requests from students",
+    // A student asks for a blocked site from the block page. In class it goes to the teacher first (status
+    // 'teacher'); the teacher's yes opens it for the lesson and can pass it on to the admins for the whole school
+    // (status 'admin'). Out of class it goes straight to the admins. Kept as a record (who asked, who decided).
+    up: (db) => {
+      db.exec(`
+CREATE TABLE unblock_requests (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  at             INTEGER NOT NULL,
+  email          TEXT NOT NULL,
+  url            TEXT NOT NULL,
+  host           TEXT NOT NULL,
+  reason         TEXT NOT NULL DEFAULT '',
+  class_id       INTEGER,
+  class_name     TEXT NOT NULL DEFAULT '',
+  blocked_by     TEXT NOT NULL DEFAULT 'filter' CHECK (blocked_by IN ('filter', 'class')),
+  status         TEXT NOT NULL CHECK (status IN ('teacher', 'admin', 'approved', 'denied', 'expired')),
+  teacher_answer TEXT CHECK (teacher_answer IN ('student', 'class', 'no')),
+  teacher        TEXT NOT NULL DEFAULT '',
+  teacher_at     INTEGER,
+  teacher_note   TEXT NOT NULL DEFAULT '',
+  forwarded      INTEGER NOT NULL DEFAULT 0,
+  decision       TEXT CHECK (decision IN ('school', 'student', 'denied')),
+  entry          TEXT NOT NULL DEFAULT '',
+  decided_by     TEXT NOT NULL DEFAULT '',
+  decided_at     INTEGER,
+  note           TEXT NOT NULL DEFAULT '',
+  told           INTEGER NOT NULL DEFAULT 1
+);
+CREATE INDEX idx_unblock_status ON unblock_requests (status, at);
+CREATE INDEX idx_unblock_email ON unblock_requests (email, at);
+`);
+    },
+  },
 ];
