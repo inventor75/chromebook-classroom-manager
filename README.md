@@ -4,8 +4,8 @@ Open-source, self-hosted classroom management for Google-managed Chromebooks. Te
 student screens, push a web page to the class, lock screens, and restrict which websites students
 can visit during class. The server runs on hardware you control.
 
-> **Status: alpha.** It is being piloted at one school. Expect rough edges, and read the privacy
-> section before pointing it at real students.
+> **Status: beta (Beta 1, v1.0.0-beta.1).** Every planned core feature is in and it is being tested at one school.
+> Expect some rough edges, and read the privacy section before pointing it at real students.
 
 ## Features
 
