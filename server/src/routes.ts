@@ -128,7 +128,7 @@ function canEdit(user: User, c: ClassRow) {
 export interface LiveHooks {
   onStudentKeyChange: () => void;
   connectedVersions: () => { version: string; count: number }[];
-  studentHealth: () => unknown[];
+  studentHealth: () => unknown;
   dropDevice: (deviceId: string, code: number, reason: string) => void;
   concerningChanged: () => void;
   screenChanged: () => void;
@@ -730,7 +730,8 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
     };
   });
 
-  // Settings -> Chromebook health: every connected Chromebook and its last health report (kept in memory in index.ts).
+  // Settings -> Chromebook health: every student's last known extension version (online or not), plus the last health
+  // report of the ones connected right now (index.ts studentHealth).
   app.get("/api/settings/chromebooks", { preHandler: requireAdmin }, async () => live.studentHealth());
 
   // ---- how Chromebooks prove who they are (verified Google sign-in, device keys) ----

@@ -16,7 +16,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Classroom Manager</title>
   <script src="/theme.js?v=8"></script>
-  <link rel="stylesheet" href="/app.css?v=12">
+  <link rel="stylesheet" href="/app.css?v=13">
 </head>
 <body>
   <!-- ===== Screen 1: sign-in ===== -->
@@ -376,7 +376,8 @@
                 <p class="muted">The policy contains your student key. Treat it like a password.</p>
               </div>
               <div class="part">
-                <div class="row" style="margin:0"><h3 style="margin:0">Connected Chromebooks</h3><span id="extconnected" class="muted"></span><span style="flex:1"></span><button id="hlthbtn" type="button" class="small">Refresh</button></div>
+                <div class="row" style="margin:0"><h3 style="margin:0">Chromebooks</h3><span id="extconnected" class="muted"></span><span style="flex:1"></span><label class="muted" style="display:flex;align-items:center;gap:.3rem"><input id="hlthbehind" type="checkbox"> Only behind</label><button id="hlthbtn" type="button" class="small">Refresh</button></div>
+                <p id="hlthsum" class="muted" style="margin:.3rem 0 0"></p>
                 <div id="hlthbox" style="margin-top:.5rem;overflow:auto"></div>
               </div>
               <div class="dashed" style="margin-top:.8rem"><span><b>Names and rooms from Google Admin</b><br>Optional. Import asset IDs and locations for every Chromebook.</span><span class="tag">Coming later</span></div>
@@ -838,7 +839,7 @@
     <div id="reqbody"></div>
   </aside>
   <div id="toasts" aria-live="polite"></div>
-  <script src="/app.js?v=26"></script>
+  <script src="/app.js?v=27"></script>
   <script src="/filters.js?v=3"></script>
 </body>
 </html>

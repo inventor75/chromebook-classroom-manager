@@ -95,6 +95,7 @@ import { screenForExtension } from "./screen.js";
 import { addChat, allowStudentChat, awaitingReply, chatOff, cleanChatText, clearChat, getChat, lastChatClass, logChat, pruneChat, pruneChatLog, setChatOff, studentChat, studentChatBlocked, type ChatMsg } from "./chat.js";
 import { bootstrapLocalAdmin } from "./accounts.js";
 import { recordSeenStudent } from "./students.js";
+import { TOUCH_EVERY_MS, compareVersions, latestOf, listExtVersions, recordExtVersion } from "./extversions.js";
 import { ensureStudentKey, studentKey } from "./secrets.js";
 import { needsSetup, setupCode } from "./setup.js";
 import { SERVER_PROTOCOL, isSupportedProtocol, parseExtVersion, parseProtocol } from "./protocol.js";
@@ -175,6 +176,7 @@ interface Student {
   requestTimes: number[]; // recent unblock requests, to cap them
   approvedKey: string; // the sites a teacher opened for this student, as last sent
   visitTimes: number[]; // recent visit reports, to cap them per minute
+  versionSavedAt: number; // when this connection last wrote its version and "last seen" time (extversions.ts)
 }
 
 /** What an extension reports about itself every 30 seconds or so (cleaned in cleanHealth). */
@@ -205,6 +207,12 @@ function extAtLeast(s: Student, min: string) {
     if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0);
   }
   return true;
+}
+/** Saves this Chromebook's version and "now" as its last-seen time (kept after it disconnects). */
+function saveExtVersion(s: Student) {
+  s.versionSavedAt = Date.now();
+  try { recordExtVersion({ email: s.email, version: s.version, deviceId: s.deviceId, hw: s.hw }, s.versionSavedAt); }
+  catch (e) { app.log.warn({ err: e }, "could not save extension version"); }
 }
 /** Extension version that understands messages, closing tabs, the tab list and blocked-site reports. */
 const EXT_CLASSROOM_TOOLS = "0.7.0";
@@ -1366,14 +1374,29 @@ registerRoutes(app, onRosterChange, {
     // The student key was rotated: drop every Chromebook. They reconnect only once their policy has the new key.
     for (const s of students.values()) s.socket.close(4401, "key changed");
   },
-  // Every connected Chromebook with its self-reported health (Settings → Chromebook health, admins only).
-  studentHealth: () =>
-    [...students.values()]
-      .map((s) => ({
-        email: s.email, version: s.version, connectedAt: s.connectedAt, idle: s.idle, hw: s.hw,
-        healthAt: s.healthAt, health: s.health, verified: s.verified,
-      }))
-      .sort((a, b) => a.email.localeCompare(b.email)),
+  // Every student whose extension ever reported in, online or not, with its last version and (when connected) its
+  // self-reported health. Settings → Chromebooks, admins only. Behind = older than the newest version anyone runs.
+  studentHealth: () => {
+    const saved = listExtVersions().rows;
+    const online = new Map<string, Student>();
+    for (const s of students.values()) {
+      const o = online.get(s.email);
+      if (!o || s.connectedAt > o.connectedAt) online.set(s.email, s); // two Chromebooks: show the newest connection
+    }
+    const latest = latestOf([...saved.map((r) => r.version), ...[...online.values()].map((s) => s.version)]);
+    const rows = new Map<string, any>();
+    for (const r of saved) rows.set(r.email, { email: r.email, version: r.version, hw: r.hw, lastSeen: r.lastSeen, online: false });
+    for (const s of online.values()) {
+      rows.set(s.email, {
+        email: s.email, version: s.version, hw: s.hw, lastSeen: Date.now(), online: true, connectedAt: s.connectedAt,
+        idle: s.idle, healthAt: s.healthAt, health: s.health, verified: s.verified,
+      });
+    }
+    const list = [...rows.values()].map((r) => ({ ...r, behind: latest !== null && compareVersions(r.version, latest) < 0 }));
+    // Behind first (oldest version first), then by name.
+    list.sort((a, b) => (Number(b.behind) - Number(a.behind)) || (a.behind ? compareVersions(a.version, b.version) : 0) || a.email.localeCompare(b.email));
+    return { latest, rows: list };
+  },
   // Close one Chromebook's connection (a device key was revoked or removed).
   dropDevice: (deviceId: string, code: number, reason: string) => students.get(deviceId)?.socket.close(code, reason),
   // The concerning-content settings changed: give every extension the new word lists.
@@ -1474,8 +1497,10 @@ app.get("/ws/student", { websocket: true }, (socket, req) => {
     requestTimes: [],
     approvedKey: "",
     visitTimes: [],
+    versionSavedAt: 0,
   };
   students.set(deviceId, student);
+  saveExtVersion(student); // remembered after it goes offline (Settings -> Chromebooks)
   send(socket, { type: "hello", protocol: SERVER_PROTOCOL }); // lets a newer extension adapt to an older server
   if (enrolledKey) send(socket, { type: "enrolled", key: enrolledKey }); // this Chromebook's own key from now on
   sendConcerningRules(student);
@@ -1527,6 +1552,7 @@ app.get("/ws/student", { websocket: true }, (socket, req) => {
     if (m.type === "health") {
       student.health = cleanHealth(m);
       student.healthAt = Date.now();
+      if (student.healthAt - student.versionSavedAt >= TOUCH_EVERY_MS) saveExtVersion(student);
       const b = student.health.battery;
       const low = !!b && !b.charging && b.level <= 0.2;
       if (low !== student.lowBattery) { student.lowBattery = low; broadcastPresence(); }
@@ -1559,6 +1585,7 @@ app.get("/ws/student", { websocket: true }, (socket, req) => {
   });
 
   socket.on("close", () => {
+    saveExtVersion(student); // its "last seen" time is when it went offline
     if (students.get(deviceId)?.socket === socket) students.delete(deviceId);
     if (hw) for (const t of teachers.values()) refreshWatch(t);
     broadcastPresence();

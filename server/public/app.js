@@ -1711,31 +1711,54 @@ document.querySelectorAll(".copy").forEach((b) => b.onclick = async () => {
 $("extbannerbtn").onclick = () => { showView("settings"); showSection("extsection", true); };
 $("extbannerx").onclick = () => { localStorage.setItem("bannerDismissed:" + me.email, "1"); $("extbanner").classList.add("hidden"); };
 const gb = (n) => (n >= 1e9 ? Math.round(n / 1e8) / 10 + " GB" : Math.round(n / 1e6) + " MB");
-// The health table: one row per connected Chromebook, from the "health" reports the extension sends every 30 seconds
-// (sendHealth in extension/background.js). "Recent errors" is that Chromebook's recentErrors list: start there
+// The health table: one row per student whose extension ever connected, online or not (server: extversions.ts and
+// studentHealth in index.ts). Offline rows show the last version and when it was last heard from; online rows add the
+// "health" reports the extension sends every 30 seconds (sendHealth in extension/background.js). "Behind" = older
+// than the newest version any student runs. "Recent errors" is that Chromebook's recentErrors list: start there
 // when one Chromebook misbehaves.
+let hlthData = null;
 async function loadHealth() {
   const box = $("hlthbox");
   box.textContent = "Loading…";
   try {
-    const rows = await api("GET", "/api/settings/chromebooks");
-    if (!rows.length) return void (box.textContent = "No Chromebooks are connected right now.");
-    const mins = (s) => (s >= 3600 ? Math.round(s / 360) / 10 + " h" : Math.max(1, Math.round(s / 60)) + " min");
-    const t = el("table", { className: "hlth" },
-      el("tr", {}, ...["Student", "Extension", "Sign-in", "Connected", "Status", "Battery", "Hardware", "Recent errors"].map((h) => el("th", {}, h))));
-    for (const r of rows) {
-      const h = r.health;
-      const bits = !h ? ["(no report yet)"] : [r.idle === "active" ? "active" : r.idle, h.locked && "locked", h.rules && "rules: " + h.rules, h.oneTab && "one tab", h.muted && "muted"].filter(Boolean);
-      const errs = h && h.errors.length ? h.errors.map((e) => `${clock(e.at)} ${e.what}`).join(" • ") : "";
-      const b = h && h.battery ? `${Math.round(h.battery.level * 100)}%${h.battery.charging ? " ⚡" : ""}` : "";
-      const hardware = h ? [h.model, h.cpu && `${h.cpu.cores} cores`, h.mem && `${gb(h.mem.free)} / ${gb(h.mem.total)} memory free`, h.storage && `${gb(h.storage.free)} / ${gb(h.storage.total)} storage free`].filter(Boolean).join(", ") : "";
-      t.append(el("tr", {}, el("td", {}, r.email), el("td", {}, r.version), el("td", {}, r.verified ? "verified" : "—"), el("td", {}, mins((Date.now() - r.connectedAt) / 1000)),
-        el("td", {}, bits.join(", ")), el("td", { className: h && h.battery && !h.battery.charging && h.battery.level <= 0.2 ? "bad" : "" }, b), el("td", {}, hardware),
-        el("td", { className: errs ? "bad" : "" }, errs || "none")));
-    }
-    box.replaceChildren(t);
+    hlthData = await api("GET", "/api/settings/chromebooks");
+    renderHealth();
   } catch (e) { box.textContent = e.message; }
 }
+function renderHealth() {
+  const box = $("hlthbox"), d = hlthData;
+  if (!d) return;
+  const behind = d.rows.filter((r) => r.behind).length, online = d.rows.filter((r) => r.online).length;
+  $("hlthsum").textContent = d.rows.length
+    ? `${d.rows.length} students, ${online} online. Newest version: ${d.latest || "unknown"}. ${behind ? behind + " behind." : "All up to date."}`
+    : "";
+  const rows = $("hlthbehind").checked ? d.rows.filter((r) => r.behind) : d.rows;
+  if (!d.rows.length) return void (box.textContent = "No Chromebook has connected yet.");
+  if (!rows.length) return void (box.textContent = "Every Chromebook runs the newest version.");
+  const mins = (s) => (s >= 3600 ? Math.round(s / 360) / 10 + " h" : Math.max(1, Math.round(s / 60)) + " min");
+  const ago = (t) => { const s = (Date.now() - t) / 1000; return s < 86400 ? mins(s) + " ago" : new Date(t).toLocaleDateString(); };
+  const t = el("table", { className: "hlth" },
+    el("tr", {}, ...["Student", "Extension", "Last seen", "Sign-in", "Status", "Battery", "Hardware", "Recent errors"].map((h) => el("th", {}, h))));
+  for (const r of rows) {
+    const h = r.health;
+    const ver = el("td", { className: r.behind ? "bad" : "" }, r.version, r.behind ? el("span", { className: "tag", style: "margin-left:.4rem" }, "behind") : "");
+    const seen = el("td", {}, r.online ? "online " + mins((Date.now() - r.connectedAt) / 1000) : ago(r.lastSeen));
+    seen.title = new Date(r.online ? r.connectedAt : r.lastSeen).toLocaleString();
+    if (!r.online) {
+      t.append(el("tr", { className: "offline" }, el("td", {}, r.email), ver, seen, el("td", {}, ""), el("td", { className: "muted" }, "offline"), el("td", {}, ""), el("td", {}, ""), el("td", {}, "")));
+      continue;
+    }
+    const bits = !h ? ["(no report yet)"] : [r.idle === "active" ? "active" : r.idle, h.locked && "locked", h.rules && "rules: " + h.rules, h.oneTab && "one tab", h.muted && "muted"].filter(Boolean);
+    const errs = h && h.errors.length ? h.errors.map((e) => `${clock(e.at)} ${e.what}`).join(" • ") : "";
+    const b = h && h.battery ? `${Math.round(h.battery.level * 100)}%${h.battery.charging ? " ⚡" : ""}` : "";
+    const hardware = h ? [h.model, h.cpu && `${h.cpu.cores} cores`, h.mem && `${gb(h.mem.free)} / ${gb(h.mem.total)} memory free`, h.storage && `${gb(h.storage.free)} / ${gb(h.storage.total)} storage free`].filter(Boolean).join(", ") : "";
+    t.append(el("tr", {}, el("td", {}, r.email), ver, seen, el("td", {}, r.verified ? "verified" : "—"),
+      el("td", {}, bits.join(", ")), el("td", { className: h && h.battery && !h.battery.charging && h.battery.level <= 0.2 ? "bad" : "" }, b), el("td", {}, hardware),
+      el("td", { className: errs ? "bad" : "" }, errs || "none")));
+  }
+  box.replaceChildren(t);
+}
+$("hlthbehind").onchange = renderHealth;
 $("hlthbtn").onclick = () => loadChromebooks().catch(showErr);
 
 // ---- Sign-in (Google) ----

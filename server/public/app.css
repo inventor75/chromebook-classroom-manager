@@ -269,7 +269,7 @@ table.list th { color: var(--muted); font-weight: 600; font-size: .8rem; backgro
 table.list tr.strip td { background: var(--raised); }
 table.list td.actions { white-space: nowrap; text-align: right; }
 .scrollbox { max-height: 32rem; overflow: auto; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
-.hlth { border-collapse: collapse; font-size: .85rem; width: 100%; } .hlth td, .hlth th { border-bottom: 1px solid var(--line); padding: .3rem .5rem; text-align: left; } .hlth th { color: var(--muted); } .hlth .bad { color: var(--main); }
+.hlth { border-collapse: collapse; font-size: .85rem; width: 100%; } .hlth td, .hlth th { border-bottom: 1px solid var(--line); padding: .3rem .5rem; text-align: left; } .hlth th { color: var(--muted); } .hlth .bad { color: var(--main); } .hlth tr.offline td:first-child { color: var(--muted); }
 
 /* ---- settings (screen 7) ---- */
 .settings { display: grid; grid-template-columns: 220px minmax(0, 1fr); gap: 1rem; align-items: start; }

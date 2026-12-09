@@ -516,4 +516,22 @@ CREATE INDEX idx_screenshots_taken ON screenshots (taken_at);
 `);
     },
   },
+  {
+    version: 15,
+    name: "Last extension version per student",
+    // The last extension version each student's Chromebook reported and when (extversions.ts), so the admin's
+    // Chromebooks table can list students who are offline right now and show who hasn't updated.
+    up: (db) => {
+      db.exec(`
+CREATE TABLE extension_reports (
+  email      TEXT PRIMARY KEY,
+  version    TEXT NOT NULL,
+  device_id  TEXT NOT NULL DEFAULT '',
+  hw         TEXT NOT NULL DEFAULT '',
+  first_seen INTEGER NOT NULL,
+  last_seen  INTEGER NOT NULL
+);
+`);
+    },
+  },
 ];
