@@ -221,13 +221,18 @@ main { max-width: 1200px; margin: 1.25rem auto 3rem; padding: 0 1.25rem; }
 #bars .tile.empty { cursor: default; }
 
 /* ---- zoomed student (screen 4) ---- */
-#zoom { position: fixed; inset: 0; background: rgba(13,6,25,.85); z-index: 10; display: flex; align-items: center; justify-content: center; padding: 1rem; }
+#zoom { position: fixed; inset: 0; background: rgba(13,6,25,.85); z-index: 10; display: flex; align-items: center; justify-content: center; padding: 1rem; overscroll-behavior: contain; }
+/* While a student is open, the class page behind it stays put; only the student panel scrolls. */
+body:has(#zoom:not(.hidden)) { overflow: hidden; }
 #zoom .zpanel { display: grid; grid-template-columns: minmax(0, 1fr) 22rem; gap: 1rem; width: min(1400px, 98vw); max-height: 94vh; }
 #zoom .zleft { display: flex; flex-direction: column; gap: .5rem; min-width: 0; color: #fff; }
 #zoom .zleft .zname { font-size: 1.2rem; font-weight: 600; }
 #zurl { color: #cdbdf0; font-size: .85rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #zimg { width: 100%; max-height: 82vh; object-fit: contain; background: var(--screen); border-radius: 10px; }
-#zoom .zright { background: var(--card); border-radius: 12px; padding: .9rem; overflow: auto; display: flex; flex-direction: column; gap: .4rem; }
+#zoom .zright { background: var(--card); border-radius: 12px; padding: .9rem; overflow-y: auto; overscroll-behavior: contain; max-height: 94vh; min-height: 0; align-self: start; box-sizing: border-box; display: flex; flex-direction: column; gap: .4rem; }
+#zoom .zright > * { flex-shrink: 0; }
+/* A long tab list scrolls inside itself so the controls and Send box below stay close. */
+#ztabs { max-height: 40vh; overflow-y: auto; overscroll-behavior: contain; }
 #zoom .zright h3 { margin: .5rem 0 .2rem; font-size: .8rem; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
 #zoom .zright h3:first-of-type { margin-top: 0; }
 #ztabs .tabrow { display: flex; gap: .4rem; align-items: center; padding: .3rem 0; border-bottom: 1px solid var(--line); }
@@ -292,7 +297,8 @@ details summary { cursor: pointer; font-weight: 600; }
 @media (max-width: 820px) {
   .settings { grid-template-columns: 1fr; }
   .setnav { position: static; }
-  #zoom .zpanel { grid-template-columns: 1fr; overflow: auto; }
+  #zoom .zpanel { grid-template-columns: 1fr; overflow-y: auto; overscroll-behavior: contain; }
+  #zoom .zright { max-height: none; }
   header.top { flex-wrap: wrap; }
 }
 .signcard p:empty, .signcard form:empty { display: none; }
