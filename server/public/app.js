@@ -1360,6 +1360,8 @@ function renderModes() {
       r.sites.length ? el("div", { className: "sites", textContent: r.sites.slice(0, 8).join(", ") + (r.sites.length > 8 ? ` … +${r.sites.length - 8} more` : "") }) : null);
     const row = el("div", { className: "row" });
     if (mine) row.append(el("button", { type: "button", className: "small", textContent: "Edit", onclick: () => openModeEditor(r, false) }));
+    if (!r.shared) row.append(el("button", { type: "button", className: "small", textContent: "Share",
+      title: "Send another teacher a copy of this mode", onclick: () => { modeShareId = modeShareId === r.id ? null : r.id; renderModes(); } }));
     row.append(el("button", { type: "button", className: "small quiet", textContent: "Make my own copy", onclick: () => openModeEditor(r, true) }));
     if (mine) row.append(el("button", { type: "button", className: "small ghost", textContent: "Delete", onclick: async () => {
       if (!confirm(`Delete the mode "${r.name}"?`)) return;
@@ -1372,6 +1374,7 @@ function renderModes() {
     root.replaceChildren();
     for (const r of list) {
       root.append(card(r));
+      if (modeShareId === r.id) root.append(sharePanel(r));
       if (modeEdit && modeEdit.anchor === r.id) root.append(form);
     }
     if (!list.length) root.append(el("p", { className: "muted", textContent: empty }));
@@ -1382,7 +1385,86 @@ function renderModes() {
   if (!form.isConnected) $("modespanel").append(form); // parked, hidden, until the next Edit
   form.classList.toggle("hidden", !modeEdit);
 }
-async function loadModes() { await loadRuleSets(); renderModes(); }
+async function loadModes() {
+  await loadRuleSets();
+  renderModes();
+  // Suggestions for the "send to" box: every teacher and admin's sign-in email, with their name.
+  api("GET", "/api/mode-recipients").then((list) =>
+    $("modeteachers").replaceChildren(...list.map((t) => el("option", { value: t.email, label: t.name || "" })))).catch(() => {});
+}
+
+// ---- sending a copy of a mode to another teacher ----
+// Two ways: type their email (the copy appears in their modes at once, no accepting needed), or copy a link that
+// adds a copy for whichever teacher opens it. Either way it's a copy: later edits on one side don't change the other.
+// Server side: /api/rule-sets/:id/send, /api/rule-sets/:id/link, /api/mode-links/:token (server/src/rulesets.ts).
+let modeShareId = null; // the mode whose Share panel is open
+function sharePanel(r) {
+  const msg = el("span", { className: "muted" });
+  const to = el("input", { type: "email", placeholder: "Teacher's email", autocomplete: "off" });
+  to.setAttribute("list", "modeteachers");
+  const send = async () => {
+    if (!to.value.trim()) return to.focus();
+    msg.className = "muted"; msg.textContent = "Sending…";
+    try {
+      const x = await api("POST", `/api/rule-sets/${r.id}/send`, { to: to.value.trim() });
+      msg.className = "ok"; msg.textContent = `Sent. “${x.name}” is now in ${x.to}'s modes.`;
+      to.value = "";
+    } catch (e) { msg.className = "err"; msg.textContent = e.message; }
+  };
+  to.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); send(); } });
+  const linkBox = el("div", { className: "row" });
+  const getLink = el("button", { type: "button", className: "small", textContent: "Get a link", onclick: async () => {
+    try {
+      const { token } = await api("GET", `/api/rule-sets/${r.id}/link`);
+      const box = el("input", { readOnly: true, value: `${location.origin}/#mode=${token}`, onfocus: () => box.select() });
+      const copy = el("button", { type: "button", className: "small", textContent: "Copy", onclick: async () => {
+        box.select();
+        // navigator.clipboard only works on https (or localhost); the old way still works on plain http.
+        try { await navigator.clipboard.writeText(box.value); } catch { document.execCommand("copy"); }
+        copy.textContent = "Copied"; setTimeout(() => (copy.textContent = "Copy"), 1500);
+      } });
+      linkBox.replaceChildren(box, copy);
+      box.select();
+    } catch (e) { showErr(e); }
+  } });
+  linkBox.append(getLink, el("span", { className: "muted", textContent: "Any teacher who opens the link while signed in can add a copy." }));
+  const panel = el("div", { className: "modeshare" },
+    el("h3", { textContent: `Share “${r.name}”` }),
+    el("div", { className: "muted", textContent: "They get their own copy. Changes you make later won't change theirs." }),
+    el("div", { className: "row" }, to, el("button", { type: "button", className: "small primary", textContent: "Send copy", onclick: send }),
+      el("button", { type: "button", className: "small quiet", textContent: "Close", onclick: () => { modeShareId = null; renderModes(); } })),
+    msg, linkBox);
+  setTimeout(() => to.focus(), 0);
+  return panel;
+}
+
+// A mode link (#mode=<token> in the address) opened by a signed-in teacher: show what it is and offer to add it.
+async function openModeLink() {
+  const m = /^#mode=([\w-]+)$/.exec(location.hash);
+  if (!m || !me || me.role === "filter") return;
+  history.replaceState(null, "", location.pathname + location.search); // so a reload doesn't ask again
+  showView("modes");
+  const box = $("modeinvite");
+  const hide = () => box.classList.add("hidden");
+  try {
+    const x = await api("GET", `/api/mode-links/${m[1]}`);
+    const add = el("button", { type: "button", className: "primary small", textContent: "Add to my modes", onclick: async () => {
+      try {
+        const r = await api("POST", `/api/mode-links/${m[1]}`);
+        box.replaceChildren(el("span", { textContent: `Added “${r.name}” to your modes.` }), el("button", { type: "button", className: "x small quiet", textContent: "✕", onclick: hide }));
+        await loadModes();
+      } catch (e) { showErr(e); }
+    } });
+    box.replaceChildren(
+      el("span", {}, x.yours ? "This is a link to your own mode " : `${x.from} shared the mode `, el("b", { textContent: x.name }), ` (${modeSummary(x)}).`),
+      add, el("button", { type: "button", className: "small quiet", textContent: "No thanks", onclick: hide }),
+      x.sites.length ? el("div", { className: "sites", textContent: x.sites.slice(0, 12).join(", ") + (x.sites.length > 12 ? ` … +${x.sites.length - 12} more` : "") }) : null);
+  } catch (e) {
+    box.replaceChildren(el("span", { textContent: e.message }), el("button", { type: "button", className: "x small quiet", textContent: "✕", onclick: hide }));
+  }
+  box.classList.remove("hidden");
+}
+window.addEventListener("hashchange", () => openModeLink());
 $("modenew").onclick = () => openModeEditor(null, false);
 $("modecancel").onclick = closeModeEditor;
 $("modeform").onsubmit = async (e) => {
@@ -1933,12 +2015,12 @@ $("bknow").onclick = async () => {
 
 // ---- Activity log ----
 const ACT_KINDS = {
-  class: "lock,unlock,mute,unmute,rules,rules-off,ruleset-save,ruleset-delete,open-url,announce,close-tabs,end-class,screenshot",
+  class: "lock,unlock,mute,unmute,rules,rules-off,ruleset-save,ruleset-delete,ruleset-share,open-url,announce,close-tabs,end-class,screenshot",
   blocked: "blocked-site",
   admin: "class-create,class-edit,class-delete,join-code,joined,device-remove,device-rename,user-create,user-remove,user-role,user-password,user-google,settings,screenshot-view,screenshot-delete",
 };
 const ACT_WORDS = {
-  lock: "Locked screens", unlock: "Unlocked screens", rules: "Started a mode", "rules-off": "Stopped a mode", mute: "Muted audio", unmute: "Unmuted audio", "ruleset-save": "Saved a mode", "ruleset-delete": "Deleted a mode",
+  lock: "Locked screens", unlock: "Unlocked screens", rules: "Started a mode", "rules-off": "Stopped a mode", mute: "Muted audio", unmute: "Unmuted audio", "ruleset-save": "Saved a mode", "ruleset-delete": "Deleted a mode", "ruleset-share": "Shared a mode",
   "open-url": "Opened a page", announce: "Sent a message", sound: "Played a sound", timer: "Started a timer", "close-tabs": "Closed tabs", "end-class": "Ended class",
   "blocked-site": "Tried a blocked site", "unblock-allow": "Allowed a requested site", "unblock-deny": "Declined a requested site", "class-create": "Created a class", "class-edit": "Changed a class",
   "class-delete": "Deleted a class", "join-code": "Put up a join code", joined: "Joined with a code",
@@ -2161,7 +2243,8 @@ function showView(v) {
     if (v !== "classes") closeZoom(false);
     wsSend({ type: "watch", classId: v === "classes" ? watching.id : null });
   }
-  if (v === "modes") { modeEdit = null; loadModes().catch(showErr); }
+  if (v === "modes") { modeEdit = null; modeShareId = null; loadModes().catch(showErr); }
+  if (v !== "modes") $("modeinvite").classList.add("hidden");
   if (v === "classes" && watching) loadRuleSets().catch(showErr);
   if (v === "users") loadUsers().catch(showErr);
   if (v === "settings") { loadSettingsDots().catch(() => {}); showSection(section, true); }
@@ -2222,6 +2305,7 @@ async function start() {
   document.querySelectorAll(".admin-only").forEach((n) => n.classList.toggle("hidden", !admin));
   api("GET", "/api/config").then((cfg) => { if (cfg.defaultLook) { localStorage.setItem("schoolLook", cfg.defaultLook); applyLook(); } }).catch(() => {});
   showView("classes");
+  openModeLink(); // a shared mode link (#mode=...) opens the Modes page with an "Add to my modes" offer
   if (admin) loadExtensionSettings(true).catch(() => {}); // "install the extension" reminder until a student connects
   await loadClasses();
   connectWs();

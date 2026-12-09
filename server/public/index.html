@@ -16,7 +16,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Classroom Manager</title>
   <script src="/theme.js?v=8"></script>
-  <link rel="stylesheet" href="/app.css?v=11">
+  <link rel="stylesheet" href="/app.css?v=12">
 </head>
 <body>
   <!-- ===== Screen 1: sign-in ===== -->
@@ -231,7 +231,11 @@
       <section id="modespanel" class="hidden">
         <div class="pagehead"><h1>Modes</h1><span class="sp"></span><button id="modenew" class="solid">+ New mode</button></div>
         <p class="muted" style="max-width:60rem">A mode is a saved set of rules: which websites are allowed or blocked, plus options like
-          <b>one tab only</b> or <b>mute audio</b>. Open a class and pick a mode to start it with one click.</p>
+          <b>one tab only</b> or <b>mute audio</b>. Open a class and pick a mode to start it with one click.
+          Click <b>Share</b> on one of yours to send another teacher a copy.</p>
+        <!-- A mode someone sent as a link (#mode=... in the address): add a copy of it or not. Filled by app.js. -->
+        <div id="modeinvite" class="banner modeinvite hidden"></div>
+        <datalist id="modeteachers"></datalist>
         <h2>Shared by your admin</h2>
         <div id="modeshared" class="cards"></div>
         <h2>Yours</h2>
@@ -834,7 +838,7 @@
     <div id="reqbody"></div>
   </aside>
   <div id="toasts" aria-live="polite"></div>
-  <script src="/app.js?v=23"></script>
+  <script src="/app.js?v=24"></script>
   <script src="/filters.js?v=3"></script>
 </body>
 </html>

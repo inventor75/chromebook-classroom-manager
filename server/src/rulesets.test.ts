@@ -52,3 +52,36 @@ test("an admin can unshare and reshare a mode", async () => {
   saveRuleSet(id, null, "Shared one", "block", ["youtube.com"], { oneTab: false, mute: false });
   assert.equal(getRuleSet(id)!.shared, true);
 });
+
+test("a teacher can send a copy of a mode to another teacher by email, and the copy is theirs", () => {
+  db.prepare("UPDATE users SET google_email = 't2@school.test', name = 'Two' WHERE email = 't2'").run();
+  const id = r.saveRuleSet(null, "t1", "Math test", "allow", ["desmos.com"], { oneTab: true, mute: true });
+  const to = r.findModeRecipient("  T2@School.test ")!;
+  assert.equal(to.email, "t2");
+  const copy = r.copyRuleSetTo(r.getRuleSet(id)!, to.email);
+  assert.notEqual(copy.id, id);
+  assert.equal(copy.owner, "t2");
+  assert.equal(copy.name, "Math test");
+  assert.deepEqual(copy.sites, ["desmos.com"]);
+  assert.deepEqual(copy.options, { oneTab: true, mute: true });
+  assert.ok(r.canChangeRuleSet(copy, { email: "t2", role: "teacher" }));
+  // Sending it again doesn't overwrite the first copy; the second gets a new name.
+  assert.equal(r.copyRuleSetTo(r.getRuleSet(id)!, "t2").name, "Math test (2)");
+  // Editing the original later leaves the copies alone.
+  r.saveRuleSet(id, "t1", "Math test", "block", ["youtube.com"], { oneTab: false, mute: false });
+  assert.equal(r.getRuleSet(copy.id)!.mode, "allow");
+  assert.equal(r.findModeRecipient("nobody@school.test"), null);
+  assert.ok(!r.modeRecipients("t1").some((x) => x.email === "t1"));
+  assert.ok(r.modeRecipients("t1").some((x) => x.email === "t2@school.test"));
+});
+
+test("a mode link works only with its own signature and stops when the mode is deleted", () => {
+  const id = r.saveRuleSet(null, "t1", "Lab day", "block", ["games.example"], { oneTab: false, mute: false });
+  const token = r.modeLinkToken(id);
+  assert.equal(r.ruleSetFromLinkToken(token)!.id, id);
+  const other = r.saveRuleSet(null, "t1", "Other", "block", ["x.example"], { oneTab: false, mute: false });
+  assert.equal(r.ruleSetFromLinkToken(`${other}-${token.split("-").slice(1).join("-")}`), null); // id swapped
+  assert.equal(r.ruleSetFromLinkToken("junk"), null);
+  r.deleteRuleSet(id);
+  assert.equal(r.ruleSetFromLinkToken(token), null);
+});

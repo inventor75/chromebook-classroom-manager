@@ -32,6 +32,7 @@ export type ActivityAction =
   | "unmute"
   | "ruleset-save"
   | "ruleset-delete"
+  | "ruleset-share"
   | "rules-off"
   | "open-url"
   | "announce"

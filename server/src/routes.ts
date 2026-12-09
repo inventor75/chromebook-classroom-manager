@@ -12,6 +12,8 @@
 //   Setup wizard   GET /api/setup/status, POST /api/setup/code, POST /api/setup [public, need the setup code]
 //   Classes        GET|POST /api/classes, PATCH|DELETE /api/classes/:id, GET /api/classes/:id/restricted [user]
 //   Class modes    GET|POST /api/rule-sets, PUT|DELETE /api/rule-sets/:id [user]   (saved modes, rulesets.ts)
+//                  POST /api/rule-sets/:id/send, GET /api/rule-sets/:id/link, GET /api/mode-recipients,
+//                  GET|POST /api/mode-links/:token [user]   (teachers sending each other a copy of a mode)
 //   Join codes     POST /api/classes/:id/join-code, DELETE .../join-code/:kind, DELETE .../devices/:deviceId,
 //                  PATCH /api/devices/:deviceId [user]                            (devices.ts)
 //   Students       GET /api/students, /api/students/groups [user]                 (students.ts)
@@ -62,7 +64,10 @@ import { cleanPublicUrl, completeSetup, needsSetup, verifySetupCode } from "./se
 import { rotateStudentKey, studentKey, studentKeyLockedByEnvironment } from "./secrets.js";
 import { extensionInfo, policyFor } from "./extension.js";
 import { SERVER_PROTOCOL } from "./protocol.js";
-import { canChangeRuleSet, cleanOptions, deleteRuleSet, getRuleSet, listRuleSets, normSites, saveRuleSet } from "./rulesets.js";
+import {
+  canChangeRuleSet, canSeeRuleSet, cleanOptions, copyRuleSetTo, deleteRuleSet, findModeRecipient, getRuleSet, listRuleSets,
+  modeLinkToken, modeRecipients, normSites, ruleSetFromLinkToken, saveRuleSet,
+} from "./rulesets.js";
 import { checkSecuritySettings, deviceIdOfKey, forgetDeviceKey, listDeviceKeys, revokeDeviceKey, saveSecuritySettings, securitySettings } from "./security.js";
 import { chatLogDays, listChatLog, saveChatLogDays } from "./chat.js";
 import { archiveInfo, archivePath } from "./archive.js";
@@ -381,6 +386,49 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
     deleteRuleSet(cur.id);
     logActivity({ actor: u.email, action: "ruleset-delete", target: cur.name });
     return { ok: true };
+  });
+
+  // ---- teachers sending each other a copy of a mode (rulesets.ts copyRuleSetTo) ----
+  // No opt-in: the copy simply appears in the other teacher's own modes. Each send is in the activity log.
+  const visibleSet = (req: any) => {
+    const s = getRuleSet(Number(req.params.id));
+    return s && canSeeRuleSet(s, req.user!) ? s : null;
+  };
+  // Who a mode can be sent to (suggestions for the "send to" box).
+  app.get("/api/mode-recipients", { preHandler: requireUser }, async (req) => modeRecipients(req.user!.email));
+  app.post("/api/rule-sets/:id/send", { preHandler: requireUser }, async (req, reply) => {
+    const u = req.user!;
+    const s = visibleSet(req);
+    if (!s) return reply.code(404).send({ error: "That mode doesn't exist any more." });
+    const to = findModeRecipient((req.body as any)?.to);
+    if (!to) return reply.code(400).send({ error: "No teacher with that email. Check the spelling, or ask an admin to add their account." });
+    if (to.email === u.email) return reply.code(400).send({ error: "That's you. Use “Make my own copy” to copy a mode for yourself." });
+    const copy = copyRuleSetTo(s, to.email);
+    logActivity({ actor: u.email, action: "ruleset-share", target: s.name, detail: `copy sent to ${to.email}` });
+    return { ok: true, to: to.name || to.email, name: copy.name };
+  });
+  // A link that adds a copy of the mode for any teacher who opens it while signed in.
+  app.get("/api/rule-sets/:id/link", { preHandler: requireUser }, async (req, reply) => {
+    const s = visibleSet(req);
+    if (!s) return reply.code(404).send({ error: "That mode doesn't exist any more." });
+    return { token: modeLinkToken(s.id) };
+  });
+  const linkPreview = (s: { name: string; mode: string; sites: string[]; options: object; owner: string | null }) => {
+    const from = s.owner ? (db.prepare("SELECT name FROM users WHERE email = ?").get(s.owner) as { name: string | null } | undefined) : undefined;
+    return { name: s.name, mode: s.mode, sites: s.sites, options: s.options, from: s.owner ? from?.name || s.owner : "an admin" };
+  };
+  app.get("/api/mode-links/:token", { preHandler: requireUser }, async (req, reply) => {
+    const s = ruleSetFromLinkToken((req.params as any).token);
+    if (!s) return reply.code(404).send({ error: "This mode link doesn't work any more. The mode may have been deleted." });
+    return { ...linkPreview(s), yours: s.owner === req.user!.email };
+  });
+  app.post("/api/mode-links/:token", { preHandler: requireUser }, async (req, reply) => {
+    const u = req.user!;
+    const s = ruleSetFromLinkToken((req.params as any).token);
+    if (!s) return reply.code(404).send({ error: "This mode link doesn't work any more. The mode may have been deleted." });
+    const copy = copyRuleSetTo(s, u.email);
+    logActivity({ actor: u.email, action: "ruleset-share", target: s.name, detail: `added from a link (made by ${s.owner ?? "an admin"})` });
+    return { ok: true, id: copy.id, name: copy.name };
   });
 
   // ---- join codes and Chromebooks in a class ----

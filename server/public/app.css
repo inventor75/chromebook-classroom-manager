@@ -248,6 +248,13 @@ body:has(#zoom:not(.hidden)) { overflow: hidden; }
 .modecard.open { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .modecard .sites { font-size: .8rem; color: var(--muted); }
 .modecard .row { margin: .4rem 0 0; }
+.modeshare { grid-column: 1 / -1; background: var(--card); border: 1px solid var(--accent); border-radius: 12px; padding: .9rem 1.1rem; display: flex; flex-direction: column; gap: .5rem; }
+.modeshare h3 { margin: 0; }
+.modeshare .row { margin: 0; flex-wrap: wrap; }
+.modeshare input[type="email"] { flex: 1; min-width: 14rem; max-width: 24rem; }
+.modeshare input[readonly] { flex: 1; min-width: 14rem; font-size: .85rem; }
+.modeinvite { flex-wrap: wrap; }
+.modeinvite .sites { flex-basis: 100%; font-size: .85rem; }
 #modeform { grid-column: 1 / -1; background: var(--card); border: 1px solid var(--accent); border-radius: 12px; padding: 1rem 1.2rem; }
 
 /* ---- users (screen 6) ---- */
