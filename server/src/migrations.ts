@@ -14,6 +14,7 @@
 //   v11 online_lists, online_list_domains (online-lists.ts)
 //   v12 unblock_requests (unblock.ts)
 //   v13 concerning_sources (concerning.ts, imported safety-alert word lists)
+//   v14 screenshots (screenshots.ts, teacher-taken pictures of a student's screen, with who/when/why)
 //
 // Note on comments inside old migrations: they describe the database as it was when that migration shipped. For
 // example v2 says a local username never contains "@"; today local accounts use an email address as the username
@@ -484,6 +485,34 @@ CREATE TABLE concerning_sources (
   created_by TEXT NOT NULL DEFAULT '',
   created_at INTEGER NOT NULL
 );
+`);
+    },
+  },
+  {
+    version: 14,
+    name: "Screenshots of students' screens",
+    // One row per screenshot a teacher takes (screenshots.ts). The picture itself is a file under DATA_DIR/screenshots;
+    // class_name is copied in so the record still reads right after a class is renamed or deleted.
+    up: (db) => {
+      db.exec(`
+CREATE TABLE screenshots (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  taken_at   INTEGER NOT NULL,
+  teacher    TEXT NOT NULL,
+  student    TEXT NOT NULL,
+  class_id   INTEGER,
+  class_name TEXT NOT NULL DEFAULT '',
+  url        TEXT NOT NULL DEFAULT '',
+  title      TEXT NOT NULL DEFAULT '',
+  file       TEXT NOT NULL DEFAULT '',
+  bytes      INTEGER NOT NULL DEFAULT 0,
+  sha256     TEXT NOT NULL DEFAULT '',
+  note       TEXT NOT NULL DEFAULT '',
+  note_at    INTEGER,
+  note_by    TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX idx_screenshots_student ON screenshots (student, taken_at);
+CREATE INDEX idx_screenshots_taken ON screenshots (taken_at);
 `);
     },
   },

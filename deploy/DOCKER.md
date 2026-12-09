@@ -32,6 +32,7 @@ Everything the server keeps is in `/opt/classroom/data`:
 | `data/backups/` | daily backups, kept 14 days |
 | `data/google-service-account.json` | optional: key for the Google directory sync ([DIRECTORY.md](DIRECTORY.md)) |
 | `data/extension-dist/` | optional: your own extension build, served at `/ext/` ([EXTENSION.md](EXTENSION.md), option B) |
+| `data/screenshots/` | screenshots teachers took of a student's screen, one folder per month; deleted after the days set in Settings → Screenshots (365 by default) |
 
 The folder belongs to the container's user (id 1000) after the first start, so use `sudo` to look inside.
 
@@ -77,7 +78,7 @@ The server saves a checked copy of the database once a day in `data/backups/` an
 (`BACKUP_KEEP_DAYS` changes that, `BACKUPS=off` turns it off). Settings → Backups has a "Back up now" button and
 download links. Keep a copy somewhere other than this machine too: download one now and then, or copy
 `data/backups/` with your usual backup tool. Backups don't contain login sessions (everyone signs in again after a
-restore) and don't contain the Google key file, so keep a copy of that yourself.
+restore) and don't contain the Google key file or the `data/screenshots/` pictures, so copy those yourself.
 
 ## Restore a backup
 ```bash

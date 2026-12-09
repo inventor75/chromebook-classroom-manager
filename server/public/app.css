@@ -350,3 +350,14 @@ details summary { cursor: pointer; font-weight: 600; }
 .checksite ul { margin: .2rem 0 .4rem; padding-left: 1.2rem; font-size: .9rem; }
 .checksite h4 { margin: .5rem 0 .1rem; font-size: .9rem; }
 #chatclassbtn.off { background: var(--card); border-color: #E8183C; color: #E8183C; }
+
+/* Screenshot: the "why" note after a teacher takes one, and the admin's picture viewer (Settings → Screenshots). */
+.shotbox { position: fixed; inset: 0; z-index: 20; background: rgba(13,6,25,.7); display: flex; align-items: center; justify-content: center; padding: 1rem; }
+.shotbox .card { width: min(34rem, 96vw); max-height: 94vh; overflow-y: auto; display: flex; flex-direction: column; gap: .6rem; box-sizing: border-box; }
+#shotview .card { width: min(1100px, 96vw); }
+.shotbox h3 { margin: 0; }
+.shotbox img { width: 100%; height: auto; border-radius: 8px; border: 1px solid var(--line); }
+#shotimg { max-height: 40vh; object-fit: contain; }
+.shotmeta { display: grid; grid-template-columns: max-content 1fr; gap: .25rem .8rem; margin: 0; font-size: .9rem; }
+.shotmeta dt { color: var(--muted); }
+.shotmeta dd { margin: 0; overflow-wrap: anywhere; }

@@ -54,6 +54,9 @@ export type ActivityAction =
   | "user-role"
   | "user-password"
   | "user-google"
+  | "screenshot"
+  | "screenshot-view"
+  | "screenshot-delete"
   | "settings";
 
 const cut = (s: unknown, max: number) => String(s ?? "").slice(0, max);

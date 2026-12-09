@@ -135,7 +135,7 @@ With Docker, set these in `.env` next to `docker-compose.yml` (see `.env.example
 
 | Variable | Purpose |
 |---|---|
-| `DATA_DIR` | The one folder where the server keeps everything: `classroom.db`, `backups/`, an optional `google-service-account.json` and an optional `extension-dist/`. Defaults to the folder the server starts in. |
+| `DATA_DIR` | The one folder where the server keeps everything: `classroom.db`, `backups/`, an optional `google-service-account.json`, an optional `extension-dist/` and `screenshots/` (teachers' screenshots of student screens). Defaults to the folder the server starts in. |
 | `BACKUPS`, `BACKUP_KEEP_DAYS` | Daily backups are on by default and kept 14 days. `BACKUPS=off` turns them off. |
 | `PORT` | The port to listen on (default 3000). |
 | `ADMIN_USERNAME`, `ADMIN_PASSWORD`, `ADMIN_NAME` | Optional: create the first admin (an email address, a password and a name) without the wizard. |

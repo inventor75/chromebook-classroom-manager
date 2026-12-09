@@ -16,7 +16,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Classroom Manager</title>
   <script src="/theme.js?v=8"></script>
-  <link rel="stylesheet" href="/app.css?v=10">
+  <link rel="stylesheet" href="/app.css?v=11">
 </head>
 <body>
   <!-- ===== Screen 1: sign-in ===== -->
@@ -316,6 +316,7 @@
             <div class="grouplabel">Records</div>
             <button type="button" data-sec="sec-activity"><span class="sdot none"></span>Activity log</button>
             <button type="button" data-sec="sec-chatlog"><span class="sdot none"></span>Message log</button>
+            <button type="button" data-sec="sec-shots"><span class="sdot none"></span>Screenshots</button>
             <div class="legend"><span><span class="sdot set"></span>set up</span><span><span class="sdot"></span>not set up</span></div>
           </div>
           <div>
@@ -562,6 +563,27 @@
               <div class="row" style="margin-top:.5rem"><button id="clmore" type="button" class="hidden small">Show older</button></div>
             </div>
 
+            <!-- Screenshots -->
+            <div id="sec-shots" class="setsec hidden">
+              <h2>Screenshots</h2>
+              <p class="muted">Pictures of a student's screen that a teacher saved with the Screenshot button in the zoomed-in view, with who took each one, when, in which class, on which page, and the teacher's note on why. Only admins can see this. Opening or downloading a picture, and deleting one, is written to the Activity log. The fingerprint (SHA-256) shows a picture has not been changed since it was taken.</p>
+              <div class="part">
+                <p class="muted">Delete screenshots automatically after <input id="shkeep" type="number" min="30" max="1825" style="width:5rem"> days <button id="shsave" type="button" class="small">Save</button> <span id="shmsg" class="muted"></span></p>
+              </div>
+              <div class="row">
+                <input id="shstudent" placeholder="Filter by student email" style="max-width:14rem">
+                <input id="shteacher" placeholder="Filter by teacher email" style="max-width:14rem">
+                <button id="shreload" type="button" class="small">Refresh</button>
+              </div>
+              <div class="scrollbox">
+                <table class="list">
+                  <thead><tr><th>When</th><th>Student</th><th>Taken by</th><th>Class</th><th>Page</th><th>Note</th><th></th></tr></thead>
+                  <tbody id="shlist"></tbody>
+                </table>
+              </div>
+              <div class="row" style="margin-top:.5rem"><button id="shmore" type="button" class="hidden small">Show older</button></div>
+            </div>
+
             <!-- Activity log -->
             <div id="sec-activity" class="setsec hidden">
               <h2>Activity log</h2>
@@ -741,6 +763,25 @@
     </main>
   </div>
 
+  <!-- ===== Screenshot note (after a teacher takes a screenshot) and the admin's picture viewer ===== -->
+  <div id="shotbox" class="hidden shotbox" role="dialog" aria-modal="true" aria-labelledby="shottitle">
+    <div class="card">
+      <h3 id="shottitle">Screenshot saved</h3>
+      <p id="shotwhat" class="muted"></p>
+      <img id="shotimg" alt="">
+      <label for="shotnote">Why did you take it? <span class="muted">(optional)</span></label>
+      <textarea id="shotnote" rows="3" maxlength="1000" placeholder="For example: trying to get around the block on a game site"></textarea>
+      <div class="row" style="justify-content:flex-end;margin:0"><span id="shoterr" class="err"></span><button id="shotskip" type="button" class="quiet">Skip</button><button id="shotsave" type="button" class="primary">Save note</button></div>
+    </div>
+  </div>
+  <div id="shotview" class="hidden shotbox" role="dialog" aria-modal="true">
+    <div class="card">
+      <div class="row" style="margin:0"><b id="shotvtitle" style="flex:1"></b><a id="shotvdl" class="small">Download</a><button id="shotvclose" type="button" class="quiet small">Close ✕</button></div>
+      <img id="shotvimg" alt="">
+      <dl id="shotvmeta" class="shotmeta"></dl>
+    </div>
+  </div>
+
   <!-- ===== Screen 4: zoomed student ===== -->
   <div id="zoom" class="hidden">
     <div class="zpanel">
@@ -755,7 +796,7 @@
         <div id="ztabs"></div>
         <div class="row" style="margin:.3rem 0 0"><button id="zclosetabs" class="small">Close all web tabs</button></div>
         <h3>Just this student</h3>
-        <div class="row" style="margin:0"><button id="zlock" class="primary small">Lock</button><button id="zmute" class="small">Mute</button><button id="zchat" class="small">Chat: on</button></div>
+        <div class="row" style="margin:0"><button id="zlock" class="primary small">Lock</button><button id="zmute" class="small">Mute</button><button id="zchat" class="small">Chat: on</button><button id="zshot" class="small" title="Saves this screen on the server with a record of who took it, and downloads a copy">Screenshot</button></div>
         <div class="row" style="margin:0"><input id="zurlin" placeholder="Open a page for them" style="flex:1"><button id="zopenbtn" class="small">Open</button></div>
         <div class="row" style="margin:0">
           <select id="zsound" aria-label="Sound"><option value="ding">Ding</option><option value="chime">Chime</option><option value="buzzer">Buzzer</option><option value="siren">Siren</option></select>
@@ -793,7 +834,7 @@
     <div id="reqbody"></div>
   </aside>
   <div id="toasts" aria-live="polite"></div>
-  <script src="/app.js?v=22"></script>
+  <script src="/app.js?v=23"></script>
   <script src="/filters.js?v=3"></script>
 </body>
 </html>

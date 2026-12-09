@@ -21,6 +21,8 @@
 //   Settings       /api/settings/server|extension|chromebooks|security|device-keys|screen|chat-log|concerning|
 //                  backups|student-key|google [admin]; GET /api/extension-config [public, asked by the extension]
 //   Records        GET /api/chat-log, /api/chat-archive/:name, /api/concerning [admin]; GET /api/activity [user]
+//   Screenshots    GET /api/screenshots, GET .../:id/image, DELETE .../:id, PUT /api/settings/screenshots [admin];
+//                  PUT /api/screenshots/:id/note [user, own screenshots only]
 //
 // Conventions:
 //   - Errors are { error: "message for the person" } with a 4xx code; the dashboard shows the message as-is.
@@ -64,6 +66,7 @@ import { canChangeRuleSet, cleanOptions, deleteRuleSet, getRuleSet, listRuleSets
 import { checkSecuritySettings, deviceIdOfKey, forgetDeviceKey, listDeviceKeys, revokeDeviceKey, saveSecuritySettings, securitySettings } from "./security.js";
 import { chatLogDays, listChatLog, saveChatLogDays } from "./chat.js";
 import { archiveInfo, archivePath } from "./archive.js";
+import { deleteScreenshot, getScreenshot, listScreenshots, saveScreenshotDays, screenshotDays, screenshotFile, setScreenshotNote } from "./screenshots.js";
 import { SCREEN_PRESETS, saveScreenSettings, screenSettings } from "./screen.js";
 import { SourceError, addSource, concerningSettings, deleteSource, listConcerning, listSources, refreshSource, saveConcerningSettings, sourceWords } from "./concerning.js";
 import { activityKeepDays, listActivity, logActivity } from "./activity.js";
@@ -744,6 +747,41 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
     saveChatLogDays((req.body as any)?.keepDays);
     logActivity({ actor: req.user!.email, action: "settings", target: "Message log", detail: `keep ${chatLogDays()} days` });
     return { keepDays: chatLogDays() };
+  });
+
+  // ---- screenshots of students' screens (screenshots.ts). Admins review them; a teacher may only write the note on
+  // their own. Every look at a picture is written to the activity log, because these are student records. ----
+  app.get("/api/screenshots", { preHandler: requireAdmin }, async (req) => {
+    const q = (req.query ?? {}) as any;
+    const s = (v: unknown) => (v ? String(v).slice(0, 100) : undefined);
+    return { keepDays: screenshotDays(), entries: listScreenshots({ limit: Number(q.limit) || 50, before: Number(q.before) || undefined, student: s(q.student), teacher: s(q.teacher) }) };
+  });
+  app.get("/api/screenshots/:id/image", { preHandler: requireAdmin }, async (req, reply) => {
+    const id = Number((req.params as any).id);
+    const rec = getScreenshot(id), file = screenshotFile(id);
+    if (!rec || !file) return reply.code(404).send({ error: "That screenshot is gone." });
+    const download = (req.query as any)?.download === "1";
+    logActivity({ actor: req.user!.email, action: "screenshot-view", classId: rec.classId, target: rec.student, detail: `#${id}${download ? " downloaded" : " viewed"}` });
+    const name = `${rec.student.split("@")[0].replace(/[^\w.-]/g, "_")}_${new Date(rec.takenAt).toISOString().slice(0, 16).replace(/[T:]/g, "-")}UTC_${id}.jpg`;
+    return reply.header("content-type", "image/jpeg").header("cache-control", "no-store")
+      .header("content-disposition", `${download ? "attachment" : "inline"}; filename="${name}"`).send(fs.createReadStream(file));
+  });
+  app.put("/api/screenshots/:id/note", { preHandler: requireUser }, async (req, reply) => {
+    const ok = setScreenshotNote(Number((req.params as any).id), { email: req.user!.email, admin: req.user!.role === "admin" }, String((req.body as any)?.note ?? ""));
+    if (!ok) return reply.code(404).send({ error: "That screenshot is gone, or it isn't yours." });
+    return { ok: true };
+  });
+  app.delete("/api/screenshots/:id", { preHandler: requireAdmin }, async (req, reply) => {
+    const gone = deleteScreenshot(Number((req.params as any).id));
+    if (!gone) return reply.code(404).send({ error: "That screenshot is gone." });
+    logActivity({ actor: req.user!.email, action: "screenshot-delete", classId: gone.classId, target: gone.student,
+      detail: `#${gone.id} taken by ${gone.teacher} on ${new Date(gone.takenAt).toISOString()} (sha256 ${gone.sha256})` });
+    return { ok: true };
+  });
+  app.put("/api/settings/screenshots", { preHandler: requireAdmin }, async (req) => {
+    saveScreenshotDays((req.body as any)?.keepDays);
+    logActivity({ actor: req.user!.email, action: "settings", target: "Screenshots", detail: `keep ${screenshotDays()} days` });
+    return { keepDays: screenshotDays() };
   });
 
   // ---- concerning content: settings and the log. Admins only; teachers never get these. ----

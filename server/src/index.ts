@@ -105,6 +105,7 @@ import { checkDeviceKey, deviceKeysOn, enrollDevice, enrollmentOpen, looksLikeDe
 import { endSession, pruneSessions, readHistory, recordNav, runningSessions, sessionRunning, touchSession } from "./history.js";
 import { concerningSettings, logConcerning, pruneConcerning, rulesForExtension, startSourceScheduler } from "./concerning.js";
 import { describeStudents, logActivity, startActivityPruning } from "./activity.js";
+import { pruneScreenshots, saveScreenshot } from "./screenshots.js";
 import {
   classDeviceIds,
   classIdsForDevice,
@@ -124,6 +125,7 @@ const sameKey = (a: unknown, b: string) => {
   return timingSafeEqual(x, createHash("sha256").update(b).digest());
 };
 const MAX_FRAME_CHARS = 600_000; // biggest screen picture (base64 data: URL) relayed to teachers; larger ones are dropped
+const SCREENSHOT_MAX_AGE_MS = 15_000; // the Screenshot button refuses a picture older than this (screen went stale)
 
 /** What a Chromebook is asked to capture: nothing, small thumbnails (class grid) or a big picture (zoomed-in view). */
 type MonitorMode = "off" | "thumb" | "full";
@@ -158,6 +160,9 @@ interface Student {
   historyKey: string; // whether this student's extension was last told to record history ("?" = not told yet)
   concernSeen: Map<string, number>; // term -> last time it was reported (stops repeats)
   chatTimes: number[]; // when this student last wrote to a teacher (rate limit)
+  // The last picture this Chromebook sent while zoomed in on ("full" mode). Kept in memory only, so a teacher's
+  // Screenshot button saves exactly what the Chromebook sent, not anything the dashboard could change.
+  lastFull?: { image: string; url: string; title: string; at: number };
   lowBattery: boolean;
   classesKey?: string; // the class names last sent to this Chromebook
   filterKey: string; // version of the school web filter last sent ("off" = filtering off, "?" = not told yet)
@@ -330,6 +335,7 @@ function recomputeMonitoring() {
     }
     if (mode !== s.monitor) {
       s.monitor = mode;
+      if (mode !== "full") s.lastFull = undefined;
       send(s.socket, { type: "monitor", mode, ...frameSettings() });
     }
   }
@@ -486,7 +492,7 @@ setInterval(() => {
   for (const [e, x] of timers) if (x.endsAt < Date.now() - 60_000) { timers.delete(e); gone = true; }
   if (gone) sendTimerStates();
 }, 60_000).unref();
-setInterval(() => { try { pruneConcerning(); pruneChatLog(); } catch { /* not important */ } }, 6 * 3600_000).unref();
+setInterval(() => { try { pruneConcerning(); pruneChatLog(); pruneScreenshots(); } catch { /* not important */ } }, 6 * 3600_000).unref();
 
 // ---------- Messages, timers and class names (student side) ----------
 
@@ -585,6 +591,7 @@ function safeUrl(raw: unknown): string | null {
  *   sound             play a sound                                    closeTabs  close tabs
  *   mute              mute/unmute audio                               history    pages visited this session
  *   unblockAnswer / unblockForward   answer a student's unblock request (see unblock.ts)
+ *   screenshot        save the zoomed student's screen with an audit record (see screenshots.ts)
  *   endClass          release everything this class set and forget its session data
  */
 function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
@@ -712,6 +719,24 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
       logActivity({ actor: t.user.email, action: "announce", classId: t.watchClassId ?? undefined, target: email, detail: off ? "chat turned off for this student" : "chat turned on for this student" });
     } else return;
     for (const [ts, tt] of teachers) sendChatOff(ts, tt);
+  } else if (m.type === "screenshot") {
+    // Saves the zoomed student's current screen with a record of who took it (screenshots.ts). Only the student this
+    // dashboard is zoomed in on, so the picture is the sharp one. The teacher's page downloads the copy sent back.
+    const email = typeof m.email === "string" ? normEmail(m.email) : "";
+    if (!t.watching.has(email) || t.focus !== email) return send(socket, { type: "error", error: "Open that student's screen first." });
+    let shot: Student["lastFull"];
+    for (const st of students.values()) if (st.email === email && st.lastFull && (!shot || st.lastFull.at > shot.at)) shot = st.lastFull;
+    if (!shot || Date.now() - shot.at > SCREENSHOT_MAX_AGE_MS)
+      return send(socket, { type: "error", error: "There is no current picture of that screen yet. Wait a moment and try again." });
+    try {
+      const rec = saveScreenshot({ dataUrl: shot.image, teacher: t.user.email, student: email, classId: t.watchClassId,
+        className: t.watchClassId === null ? "" : classLabel(t.watchClassId), url: shot.url, title: shot.title });
+      send(socket, { type: "screenshot", id: rec.id, email, image: shot.image, takenAt: rec.takenAt, url: rec.url });
+      logActivity({ actor: t.user.email, action: "screenshot", classId: t.watchClassId ?? undefined, target: email, detail: `#${rec.id} ${rec.url}` });
+    } catch (err) {
+      console.error("screenshot save failed", err);
+      send(socket, { type: "error", error: "The screenshot could not be saved on the server." });
+    }
   } else if (m.type === "chatHistory") {
     const email = typeof m.email === "string" ? normEmail(m.email) : "";
     if (t.watching.has(email)) send(socket, { type: "chatHistory", email, msgs: getChat(email) });
@@ -1488,7 +1513,8 @@ app.get("/ws/student", { websocket: true }, (socket, req) => {
       tabs: cleanTabs(m.tabs), // every open tab (extension 0.7.0+); undefined from older extensions
       ts: Date.now(),
     };
-    // Relay only; frames are never stored.
+    // Relayed, never stored. The latest sharp picture is kept in memory for the Screenshot button (screenshots.ts).
+    if (image && student.monitor === "full") student.lastFull = { image, url: out.url, title: out.title, at: out.ts };
     for (const [ts, t] of teachers) if (t.watching.has(student.email)) send(ts, out);
   });
 

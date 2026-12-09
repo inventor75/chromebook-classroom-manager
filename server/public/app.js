@@ -181,6 +181,7 @@ function connectWs() {
     else if (m.type === "flag") { flagged.set(m.email, m.at); addFlag(m); updateTiles(); }
     else if (m.type === "timerState") { timerEnds = m.endsAt || 0; timerLabel = m.label || ""; showTimer(); }
     else if (m.type === "chat") onChat(m);
+    else if (m.type === "screenshot") onScreenshot(m);
     else if (m.type === "chatHistory") { chats.set(m.email, m.msgs); if (m.email === zoomEmail) renderChat(); }
     else if (m.type === "chatOff") { chatOffClasses = new Set(m.classes); chatOffStudents = new Set(m.students); updateChatButtons(); }
     else if (m.type === "chatAwaiting") { chatUnread = new Set(m.emails); updateTiles(); }
@@ -949,12 +950,46 @@ $("zsoundstop").onclick = () => just("sound", { stop: true });
 $("zmsg").addEventListener("keydown", (e) => { if (e.key === "Enter") $("zmsgbtn").click(); });
 $("zopenbtn").onclick = () => { const url = $("zurlin").value.trim(); if (!url) return; just("openUrl", { url }); $("zurlin").value = ""; };
 $("zurlin").addEventListener("keydown", (e) => { if (e.key === "Enter") $("zopenbtn").click(); });
+// ---- Screenshot button (server/src/screenshots.ts). The server saves the picture it last got from the Chromebook,
+// with who/when/what, and sends it back as {type:"screenshot", id, email, image, takenAt, url}; this page downloads
+// that same picture and asks for an optional note on why.
+let shotId = null;
+$("zshot").onclick = () => {
+  if (!zoomEmail) return;
+  $("zshot").disabled = true; setTimeout(() => ($("zshot").disabled = false), 2000);
+  wsSend({ type: "screenshot", email: zoomEmail });
+};
+const shotFileName = (email, at, id) => {
+  const d = new Date(at), p2 = (n) => String(n).padStart(2, "0");
+  return `${shortName(email).replace(/[^\w.-]/g, "_")}_${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}_${p2(d.getHours())}-${p2(d.getMinutes())}_${id}.jpg`;
+};
+function onScreenshot(m) {
+  const a = el("a", { href: m.image, download: shotFileName(m.email, m.takenAt, m.id) });
+  document.body.append(a); a.click(); a.remove();
+  shotId = m.id;
+  $("shotwhat").textContent = `${m.email} at ${new Date(m.takenAt).toLocaleString()}${m.url ? " on " + m.url : ""}. A copy was downloaded to this computer, and one is saved on the server.`;
+  $("shotimg").src = m.image;
+  $("shotnote").value = ""; $("shoterr").textContent = "";
+  $("shotbox").classList.remove("hidden");
+  $("shotnote").focus();
+}
+const closeShotBox = () => { $("shotbox").classList.add("hidden"); $("shotimg").removeAttribute("src"); shotId = null; };
+$("shotskip").onclick = closeShotBox;
+$("shotsave").onclick = async () => {
+  const note = $("shotnote").value.trim();
+  if (!note) return closeShotBox();
+  try { await api("PUT", `/api/screenshots/${shotId}/note`, { note }); closeShotBox(); }
+  catch (err) { $("shoterr").textContent = err.message; }
+};
+$("shotbox").onclick = (e) => { if (e.target === $("shotbox")) $("shotnote").focus(); }; // a stray click outside doesn't lose the note
 $("zclosetabs").onclick = () => {
   if (confirm(`Close every web tab on ${zoomEmail}'s Chromebook? Unsaved work in those tabs may be lost.`)) just("closeTabs", {});
 };
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
-  if (codeView) closeCodeView();
+  if (!$("shotview").classList.contains("hidden")) $("shotvclose").click();
+  else if (!$("shotbox").classList.contains("hidden")) $("shotskip").click();
+  else if (codeView) closeCodeView();
   else if (zoomEmail) closeZoom();
 });
 
@@ -1464,7 +1499,7 @@ $("newteacher").onsubmit = async (e) => {
 // A left menu with one section on the right. Each section with settings has its own Save; leaving a section with
 // unsaved changes asks first. A dot in the menu shows whether that part is set up.
 let section = "sec-school", dirty = false;
-const SECTIONS = ["sec-school", "sec-server", "extsection", "sec-google", "sec-directory", "sec-security", "sec-screen", "sec-concerning", "sec-backups", "sec-activity", "sec-chatlog"];
+const SECTIONS = ["sec-school", "sec-server", "extsection", "sec-google", "sec-directory", "sec-security", "sec-screen", "sec-concerning", "sec-backups", "sec-activity", "sec-chatlog", "sec-shots"];
 const leaveOk = () => !dirty || confirm("You have unsaved changes in this section. Leave without saving?");
 // Shows one settings section (ids in SECTIONS, matching the section ids in index.html) and runs its loader from the
 // table below, so every section always shows fresh values from the server. force skips the unsaved-changes question.
@@ -1475,7 +1510,7 @@ function showSection(id, force) {
   for (const b of document.querySelectorAll("#setnav button")) b.classList.toggle("on", b.dataset.sec === id);
   const load = { "sec-school": loadServerSettings, "sec-server": loadServerSettings, extsection: loadChromebooks, "sec-google": loadGoogleSettings,
     "sec-directory": loadDirSettings, "sec-security": loadSecurity, "sec-screen": loadScreen, "sec-concerning": loadConcerningSettings, "sec-backups": loadBackups,
-    "sec-activity": () => loadActivity(false), "sec-chatlog": () => loadChatLog(false) }[id];
+    "sec-activity": () => loadActivity(false), "sec-chatlog": () => loadChatLog(false), "sec-shots": () => loadShots(false) }[id];
   if (load) load().catch(showErr);
 }
 for (const b of document.querySelectorAll("#setnav button")) b.onclick = () => showSection(b.dataset.sec);
@@ -1898,9 +1933,9 @@ $("bknow").onclick = async () => {
 
 // ---- Activity log ----
 const ACT_KINDS = {
-  class: "lock,unlock,mute,unmute,rules,rules-off,ruleset-save,ruleset-delete,open-url,announce,close-tabs,end-class",
+  class: "lock,unlock,mute,unmute,rules,rules-off,ruleset-save,ruleset-delete,open-url,announce,close-tabs,end-class,screenshot",
   blocked: "blocked-site",
-  admin: "class-create,class-edit,class-delete,join-code,joined,device-remove,device-rename,user-create,user-remove,user-role,user-password,user-google,settings",
+  admin: "class-create,class-edit,class-delete,join-code,joined,device-remove,device-rename,user-create,user-remove,user-role,user-password,user-google,settings,screenshot-view,screenshot-delete",
 };
 const ACT_WORDS = {
   lock: "Locked screens", unlock: "Unlocked screens", rules: "Started a mode", "rules-off": "Stopped a mode", mute: "Muted audio", unmute: "Unmuted audio", "ruleset-save": "Saved a mode", "ruleset-delete": "Deleted a mode",
@@ -1909,7 +1944,7 @@ const ACT_WORDS = {
   "class-delete": "Deleted a class", "join-code": "Put up a join code", joined: "Joined with a code",
   "device-remove": "Removed a Chromebook", "device-rename": "Renamed a Chromebook", "user-create": "Added an account", "user-remove": "Removed an account",
   "user-role": "Changed a role", "user-password": "Set a password", "user-google": "Changed a Google link",
-  settings: "Changed settings",
+  settings: "Changed settings", screenshot: "Took a screenshot", "screenshot-view": "Looked at a screenshot", "screenshot-delete": "Deleted a screenshot",
 };
 let actOldest = null;
 // The activity log (GET /api/activity, server/src/activity.ts), 100 rows at a time; more = load the next older 100.
@@ -1977,6 +2012,59 @@ $("clmore").onclick = () => loadChatLog(true).catch(showErr);
 $("clstudent").addEventListener("keydown", (e) => { if (e.key === "Enter") loadChatLog(false).catch(showErr); });
 $("clsave").onclick = async () => {
   try { await api("PUT", "/api/settings/chat-log", { keepDays: Number($("clkeep").value) }); saved("clmsg"); } catch (err) { failed("clmsg", err); }
+};
+
+// ---- Screenshots (admins only): GET /api/screenshots, server/src/screenshots.ts ----
+// The list has no pictures in it on purpose: opening one (View) is a separate request that the server logs.
+let shOldest = 0;
+async function loadShots(more) {
+  const qs = new URLSearchParams({ limit: 50 });
+  if ($("shstudent").value.trim()) qs.set("student", $("shstudent").value.trim());
+  if ($("shteacher").value.trim()) qs.set("teacher", $("shteacher").value.trim());
+  if (more && shOldest) qs.set("before", shOldest);
+  const r = await api("GET", "/api/screenshots?" + qs);
+  if (!more) $("shkeep").value = r.keepDays;
+  const rows = r.entries.map((s) => el("tr", {},
+    el("td", { textContent: new Date(s.takenAt).toLocaleString(), style: "white-space:nowrap" }),
+    el("td", { textContent: s.student }),
+    el("td", { textContent: s.teacher }),
+    el("td", { textContent: s.className }),
+    el("td", { textContent: s.title || s.url, title: s.url, style: "max-width:16rem;overflow-wrap:anywhere" }),
+    el("td", { textContent: s.note, className: s.note ? "" : "muted" }, s.note ? null : "(no note)"),
+    el("td", { style: "white-space:nowrap" },
+      el("button", { type: "button", className: "small", textContent: "View", onclick: () => viewShot(s) }), " ",
+      el("button", { type: "button", className: "small quiet", textContent: "Delete", onclick: () => deleteShot(s) }))));
+  if (more) $("shlist").append(...rows);
+  else {
+    $("shlist").replaceChildren(...rows);
+    if (!rows.length) $("shlist").append(el("tr", {}, el("td", { colSpan: 7, className: "muted", textContent: "No screenshots." })));
+  }
+  if (r.entries.length) shOldest = r.entries[r.entries.length - 1].id;
+  $("shmore").classList.toggle("hidden", r.entries.length < 50);
+}
+function viewShot(s) {
+  $("shotvtitle").textContent = `${s.student}, ${new Date(s.takenAt).toLocaleString()}`;
+  $("shotvimg").src = `/api/screenshots/${s.id}/image`;
+  $("shotvdl").href = `/api/screenshots/${s.id}/image?download=1`;
+  const row = (k, v) => [el("dt", { textContent: k }), el("dd", { textContent: v || "—" })];
+  $("shotvmeta").replaceChildren(
+    ...row("Student", s.student), ...row("Taken by", s.teacher), ...row("When", new Date(s.takenAt).toLocaleString()),
+    ...row("Class", s.className), ...row("Page", s.title ? `${s.title} (${s.url})` : s.url),
+    ...row("Note", s.note ? `${s.note}${s.noteBy && s.noteBy !== s.teacher ? ` (by ${s.noteBy})` : ""}` : ""),
+    ...row("Fingerprint", `SHA-256 ${s.sha256}`), ...row("Record", `#${s.id}, ${Math.round(s.bytes / 1024)} KB`));
+  $("shotview").classList.remove("hidden");
+}
+$("shotvclose").onclick = () => { $("shotview").classList.add("hidden"); $("shotvimg").removeAttribute("src"); };
+$("shotview").onclick = (e) => { if (e.target === $("shotview")) $("shotvclose").click(); };
+async function deleteShot(s) {
+  if (!confirm(`Delete the screenshot of ${s.student} from ${new Date(s.takenAt).toLocaleString()}? This can't be undone. The deletion is recorded in the Activity log.`)) return;
+  try { await api("DELETE", `/api/screenshots/${s.id}`); await loadShots(false); } catch (err) { showErr(err); }
+}
+$("shreload").onclick = () => loadShots(false).catch(showErr);
+$("shmore").onclick = () => loadShots(true).catch(showErr);
+for (const id of ["shstudent", "shteacher"]) $(id).addEventListener("keydown", (e) => { if (e.key === "Enter") loadShots(false).catch(showErr); });
+$("shsave").onclick = async () => {
+  try { await api("PUT", "/api/settings/screenshots", { keepDays: Number($("shkeep").value) }); saved("shmsg"); } catch (err) { failed("shmsg", err); }
 };
 
 // ---------- first-run setup wizard ----------

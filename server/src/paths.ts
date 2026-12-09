@@ -15,6 +15,7 @@ import { fileURLToPath } from "node:url";
 //   <DATA_DIR>/backups/                     nightly database backups (see backup.ts)
 //   <DATA_DIR>/google-service-account.json  optional key for the Google directory sync
 //   <DATA_DIR>/extension-dist/              optional self-hosted extension files, served at /ext/
+//   <DATA_DIR>/screenshots/                 screenshots teachers took of a student's screen (screenshots.ts)
 //
 // DATA_DIR defaults to the folder the server is started from. Older installs that set DB_PATH or
 // GOOGLE_SERVICE_ACCOUNT_FILE keep working: those settings still win.
@@ -25,6 +26,9 @@ export const dataDir = () => path.resolve(process.env.DATA_DIR || ".");
 
 /** The database file, or ":memory:" in tests. */
 export const dbFile = () => process.env.DB_PATH || path.join(dataDir(), "classroom.db");
+
+/** Saved screenshots of students' screens, one folder per month (screenshots.ts). */
+export const screenshotDir = () => process.env.SCREENSHOT_DIR || path.join(dataDir(), "screenshots");
 
 export const backupDir = () => process.env.BACKUP_DIR || path.join(dataDir(), "backups");
 
