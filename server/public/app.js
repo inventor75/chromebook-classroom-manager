@@ -393,7 +393,7 @@ function updateRulesUi() {
 // {type:"sent"}: how many online Chromebooks got the last command, and how many were skipped because their extension
 // is too old for it (see server/src/protocol.ts).
 function showSent(m) {
-  const verb = { openUrl: "Opened on", announce: "Message shown on", closeTabs: "Closed tabs on", mute: "Muted", unmute: "Unmuted", sound: "Played a sound on", soundStop: "Stopped the sound on", timer: "Timer started on", timerStop: "Timer stopped on" }[m.what] || "Sent to";
+  const verb = { openUrl: "Opened on", announce: "Message shown on", closeTabs: "Closed tabs on", focusTab: "Switched tab on", mute: "Muted", unmute: "Unmuted", sound: "Played a sound on", soundStop: "Stopped the sound on", timer: "Timer started on", timerStop: "Timer stopped on" }[m.what] || "Sent to";
   let text = `${verb} ${plural(m.count, "online Chromebook")}.`;
   if (m.old) text += ` ${plural(m.old, "Chromebook")} skipped: the extension there needs to update first.`;
   $("livestatus").textContent = text;
@@ -878,7 +878,8 @@ function onChat(m) {
 }
 
 // ---------- screen 4: zoomed student ----------
-// The zoomed student's open tabs, each with a close button. Redrawn only when the list changes, so a button
+// The zoomed student's open tabs, each with a "go to this tab" button (brings it to the front on the Chromebook;
+// not shown on the tab they are already on) and a close button. Redrawn only when the list changes, so a button
 // doesn't move under the mouse.
 function renderZoomTabs() {
   const f = frames.get(zoomEmail);
@@ -901,9 +902,15 @@ function renderZoomTabs() {
           wsSend({ type: "closeTabs", classId: watching.id, students: [zoomEmail], tabIds: [tab.id], titles: [tab.title || host] });
         } })
       : "";
+    const go = /^https?:/.test(tab.url) && !tab.active
+      ? el("button", { className: "ghost small", textContent: "Go here", title: "Switch the student to this tab", onclick: () => {
+          showErr();
+          wsSend({ type: "focusTab", classId: watching.id, students: [zoomEmail], tabId: tab.id, title: tab.title || host });
+        } })
+      : "";
     return el("div", { className: "tabrow" + (tab.active ? " active" : "") },
       el("div", {}, el("b", { textContent: tab.title || host, title: tab.title }), el("span", { textContent: tab.url, title: tab.url })),
-      close);
+      go, close);
   }));
 }
 // The zoomed student's blocked tries this class (from the alerts list).
@@ -2015,12 +2022,12 @@ $("bknow").onclick = async () => {
 
 // ---- Activity log ----
 const ACT_KINDS = {
-  class: "lock,unlock,mute,unmute,rules,rules-off,ruleset-save,ruleset-delete,ruleset-share,open-url,announce,close-tabs,end-class,screenshot",
+  class: "lock,unlock,mute,unmute,rules,rules-off,ruleset-save,ruleset-delete,ruleset-share,open-url,announce,close-tabs,focus-tab,end-class,screenshot",
   blocked: "blocked-site",
   admin: "class-create,class-edit,class-delete,join-code,joined,device-remove,device-rename,user-create,user-remove,user-role,user-password,user-google,settings,screenshot-view,screenshot-delete",
 };
 const ACT_WORDS = {
-  lock: "Locked screens", unlock: "Unlocked screens", rules: "Started a mode", "rules-off": "Stopped a mode", mute: "Muted audio", unmute: "Unmuted audio", "ruleset-save": "Saved a mode", "ruleset-delete": "Deleted a mode", "ruleset-share": "Shared a mode",
+  lock: "Locked screens", unlock: "Unlocked screens", rules: "Started a mode", "rules-off": "Stopped a mode", mute: "Muted audio", unmute: "Unmuted audio", "ruleset-save": "Saved a mode", "ruleset-delete": "Deleted a mode", "ruleset-share": "Shared a mode", "focus-tab": "Sent back to a tab",
   "open-url": "Opened a page", announce: "Sent a message", sound: "Played a sound", timer: "Started a timer", "close-tabs": "Closed tabs", "end-class": "Ended class",
   "blocked-site": "Tried a blocked site", "unblock-allow": "Allowed a requested site", "unblock-deny": "Declined a requested site", "class-create": "Created a class", "class-edit": "Changed a class",
   "class-delete": "Deleted a class", "join-code": "Put up a join code", joined: "Joined with a code",

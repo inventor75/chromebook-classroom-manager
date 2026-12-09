@@ -212,6 +212,7 @@ const EXT_CLASSROOM_TOOLS = "0.7.0";
 const EXT_MODES = "0.9.0";
 const EXT_TIMER = "0.12.0"; // countdown timer shown on students' screens
 const EXT_SOUND = "0.12.0"; // sounds a teacher plays on a Chromebook, and students' replies to messages
+const EXT_FOCUS_TAB = "0.17.0"; // "go to this tab": bring one of the student's open tabs to the front
 /** Sounds a teacher can play on a Chromebook. Files live in public/sounds. */
 const SOUNDS: Record<string, string> = { ding: "Ding", chime: "Chime", buzzer: "Buzzer", siren: "Siren" };
 /** Extension version with page history, concerning-content checks, device keys and verified sign-in. */
@@ -589,6 +590,7 @@ function safeUrl(raw: unknown): string | null {
  *   openUrl           open a page on students' Chromebooks            announce   pop-up message
  *   chat / chatHistory one-to-one messages with a student             timer      countdown on screens
  *   sound             play a sound                                    closeTabs  close tabs
+ *   focusTab          bring one of a student's open tabs to the front (the tab list in the zoomed view)
  *   mute              mute/unmute audio                               history    pages visited this session
  *   unblockAnswer / unblockForward   answer a student's unblock request (see unblock.ts)
  *   screenshot        save the zoomed student's screen with an audit record (see screenshots.ts)
@@ -789,6 +791,16 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
     const titles = Array.isArray(m.titles) ? m.titles.map((x: unknown) => String(x).slice(0, 80)).slice(0, 5).join(", ") : "";
     logActivity({ actor: t.user.email, action: "close-tabs", classId: tg.classId, target: describeStudents(tg.only),
       detail: tabIds ? `${tabIds.length} tab(s)${titles ? ": " + titles : ""}` : "all web tabs" });
+  } else if (m.type === "focusTab") {
+    // Send one student back to one of their open tabs ({students: [email], tabId}).
+    const tg = targets(socket, t, m);
+    if (!tg) return;
+    if (!tg.only || tg.only.length !== 1 || !Number.isInteger(m.tabId) || m.tabId < 0)
+      return send(socket, { type: "error", error: "pick a tab on one student" });
+    const r = sendToStudents(tg.members, { type: "focusTab", tabId: m.tabId }, EXT_FOCUS_TAB);
+    send(socket, { type: "sent", what: "focusTab", ...r });
+    logActivity({ actor: t.user.email, action: "focus-tab", classId: tg.classId, target: describeStudents(tg.only),
+      detail: String(m.title ?? "").slice(0, 120) });
   } else if (m.type === "mute") {
     // Silence (or restore) audio on every web tab of the chosen students.
     const tg = targets(socket, t, m);

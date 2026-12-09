@@ -262,6 +262,7 @@ function handleCommand(msg) {
   else if (msg.type === "unblockDecision") onUnblockDecision(msg);
   else if (msg.type === "announce") showAnnouncement(msg);
   else if (msg.type === "closeTabs") closeTabs(msg.tabIds);
+  else if (msg.type === "focusTab") focusTab(msg.tabId);
   else if (msg.type === "mute") setMute(msg);
   else if (msg.type === "sound") playSound(msg);
   else if (msg.type === "timer") setTimer(msg);
@@ -766,6 +767,17 @@ async function closeTabs(tabIds) {
     }
   }
   await chrome.tabs.remove([...gone]).catch(() => {});
+}
+
+// ---------- send the student back to one tab ----------
+// The teacher picked one of the student's open tabs (from the tab list in the zoomed view): bring it to the front and
+// focus its window. Only web pages; a locked screen stays locked.
+async function focusTab(tabId) {
+  if (lockState || !Number.isInteger(tabId)) return;
+  const tab = await chrome.tabs.get(tabId).catch(() => null);
+  if (!tab || !/^https?:/.test(tab.url || tab.pendingUrl || "")) return;
+  await chrome.tabs.update(tab.id, { active: true }).catch(() => {});
+  chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
 }
 
 // ---------- push a URL ----------

@@ -39,6 +39,7 @@ export type ActivityAction =
   | "sound"
   | "timer"
   | "close-tabs"
+  | "focus-tab"
   | "end-class"
   | "unblock-allow"
   | "unblock-deny"
