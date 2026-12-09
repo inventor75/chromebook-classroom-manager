@@ -238,6 +238,7 @@ function handleCommand(msg) {
     reportFilterApplied();
     flushFilterOutbox();
     flushChecks();
+    requestChatHistory();
   }
   else if (msg.type === "enrolled") chrome.storage.local.set({ deviceKey: String(msg.key).slice(0, 80) }); // this Chromebook's own key
   else if (msg.type === "history") setHistory(msg.on === true);
@@ -269,6 +270,35 @@ function handleCommand(msg) {
   else if (msg.type === "classes") setClassNames(msg.names);
   else if (msg.type === "joinResult") pendingJoins.get(msg.id)?.(msg), pendingJoins.delete(msg.id);
   else if (msg.type === "chatResult") pendingChats.get(msg.id)?.(msg), pendingChats.delete(msg.id);
+  else if (msg.type === "chatMsg") addChatMsg(msg.msg);
+  else if (msg.type === "chatHistory") setChatHistory(msg.msgs);
+  else if (msg.type === "chatReset") requestChatHistory();
+}
+
+// ---------- the student's conversation with their teacher(s) ----------
+// The server keeps the live conversation for the current class only (it is gone once the class ends). Each new message,
+// from either side, arrives as {type:"chatMsg"}; {type:"chatHistory"} brings the whole conversation (asked for on
+// connect, when a class ends, and whenever the pop-up or message window opens). Kept in chrome.storage.session "chat",
+// which popup.js and announce.js draw as speech bubbles (chatview.js).
+let chatChain = Promise.resolve();
+const cleanChatMsg = (m) => ({ from: m?.from === "teacher" ? "teacher" : "student", text: String(m?.text ?? "").slice(0, 500),
+  by: String(m?.by ?? "").slice(0, 100), at: Number(m?.at) || Date.now() });
+function addChatMsg(m) {
+  chatChain = chatChain.then(async () => {
+    const { chat } = await chrome.storage.session.get("chat");
+    const list = Array.isArray(chat) ? chat : [];
+    const c = cleanChatMsg(m);
+    if (!c.text || list.some((x) => x.at === c.at && x.from === c.from && x.text === c.text)) return;
+    list.push(c);
+    await chrome.storage.session.set({ chat: list.slice(-100) });
+  }).catch(() => {});
+}
+function setChatHistory(msgs) {
+  const list = (Array.isArray(msgs) ? msgs : []).map(cleanChatMsg).filter((m) => m.text).slice(-100);
+  chatChain = chatChain.then(() => chrome.storage.session.set({ chat: list })).catch(() => {});
+}
+function requestChatHistory() {
+  if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: "chatHistory" }));
 }
 
 // ---------- join a class with a code (typed in the toolbar popup) ----------
@@ -747,7 +777,7 @@ async function showAnnouncementNow(msg) {
   const wins = await chrome.windows.getAll({ populate: true });
   const open = wins.find((w) => w.tabs?.some((t) => (t.url || t.pendingUrl || "").startsWith(ANNOUNCE_URL)));
   if (open) return chrome.windows.update(open.id, { focused: true, drawAttention: true }).catch(() => {});
-  await chrome.windows.create({ url: ANNOUNCE_URL, type: "popup", width: 520, height: 400, focused: true }).catch(() => {});
+  await chrome.windows.create({ url: ANNOUNCE_URL, type: "popup", width: 480, height: 560, focused: true }).catch(() => {});
 }
 
 // ---------- close tabs ----------
@@ -984,6 +1014,11 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       sendChat(msg.text).then(sendResponse);
       return true;
     }
+  }
+  // The pop-up or the message window opened: bring the conversation up to date.
+  else if (msg.type === "chatRefresh" && sender.id === chrome.runtime.id) {
+    requestChatHistory();
+    sendResponse({ ok: true });
   }
   // A student's reply to a teacher's message ("Got it", "I need help", or a short typed reply): passed on to the server.
   else if (msg.type === "reply" && sender.id === chrome.runtime.id) {

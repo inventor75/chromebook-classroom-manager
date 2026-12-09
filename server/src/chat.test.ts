@@ -10,30 +10,46 @@ import * as nodepath from "node:path";
 process.env.DB_PATH = ":memory:";
 process.env.MESSAGE_ARCHIVE_DIR = nodefs.mkdtempSync(nodepath.join(nodeos.tmpdir(), "arch0-")); // tests never write into the project folder
 await import("./db.js");
-const { addChat, allowStudentChat, awaitingReply, chatLogDays, cleanChatText, clearChat, getChat, listChatLog, logChat, pruneChat, pruneChatLog, saveChatLogDays } = await import("./chat.js");
+const { addChat, allowStudentChat, awaitingReply, chatLogDays, cleanChatText, clearChat, getChat, lastChatClass, listChatLog, logChat, pruneChat, pruneChatLog, saveChatLogDays, studentChat } = await import("./chat.js");
 
 test("a thread keeps order and flags a student who is waiting for an answer", () => {
-  addChat("a@x", { from: "student", text: "help", by: "", at: 1 });
-  assert.deepEqual(awaitingReply(["a@x", "b@x"]), ["a@x"]);
-  addChat("a@x", { from: "teacher", text: "coming", by: "Ms T", at: 2 });
-  assert.deepEqual(awaitingReply(["a@x"]), []); // answered
-  assert.deepEqual(getChat("a@x").map((m) => m.text), ["help", "coming"]);
+  addChat(1, "a@x", { from: "student", text: "help", by: "", at: 1 });
+  assert.deepEqual(awaitingReply(1, ["a@x", "b@x"]), ["a@x"]);
+  assert.deepEqual(awaitingReply(2, ["a@x"]), []); // another class doesn't see it
+  addChat(1, "a@x", { from: "teacher", text: "coming", by: "Ms T", at: 2 });
+  assert.deepEqual(awaitingReply(1, ["a@x"]), []); // answered
+  assert.deepEqual(getChat(1, "a@x").map((m) => m.text), ["help", "coming"]);
+});
+
+test("each class has its own conversation; the student sees all of theirs", () => {
+  addChat(10, "s@x", { from: "teacher", text: "period 1", by: "Ms A", at: 100 });
+  addChat(20, "s@x", { from: "teacher", text: "period 2", by: "Mr B", at: 200 });
+  addChat(10, "s@x", { from: "student", text: "ok A", by: "", at: 300 });
+  assert.deepEqual(getChat(10, "s@x").map((m) => m.text), ["period 1", "ok A"]);
+  assert.deepEqual(getChat(20, "s@x").map((m) => m.text), ["period 2"]);
+  assert.deepEqual(studentChat("s@x").map((m) => m.text), ["period 1", "period 2", "ok A"]);
+  assert.equal(lastChatClass("s@x"), 10);
+  clearChat(10); // End class in period 1
+  assert.deepEqual(getChat(10, "s@x"), []);
+  assert.deepEqual(studentChat("s@x").map((m) => m.text), ["period 2"]);
+  clearChat(20);
+  assert.equal(lastChatClass("s@x"), undefined);
 });
 
 test("clearing and pruning forget conversations", () => {
-  addChat("c@x", { from: "student", text: "hi", by: "", at: 1000 });
+  addChat(1, "c@x", { from: "student", text: "hi", by: "", at: 1000 });
   pruneChat(3600_000, 1000 + 1800_000);
-  assert.equal(getChat("c@x").length, 1); // not idle long enough
+  assert.equal(getChat(1, "c@x").length, 1); // not idle long enough
   pruneChat(3600_000, 1000 + 7200_000);
-  assert.equal(getChat("c@x").length, 0);
-  addChat("d@x", { from: "student", text: "hi", by: "", at: Date.now() });
-  clearChat(["d@x"]);
-  assert.equal(getChat("d@x").length, 0);
+  assert.equal(getChat(1, "c@x").length, 0);
+  addChat(3, "d@x", { from: "student", text: "hi", by: "", at: Date.now() });
+  clearChat(3);
+  assert.equal(getChat(3, "d@x").length, 0);
 });
 
 test("a thread is capped at 100 messages", () => {
-  for (let i = 0; i < 130; i++) addChat("e@x", { from: "student", text: String(i), by: "", at: i });
-  const t = getChat("e@x");
+  for (let i = 0; i < 130; i++) addChat(1, "e@x", { from: "student", text: String(i), by: "", at: i });
+  const t = getChat(1, "e@x");
   assert.equal(t.length, 100);
   assert.equal(t[0].text, "30");
 });

@@ -92,7 +92,7 @@ import { checkHost, compileFor, logFilterEvent, pruneFilterEvents, recordSearch,
 import { startDirectoryScheduler } from "./directory.js";
 import { getConfig } from "./config.js";
 import { screenForExtension } from "./screen.js";
-import { addChat, allowStudentChat, awaitingReply, chatOff, cleanChatText, clearChat, getChat, logChat, pruneChat, pruneChatLog, setChatOff, studentChatBlocked } from "./chat.js";
+import { addChat, allowStudentChat, awaitingReply, chatOff, cleanChatText, clearChat, getChat, lastChatClass, logChat, pruneChat, pruneChatLog, setChatOff, studentChat, studentChatBlocked, type ChatMsg } from "./chat.js";
 import { bootstrapLocalAdmin } from "./accounts.js";
 import { recordSeenStudent } from "./students.js";
 import { ensureStudentKey, studentKey } from "./secrets.js";
@@ -486,7 +486,9 @@ setInterval(pruneLocks, 15_000);
 // to the admins when their class has ended, drop old chats and finished timers.
 setInterval(() => {
   const watched = [...teachers.values()].flatMap((t) => (t.watchClassId === null ? [] : [t.watchClassId]));
-  if (pruneSessions(watched).length) recomputeHistory();
+  const ended = pruneSessions(watched);
+  if (ended.length) recomputeHistory();
+  for (const id of ended) clearChat(id); // a class that went idle takes its conversations with it
   endedRequests();
   pruneChat();
   let gone = false;
@@ -508,12 +510,33 @@ function onStudentChat(s: Student, m: any) {
   if (!classIdsFor(s).length) return answer({ ok: false, error: "You aren't in a class yet, so there is no teacher to send this to." });
   if (studentChatBlocked(s.email, classIdsFor(s))) return answer({ ok: false, error: "Your teacher has turned chat off for now." });
   if (!allowStudentChat(s.chatTimes)) return answer({ ok: false, error: "That's a lot of messages. Wait a minute and try again." });
-  const msg = addChat(s.email, { from: "student", text, by: "", at: Date.now() });
-  let delivered = 0;
+  // Which class conversation(s) this belongs to: the class each watching teacher has open. With nobody watching, the
+  // class the student was last talking in, else one of their classes that is in session, else their first class.
+  const mine = classIdsFor(s);
+  const watchers = [...teachers].filter(([, t]) => t.watching.has(s.email) && t.watchClassId !== null);
+  let classes = [...new Set(watchers.map(([, t]) => t.watchClassId as number))];
+  if (!classes.length) {
+    const last = lastChatClass(s.email);
+    classes = [last !== undefined && last !== null && mine.includes(last) ? last : (mine.find((id) => sessionRunning(id)) ?? mine[0])];
+  }
+  const msg: ChatMsg = { from: "student", text, by: "", at: Date.now() };
+  for (const id of classes) addChat(id, s.email, msg);
   const seenBy = new Set<string>(); // the teachers who had this student's class open and so received it
-  for (const [ts, t] of teachers) if (t.watching.has(s.email)) { send(ts, { type: "chat", email: s.email, msg }); delivered++; seenBy.add(t.user.email); }
-  logChat({ student: s.email, teacher: [...seenBy].join(", "), sender: "student", classId: classIdsFor(s)[0] ?? null, text });
-  answer({ ok: true, delivered: delivered > 0 });
+  for (const [ts, t] of watchers) { send(ts, { type: "chat", email: s.email, msg }); seenBy.add(t.user.email); }
+  logChat({ student: s.email, teacher: [...seenBy].join(", "), sender: "student", classId: classes[0] ?? null, text });
+  pushStudentChat(s.email, msg);
+  answer({ ok: true, delivered: watchers.length > 0 });
+}
+
+/** Shows a new chat message on every Chromebook this student is signed in to (the pop-up and message window draw it
+ *  as a bubble). Older extensions ignore the message. */
+function pushStudentChat(email: string, msg: ChatMsg) {
+  for (const st of students.values()) if (st.email === email) send(st.socket, { type: "chatMsg", msg });
+}
+/** A class ended: its conversations are gone, so open chat windows on those Chromebooks reload theirs. */
+function resetStudentChats(emails: Iterable<string>) {
+  const set = new Set(emails);
+  for (const st of students.values()) if (set.has(st.email)) send(st.socket, { type: "chatReset" });
 }
 
 /** Countdown timers a teacher started: student email -> when it ends. Kept in memory (a restart forgets them). */
@@ -614,7 +637,7 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
       t.watchClassId = Number(m.classId);
       t.watching = new Set(list);
       t.focus = null;
-      send(socket, { type: "chatAwaiting", emails: awaitingReply(list) });
+      send(socket, { type: "chatAwaiting", emails: awaitingReply(t.watchClassId, list) });
       sendChatOff(socket, t);
       sendTimerStates();
       openSession(t.watchClassId);
@@ -688,7 +711,8 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
     // Keep it in each student's chat so their reply has something to answer.
     for (const st of students.values()) {
       if (!tg.members.has(st.email) || !extAtLeast(st, EXT_CLASSROOM_TOOLS)) continue;
-      addChat(st.email, { from: "teacher", text, by: t.user.name ?? t.user.email, at: Date.now() });
+      const msg = addChat(tg.classId, st.email, { from: "teacher", text, by: t.user.name ?? t.user.email, at: Date.now() });
+      send(st.socket, { type: "chatMsg", msg });
       logChat({ student: st.email, teacher: t.user.email, sender: "teacher", classId: tg.classId, text, kind: "announcement" }); // required record of what students were told
     }
     send(socket, { type: "sent", what: "announce", ...r });
@@ -702,9 +726,11 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
     const by = t.user.name ?? t.user.email;
     const r = sendToStudents(new Set([email]), { type: "announce", message: text, by, className: t.watchClassId === null ? "" : classLabel(t.watchClassId) }, EXT_CLASSROOM_TOOLS);
     if (!r.count) return send(socket, { type: "error", error: r.old ? "That Chromebook's extension needs to update before it can get messages." : "That student is offline." });
-    const msg = addChat(email, { from: "teacher", text, by, at: Date.now() });
+    const msg = addChat(t.watchClassId, email, { from: "teacher", text, by, at: Date.now() });
     logChat({ student: email, teacher: t.user.email, sender: "teacher", classId: t.watchClassId, text });
-    for (const [ts, tt] of teachers) if (tt.watching.has(email)) send(ts, { type: "chat", email, msg });
+    // Only teachers looking at this same class see it (a co-teacher, or this teacher in another tab).
+    for (const [ts, tt] of teachers) if (tt.watching.has(email) && tt.watchClassId === t.watchClassId) send(ts, { type: "chat", email, msg });
+    pushStudentChat(email, msg);
     logActivity({ actor: t.user.email, action: "announce", classId: t.watchClassId ?? undefined, target: email, detail: text });
   } else if (m.type === "chatControl") {
     // Turns student chat off/on for a whole class or one student (teachers of that class, and admins).
@@ -741,7 +767,7 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
     }
   } else if (m.type === "chatHistory") {
     const email = typeof m.email === "string" ? normEmail(m.email) : "";
-    if (t.watching.has(email)) send(socket, { type: "chatHistory", email, msgs: getChat(email) });
+    if (t.watching.has(email)) send(socket, { type: "chatHistory", email, msgs: getChat(t.watchClassId, email) });
   } else if (m.type === "timer") {
     // A countdown that appears in a corner of the students' screens. Stop removes it.
     const tg = targets(socket, t, m);
@@ -839,7 +865,8 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
     approvals.delete(id); // sites the teacher opened for the lesson
     sendToStudents(new Set(classMembers(t.user, id) ?? []), { type: "mute", muted: false }, EXT_MODES);
     endSession(id); // forget this class's browsing history
-    clearChat(classMembers(t.user, id) ?? []); // and its chats
+    clearChat(id); // and its chats
+    resetStudentChats(classMembers(t.user, id) ?? []);
     const ended = new Set(classMembers(t.user, id) ?? []);
     for (const e of ended) timers.delete(e);
     sendToStudents(ended, { type: "timer", stop: true }, EXT_TIMER); // and its timer
@@ -1511,6 +1538,7 @@ app.get("/ws/student", { websocket: true }, (socket, req) => {
     }
     if (m.type === "concerning") return onConcerning(student, m);
     if (m.type === "reply" || m.type === "chat") return onStudentChat(student, m);
+    if (m.type === "chatHistory") return send(student.socket, { type: "chatHistory", id: m.id, msgs: studentChat(student.email) });
     if (m.type !== "frame" || student.monitor === "off") return; // ignore frames nobody asked for
     const image =
       typeof m.image === "string" && m.image.length < MAX_FRAME_CHARS && m.image.startsWith("data:image/jpeg;base64,")

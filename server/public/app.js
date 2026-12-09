@@ -837,10 +837,10 @@ function updateChatButtons() {
     $("chatclassbtn").classList.toggle("off", off);
   }
   $("chatalertbtn").textContent = chatAlertsMuted ? "Unmute alerts" : "Mute alerts";
-  if (zoomEmail) $("zchat").textContent = "Chat: " + (chatOffStudents.has(zoomEmail) ? "off" : "on");
+  if (zoomEmail) $("zchaton").textContent = "Chat: " + (chatOffStudents.has(zoomEmail) ? "off" : "on");
 }
 $("chatclassbtn").onclick = () => { if (watching) wsSend({ type: "chatControl", scope: "class", classId: watching.id, off: !chatOffClasses.has(watching.id) }); };
-$("zchat").onclick = () => { if (zoomEmail) wsSend({ type: "chatControl", scope: "student", email: zoomEmail, off: !chatOffStudents.has(zoomEmail) }); };
+$("zchaton").onclick = () => { if (zoomEmail) wsSend({ type: "chatControl", scope: "student", email: zoomEmail, off: !chatOffStudents.has(zoomEmail) }); };
 $("chatalertbtn").onclick = () => {
   chatAlertsMuted = !chatAlertsMuted;
   localStorage.setItem("chatAlertsMuted", chatAlertsMuted ? "1" : "0");

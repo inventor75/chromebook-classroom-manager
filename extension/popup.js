@@ -85,8 +85,9 @@ $("chatform").onsubmit = async (e) => {
   try {
     const r = await chrome.runtime.sendMessage({ type: "chat", text });
     if (r && r.ok) {
+      // The message shows up as a bubble above; only say something when the teacher isn't looking right now.
       $("chatresult").className = "ok";
-      $("chatresult").textContent = r.delivered ? "Sent. Your teacher can see it now." : "Sent. Your teacher will see it when they open your class.";
+      $("chatresult").textContent = r.delivered ? "" : "Your teacher will see it when they open your class.";
       $("chattext").value = "";
     } else {
       $("chatresult").className = "err";
@@ -99,4 +100,5 @@ $("chatform").onsubmit = async (e) => {
     $("chatsend").disabled = false;
   }
 };
+showChat($("chatlog"), "No messages yet this class.");
 $("chattext").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("chatform").requestSubmit(); } });

@@ -1,11 +1,13 @@
-// Short text chats between a teacher and one student. The live conversation is kept in memory, per student, and forgotten
-// when the class ends (End class), after a few hours of quiet, or when the server restarts. Every message is ALSO written
-// to the message log (chat_log) that only admins can read and search. That log is pruned after the number of days set in
-// Settings (90 by default); the permanent text archive in archive.ts is never pruned.
+// Short text chats between a teacher and one student. The live conversation is kept in memory, one thread per CLASS and
+// student, so a teacher only ever sees what was said in the class they have open (never another class's or another
+// teacher's class's conversation). A thread is forgotten when its class ends (End class, or the class session going
+// idle), after a few hours of quiet, or when the server restarts. Every message is ALSO written to the message log
+// (chat_log) that only admins can read and search. That log is pruned after the number of days set in Settings (90 by
+// default); the permanent text archive in archive.ts is never pruned.
 //
-// Live side: index.ts (teacher {type:"chat"/"announce"}, student {type:"chat"/"reply"}, onStudentChat). Admin
-// side: routes.ts /api/chat-log and /api/chat-archive. Extension side: the toolbar pop-up (popup.js) and the
-// message window (announce.js).
+// Live side: index.ts (teacher {type:"chat"/"announce"}, student {type:"chat"/"reply"/"chatHistory"}, onStudentChat).
+// Admin side: routes.ts /api/chat-log and /api/chat-archive. Extension side: the toolbar pop-up (popup.js) and the
+// message window (announce.js), which both show the student's conversation as bubbles.
 import { db } from "./db.js";
 import { getSetting, setSetting } from "./config.js";
 import { archiveMessage } from "./archive.js";
@@ -17,34 +19,55 @@ export interface ChatMsg {
 }
 
 const MAX_PER_STUDENT = 100;
-const threads = new Map<string, ChatMsg[]>(); // student email -> messages, oldest first
+type ClassKey = number | null; // null: a teacher with no class open (rare)
+const keyOf = (classId: ClassKey, email: string) => `${classId ?? "-"}|${email}`;
+const threads = new Map<string, { classId: ClassKey; email: string; msgs: ChatMsg[] }>(); // oldest message first
 
-/** Adds a message to the student's live thread (in memory only; logChat is what keeps a record). */
-export function addChat(email: string, msg: ChatMsg): ChatMsg {
-  const list = threads.get(email) ?? [];
-  list.push(msg);
-  if (list.length > MAX_PER_STUDENT) list.splice(0, list.length - MAX_PER_STUDENT);
-  threads.set(email, list);
+/** Adds a message to the student's live thread in this class (in memory only; logChat is what keeps a record). */
+export function addChat(classId: ClassKey, email: string, msg: ChatMsg): ChatMsg {
+  const k = keyOf(classId, email);
+  const t = threads.get(k) ?? { classId, email, msgs: [] };
+  t.msgs.push(msg);
+  if (t.msgs.length > MAX_PER_STUDENT) t.msgs.splice(0, t.msgs.length - MAX_PER_STUDENT);
+  threads.set(k, t);
   return msg;
 }
 
-export const getChat = (email: string): ChatMsg[] => threads.get(email) ?? [];
+/** The conversation with one student in one class (what that class's teacher sees). */
+export const getChat = (classId: ClassKey, email: string): ChatMsg[] => threads.get(keyOf(classId, email))?.msgs ?? [];
 
-/** Students whose last message is their own: they wrote and no teacher has answered yet. */
-export function awaitingReply(emails: Iterable<string>): string[] {
+/** Everything this student said or was told in their live threads, oldest first (what the student sees). */
+export function studentChat(email: string): ChatMsg[] {
+  const all: ChatMsg[] = [];
+  for (const t of threads.values()) if (t.email === email) all.push(...t.msgs);
+  return all.sort((a, b) => a.at - b.at).slice(-MAX_PER_STUDENT);
+}
+
+/** The class of this student's most recent live thread, if any (where a message goes when no teacher is watching). */
+export function lastChatClass(email: string): ClassKey | undefined {
+  let best: { at: number; classId: ClassKey } | undefined;
+  for (const t of threads.values()) {
+    const at = t.email === email ? t.msgs.at(-1)?.at : undefined;
+    if (at !== undefined && (!best || at > best.at)) best = { at, classId: t.classId };
+  }
+  return best?.classId;
+}
+
+/** Students (of this class) whose last message is their own: they wrote and no teacher has answered yet. */
+export function awaitingReply(classId: ClassKey, emails: Iterable<string>): string[] {
   const out: string[] = [];
-  for (const e of emails) if (threads.get(e)?.at(-1)?.from === "student") out.push(e);
+  for (const e of emails) if (getChat(classId, e).at(-1)?.from === "student") out.push(e);
   return out;
 }
 
-/** Forgets these students' live threads (End class). The log and archive keep their copies. */
-export function clearChat(emails: Iterable<string>) {
-  for (const e of emails) threads.delete(e);
+/** Forgets every live thread of this class (End class). The log and archive keep their copies. */
+export function clearChat(classId: ClassKey) {
+  for (const [k, t] of threads) if (t.classId === classId) threads.delete(k);
 }
 
 /** Forgets conversations with nothing new for `idleMs`. */
 export function pruneChat(idleMs = 3 * 3600_000, now = Date.now()) {
-  for (const [e, list] of threads) if (now - (list.at(-1)?.at ?? 0) > idleMs) threads.delete(e);
+  for (const [k, t] of threads) if (now - (t.msgs.at(-1)?.at ?? 0) > idleMs) threads.delete(k);
 }
 
 /** Cleans what a person typed: one trimmed line of at most `max` characters. */

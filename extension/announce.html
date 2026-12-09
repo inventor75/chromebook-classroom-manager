@@ -1,5 +1,5 @@
 <!doctype html>
-<!-- Pop-up window with a teacher's message and the student's quick replies. Opened by background.js
+<!-- Pop-up window with the conversation with the teacher (bubbles) and the student's quick replies. Opened by background.js
      (showAnnouncementNow); behaviour in announce.js; shared styles in student.css. -->
 <html lang="en">
 <meta charset="utf-8">
@@ -9,17 +9,18 @@
   body { background: #fff; display: flex; flex-direction: column; }
   .titlebar { flex: none; }
   main { flex: 1; display: flex; flex-direction: column; padding: 1rem 1.25rem; gap: .6rem; min-height: 0; }
-  #msg { font-size: 1.3rem; white-space: pre-wrap; overflow-wrap: anywhere; margin: 0; overflow: auto; flex: 1; min-height: 2.5rem; }
+  #log { flex: 1; min-height: 6rem; }
+  #log .bub { font-size: 1.05rem; }
   #meta { font-size: .85rem; margin: 0; }
   .row { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
   .row.reply input { flex: 1; min-width: 8rem; }
   .row.end { justify-content: space-between; }
-  #sent { color: #1e6b31; font-size: .9rem; }
+  #sent { color: #b00020; font-size: .9rem; }
   button.quick { padding: .35rem .8rem; font-size: .9rem; }
 </style>
 <div class="titlebar"><span id="title">Message from your teacher</span></div>
 <main>
-  <p id="msg"></p>
+  <div id="log" class="chatlog" aria-live="polite"></div>
   <p id="meta" class="muted"></p>
   <div class="row">
     <button class="quick" data-reply="Got it">Got it</button>
@@ -35,5 +36,6 @@
     <button id="ok" class="main" autofocus>OK</button>
   </div>
 </main>
+<script src="chatview.js"></script>
 <script src="announce.js"></script>
 </html>

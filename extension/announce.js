@@ -2,7 +2,8 @@
 // background.js (showAnnouncementNow) stores the message in chrome.storage.session "announce" and opens this window;
 // the window re-renders when storage changes, so a newer message replaces the old one in place.
 //
-// Shows the latest message a teacher sent (stored by background.js). A newer message replaces it in place.
+// Shows the whole conversation for this class as bubbles (chatview.js, from chrome.storage.session "chat"); the title
+// and class line come from the latest teacher message (chrome.storage.session "announce").
 // Replies ("Got it", "I need help", a short typed reply) go to background.js as {type:"reply"}, which sends them to
 // the server; the server treats them like a student chat message (onStudentChat in server/src/index.ts, stored by
 // server/src/chat.ts) and shows them to the student's teachers.
@@ -11,7 +12,6 @@ let current = null;
 function render(a) {
   current = a;
   $("title").textContent = a?.by ? `Message from ${a.by}` : "Message from your teacher";
-  $("msg").textContent = a?.message ?? "";
   const time = a?.at ? new Date(a.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }) : "";
   $("meta").textContent = [a?.className, time].filter(Boolean).join(" · ");
   $("sent").hidden = true; // a new message from the teacher starts fresh
@@ -27,12 +27,13 @@ async function reply(text) {
   // Always re-enable, so a student can answer again and again.
   for (const b of buttons) b.disabled = false;
   const ok = !!(r && r.ok);
-  $("sent").textContent = ok ? `Sent: “${text}”` : (r && r.error) || "Couldn't send. Try again.";
-  $("sent").style.color = ok ? "" : "#b00020";
-  $("sent").hidden = false;
+  // A sent reply shows up as a bubble (the server sends it back); only a problem needs words here.
+  $("sent").textContent = ok ? "" : (r && r.error) || "Couldn't send. Try again.";
+  $("sent").hidden = ok;
   if (ok) $("replytext").value = "";
   $("replytext").focus();
 }
+showChat($("log"), "Your teacher's messages show here.");
 chrome.storage.session.get("announce").then(({ announce }) => render(announce));
 chrome.storage.onChanged.addListener((c, area) => area === "session" && c.announce?.newValue && render(c.announce.newValue));
 for (const b of document.querySelectorAll("button.quick")) b.onclick = () => reply(b.dataset.reply);

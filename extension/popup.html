@@ -23,6 +23,7 @@
     #result:empty { display: none; }
     #result.ok { color: #1e6b31; }
     #result.err, #chatresult.err { color: #b00020; }
+    #chatlog { max-height: 14rem; min-height: 3rem; margin-bottom: .5rem; }
     #chatform { display: flex; flex-direction: column; gap: .4rem; align-items: stretch; }
     #chattext { width: 100%; box-sizing: border-box; font: inherit; font-size: .9rem; padding: .45rem .55rem; border: 1px solid var(--line); border-radius: 6px; resize: vertical; min-height: 3.6rem; }
     #chatresult { margin: .4rem 0 0; font-size: .86rem; }
@@ -53,8 +54,9 @@
   </section>
   <section id="chatsec">
     <h2><label for="chattext">Message my teacher</label></h2>
+    <div id="chatlog" class="chatlog" aria-live="polite"></div>
     <form id="chatform">
-      <textarea id="chattext" rows="3" maxlength="300" placeholder="Type a short message (for example, a question or that you need help)"></textarea>
+      <textarea id="chattext" rows="2" maxlength="300" placeholder="Type a message to your teacher"></textarea>
       <button class="main" id="chatsend">Send</button>
     </form>
     <p class="muted" style="margin:.4rem 0 0;font-size:.78rem">Messages are saved in a log that your school's administrators can read.</p>
@@ -69,6 +71,7 @@
     <ul id="classes"></ul>
   </section>
   <footer class="muted" id="ver"></footer>
+  <script src="chatview.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>
