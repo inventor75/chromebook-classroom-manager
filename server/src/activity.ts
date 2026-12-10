@@ -33,6 +33,7 @@ export type ActivityAction =
   | "ruleset-save"
   | "ruleset-delete"
   | "ruleset-share"
+  | "class-share"
   | "rules-off"
   | "open-url"
   | "announce"

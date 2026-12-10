@@ -534,4 +534,13 @@ CREATE TABLE extension_reports (
 `);
     },
   },
+  {
+    version: 16,
+    name: "Class copies sent to a substitute",
+    // A class a teacher sent to a sub (POST /api/classes/:id/send) remembers who it came from, so the sub's
+    // dashboard can mark it as a copy and suggest deleting it when they're done.
+    up: (db) => {
+      db.exec(`ALTER TABLE classes ADD COLUMN copied_from TEXT;`);
+    },
+  },
 ];

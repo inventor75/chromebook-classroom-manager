@@ -3,6 +3,12 @@
   "name": "Classroom Manager (Student)",
   "version": "0.17.2",
   "description": "School-managed classroom monitoring and control.",
+  "icons": {
+    "16": "icon16.png",
+    "32": "icon32.png",
+    "48": "icon48.png",
+    "128": "icon128.png"
+  },
   "permissions": [
     "identity",
     "identity.email",
@@ -26,7 +32,8 @@
       "resources": [
         "blocked.html",
         "blocked.js",
-        "student.css"
+        "student.css",
+        "branding.js"
       ],
       "matches": [
         "<all_urls>"
@@ -38,6 +45,10 @@
   ],
   "action": {
     "default_title": "Classroom Manager",
+    "default_icon": {
+      "16": "icon16.png",
+      "32": "icon32.png"
+    },
     "default_popup": "popup.html"
   },
   "background": {

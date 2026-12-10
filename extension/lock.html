@@ -14,13 +14,16 @@
   #msg { font-size: 2.6rem; font-weight: 600; max-width: 24ch; margin: .5rem 0 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.2; }
   #sub { font-size: 1.25rem; color: #CFC4E8; margin: 0; }
   #who { font-size: 1rem; color: #9C8FBD; margin-top: 2rem; }
+  #schoollogo img { max-width: 14rem; max-height: 7rem; object-fit: contain; display: block; }
 </style>
 <div class="center">
+  <div id="schoollogo"></div>
   <span class="icon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"
     stroke-linejoin="round"><rect x="4" y="11" width="16" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg></span>
   <p id="msg">Your screen is locked</p>
   <p id="sub" hidden>Your screen is locked</p>
   <p id="who"></p>
 </div>
+<script src="branding.js"></script>
 <script src="lock.js"></script>
 </html>

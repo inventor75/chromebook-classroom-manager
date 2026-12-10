@@ -84,6 +84,19 @@ for (const b of document.querySelectorAll("#look button")) b.onclick = () => { l
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyLook);
 applyLook();
 
+// ---------- the school's logo (Settings > School, server/src/branding.ts) ----------
+// Every .logo box (header, sign-in card, settings preview) shows the school's logo when there is one, otherwise
+// the plain red box. The browser tab icon follows.
+function applyLogo(v) {
+  for (const s of document.querySelectorAll(".logo")) {
+    s.style.backgroundImage = v ? `url(/school-logo?v=${v})` : "";
+    s.classList.toggle("haslogo", !!v);
+  }
+  $("favicon").href = v ? `/school-logo?v=${v}` : "/favicon.svg";
+  $("favicon").type = v ? "" : "image/svg+xml";
+  if ($("logoremove")) $("logoremove").classList.toggle("hidden", !v);
+}
+
 // ---------- screen 1: sign-in ----------
 async function showLogin() {
   $("app").classList.add("hidden");
@@ -91,6 +104,7 @@ async function showLogin() {
   const cfg = await api("GET", "/api/config");
   if (cfg.defaultLook) { localStorage.setItem("schoolLook", cfg.defaultLook); applyLook(); }
   $("lschool").textContent = cfg.schoolName || "";
+  applyLogo(cfg.logoVersion);
   $("lnotice").textContent = cfg.signinNotice || "";
   $("lnotice").classList.toggle("hidden", !cfg.signinNotice);
   if (cfg.devLogin) $("devform").classList.remove("hidden");
@@ -180,7 +194,7 @@ function connectWs() {
     else if (m.type === "sent") showSent(m);
     else if (m.type === "historyData") showHistory(m);
     else if (m.type === "flag") { flagged.set(m.email, m.at); addFlag(m); updateTiles(); }
-    else if (m.type === "timerState") { timerEnds = m.endsAt || 0; timerLabel = m.label || ""; showTimer(); }
+    else if (m.type === "timerState") { timerEnds = m.endsAt || 0; timerLabel = m.label || ""; timerThen = m.then || null; showTimer(); }
     else if (m.type === "chat") onChat(m);
     else if (m.type === "screenshot") onScreenshot(m);
     else if (m.type === "chatHistory") { chats.set(m.email, m.msgs); if (m.email === zoomEmail) renderChat(); }
@@ -427,13 +441,28 @@ $("annopen").onclick = () => toggleBox("annbox", "annmsg");
 $("pushopen").onclick = () => toggleBox("pushbox", "pushurl");
 $("timeropen").onclick = () => toggleBox("timerbox", "timermin");
 // ---- class timer ----
-let timerEnds = 0, timerLabel = "";
+let timerEnds = 0, timerLabel = "", timerThen = null;
 for (const b of document.querySelectorAll(".tpre")) b.onclick = () => { $("timermin").value = b.dataset.min; };
 $("timerstart").onclick = () => {
   const minutes = Number($("timermin").value);
   if (!(minutes >= 0.5 && minutes <= 240)) return showErr(new Error("Pick a time between half a minute and 4 hours."));
-  cmd("timer", { seconds: Math.round(minutes * 60), label: $("timerlabel").value.trim() });
+  const extra = {};
+  const pick = $("timerthen").value;
+  if (pick === "off") extra.then = { mode: "off" };
+  else if (pick) {
+    const r = ruleSets.find((x) => String(x.id) === pick);
+    if (r) extra.then = { name: r.name, mode: r.mode, sites: r.sites, oneTab: !!r.options.oneTab, mute: !!r.options.mute };
+  }
+  if (extra.then && selected.size) return showErr(new Error("“When it ends” works on a timer for the whole class. Clear the selection first, or pick “Nothing else”."));
+  cmd("timer", { seconds: Math.round(minutes * 60), label: $("timerlabel").value.trim(), ...extra });
 };
+// The "When it ends" list: nothing, turn the mode off, or start one of this teacher's modes.
+function fillTimerThen() {
+  const sel = $("timerthen"), prev = sel.value;
+  sel.replaceChildren(el("option", { value: "" }, "Nothing else"), el("option", { value: "off" }, "Turn the mode off"),
+    ...ruleSets.map((r) => el("option", { value: String(r.id) }, `Start mode: ${r.name}`)));
+  sel.value = [...sel.options].some((o) => o.value === prev) ? prev : "";
+}
 $("timerstop").onclick = () => cmd("timer", { stop: true });
 $("timermin").addEventListener("keydown", (e) => { if (e.key === "Enter") $("timerstart").click(); });
 // Redraws the Timer button as a countdown; called every second and on {type:"timerState"}.
@@ -441,7 +470,8 @@ function showTimer() {
   const left = timerEnds - Date.now();
   const on = left > 0;
   $("timeropen").textContent = on ? `Timer ${Math.floor(left / 60000)}:${String(Math.floor((left % 60000) / 1000)).padStart(2, "0")}` : "Timer";
-  $("timerstat").textContent = on ? `Running${timerLabel ? ": " + timerLabel : ""}` : "";
+  const then = on && timerThen ? (timerThen.off ? " · then the mode turns off" : ` · then mode “${timerThen.name}” starts`) : "";
+  $("timerstat").textContent = on ? `Running${timerLabel ? ": " + timerLabel : ""}${then}` : "";
 }
 setInterval(showTimer, 1000);
 for (const b of document.querySelectorAll(".boxclose")) b.onclick = () => b.closest(".popbox").classList.add("hidden");
@@ -465,6 +495,7 @@ async function loadRuleSets(keepId) {
   for (const r of ruleSets) sel.append(el("option", { value: String(r.id) }, `${r.name}${r.shared ? " (shared)" : ""} — ${modeSummary(r)}`));
   if (prev) sel.value = String(prev);
   $("rsapply").disabled = !ruleSets.length;
+  fillTimerThen();
 }
 const currentRuleSet = () => ruleSets.find((r) => String(r.id) === $("rulesetsel").value) || null;
 $("rsapply").onclick = () => {
@@ -1074,6 +1105,7 @@ function classCard(c) {
   const card = el("div", { className: "ccard" + (isOpen ? " open" : "") },
     el("div", { className: "cname", textContent: c.name, title: c.name }),
     el("div", { className: "muted", textContent: c.period ? `Period ${c.period}` : " " }),
+    c.copiedFrom ? el("div", { className: "subcopy", textContent: `Copy from ${c.copiedFrom}. Delete it when you're done.` }) : null,
     el("div", { className: "online" }, el("b", { textContent: String(onl) }), ` of ${total} online`),
     ini,
     el("div", { className: "actions" },
@@ -1182,14 +1214,49 @@ function buildEditor(c) {
     try { await api("DELETE", `/api/classes/${c.id}`); editing = null; await loadClasses(); } catch (e) { showErr(e); }
   }});
   const close = el("button", { className: "ghost", textContent: "Close", onclick: () => toggleEditor(c.id) });
+  if (c.copiedFrom) del.textContent = "Done subbing: delete this copy";
   return el("div", { className: "editor" },
+    c.copiedFrom ? el("p", { className: "subcopy", textContent: `${c.copiedFrom} sent you this copy of their class. Deleting it when you're done doesn't touch their class.` }) : null,
     el("div", { className: "row" }, el("label", { className: "field" }, "Name", name), el("label", { className: "field" }, "Period", period),
       me.role === "admin" ? el("label", { className: "field" }, "Teacher", owner) : null),
     el("h4", { textContent: "Join codes" }), codeRow(c),
     el("h4", { textContent: `Chromebooks in this room (${devices.length})` }), deviceChips(c),
     el("h4", { textContent: `Students (${c.students.length})` }), chips,
     buildPicker(ta), ta,
+    c.copiedFrom ? null : subPanel(c),
     el("div", { className: "row", style: "margin-top:.6rem" }, save, close, el("span", { style: "flex:1" }), del));
+}
+
+// "Send to a sub": puts a copy of this class (students and the room's Chromebooks) in another teacher's classes,
+// the same way a mode is shared. The sub deletes their copy when they're done (POST /api/classes/:id/send).
+function subPanel(c) {
+  const msg = el("span", { className: "muted" });
+  const to = el("input", { type: "email", placeholder: "Sub's email", autocomplete: "off", size: 26 });
+  to.setAttribute("list", "modeteachers");
+  const send = async () => {
+    if (!to.value.trim()) return to.focus();
+    msg.className = "muted"; msg.textContent = "Sending…";
+    try {
+      const x = await api("POST", `/api/classes/${c.id}/send`, { to: to.value.trim() });
+      msg.className = "ok"; msg.textContent = `Sent. “${x.name}” is now in ${x.to}'s classes. They can delete it when they're done.`;
+      to.value = "";
+    } catch (e) { msg.className = "err"; msg.textContent = e.message; }
+  };
+  to.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); send(); } });
+  loadTeacherList();
+  return el("div", {},
+    el("h4", { textContent: "Send to a sub" }),
+    el("div", { className: "muted", textContent: "They get their own copy of this class, with its students and Chromebooks. Your class doesn't change." }),
+    el("div", { className: "row" }, to, el("button", { type: "button", className: "small primary", textContent: "Send copy", onclick: send })),
+    msg);
+}
+// Fills the teacher suggestions (<datalist id="modeteachers">) used by the mode and class "send to" boxes.
+let teacherListLoaded = false;
+function loadTeacherList() {
+  if (teacherListLoaded) return;
+  teacherListLoaded = true;
+  api("GET", "/api/mode-recipients").then((list) =>
+    $("modeteachers").replaceChildren(...list.map((t) => el("option", { value: t.email, label: t.name || "" })))).catch(() => { teacherListLoaded = false; });
 }
 
 // Chromebooks tied to a class: whoever is signed in on them shows up in the class.
@@ -1702,6 +1769,23 @@ $("schoolsave").onclick = async () => {
     setDot("sec-school", s.schoolName); saved("schoolmsg");
   } catch (err) { failed("schoolmsg", err); }
 };
+// Uploading the school logo: the picture is sent as a data: URL (PUT /api/settings/logo) and shows at once.
+$("logofile").onchange = () => {
+  const f = $("logofile").files[0];
+  if (!f) return;
+  if (f.size > 512 * 1024) { $("logofile").value = ""; return failed("logomsg", new Error("That picture is too big. Use one under 512 KB.")); }
+  const rd = new FileReader();
+  rd.onload = async () => {
+    try { const x = await api("PUT", "/api/settings/logo", { dataUrl: rd.result }); applyLogo(x.logoVersion); saved("logomsg", "Logo saved."); }
+    catch (err) { failed("logomsg", err); }
+    $("logofile").value = "";
+  };
+  rd.readAsDataURL(f);
+};
+$("logoremove").onclick = async () => {
+  if (!confirm("Remove the school logo and go back to the red box?")) return;
+  try { await api("DELETE", "/api/settings/logo"); applyLogo(0); saved("logomsg", "Removed."); } catch (err) { failed("logomsg", err); }
+};
 $("serverform").onsubmit = (e) => { e.preventDefault(); $("serversave").click(); };
 $("serversave").onclick = async () => {
   if ($("surl").disabled) return saved("smsg", "Nothing to save: the address is set in the server's environment.");
@@ -2105,7 +2189,7 @@ const ACT_KINDS = {
   admin: "class-create,class-edit,class-delete,join-code,joined,device-remove,device-rename,user-create,user-remove,user-role,user-password,user-google,settings,screenshot-view,screenshot-delete",
 };
 const ACT_WORDS = {
-  lock: "Locked screens", unlock: "Unlocked screens", rules: "Started a mode", "rules-off": "Stopped a mode", mute: "Muted audio", unmute: "Unmuted audio", "ruleset-save": "Saved a mode", "ruleset-delete": "Deleted a mode", "ruleset-share": "Shared a mode", "focus-tab": "Sent back to a tab",
+  lock: "Locked screens", unlock: "Unlocked screens", rules: "Started a mode", "rules-off": "Stopped a mode", mute: "Muted audio", unmute: "Unmuted audio", "ruleset-save": "Saved a mode", "ruleset-delete": "Deleted a mode", "ruleset-share": "Shared a mode", "class-share": "Sent a class to a sub", "focus-tab": "Sent back to a tab",
   "open-url": "Opened a page", announce: "Sent a message", sound: "Played a sound", timer: "Started a timer", "close-tabs": "Closed tabs", "end-class": "Ended class",
   "blocked-site": "Tried a blocked site", "unblock-allow": "Allowed a requested site", "unblock-deny": "Declined a requested site", "class-create": "Created a class", "class-edit": "Changed a class",
   "class-delete": "Deleted a class", "join-code": "Put up a join code", joined: "Joined with a code",
@@ -2452,6 +2536,7 @@ async function start() {
   if (me.mustChange) return showPasswordBox(true); // nothing else works until they choose a password
   $("pwbox").classList.add("hidden");
   $("app").classList.remove("hidden");
+  api("GET", "/api/config").then((cfg) => applyLogo(cfg.logoVersion)).catch(() => {});
   $("who").textContent = `${me.name || me.email}${me.role === "admin" ? " (admin)" : me.role === "filter" ? " (filter admin)" : ""}`;
   const admin = me.role === "admin";
   $("usersbtn").classList.toggle("hidden", !admin);

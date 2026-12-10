@@ -18,9 +18,11 @@
   #askstate { font-weight: 600; }
   #askstate.ok { color: #0d7a3e; }
   #askstate.no { color: var(--main); }
+  #schoollogo img { max-width: 10rem; max-height: 5rem; object-fit: contain; display: block; }
 </style>
 <div class="center">
   <div class="card"><div class="body">
+    <div id="schoollogo"></div>
     <span class="icon red"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
       <circle cx="12" cy="12" r="9"/><path d="M5.6 5.6l12.8 12.8"/></svg></span>
     <h1><span id="site">This site</span> isn't allowed right now</h1>
@@ -39,5 +41,6 @@
     </div>
   </div></div>
 </div>
+<script src="branding.js"></script>
 <script src="blocked.js"></script>
 </html>

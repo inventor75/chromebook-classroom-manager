@@ -16,7 +16,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Classroom Manager</title>
   <script src="/theme.js?v=8"></script>
-  <link rel="stylesheet" href="/app.css?v=14">
+  <link rel="icon" id="favicon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/app.css?v=15">
 </head>
 <body>
   <!-- ===== Screen 1: sign-in ===== -->
@@ -195,6 +196,8 @@
           <span class="row" style="margin:0;gap:.3rem"><button type="button" class="small tpre" data-min="5">5</button><button type="button" class="small tpre" data-min="10">10</button><button type="button" class="small tpre" data-min="15">15</button><button type="button" class="small tpre" data-min="20">20</button><button type="button" class="small tpre" data-min="30">30</button></span>
           <input id="timermin" type="number" min="0.5" max="240" step="0.5" value="10" style="width:5rem" aria-label="Minutes"><span class="muted">min</span>
           <input id="timerlabel" placeholder="What for? (optional, e.g. Quiz)" maxlength="40" style="flex:1;min-width:10rem">
+          <label class="muted" for="timerthen" style="color:inherit">When it ends</label>
+          <select id="timerthen" title="What happens to the class when the timer reaches zero"><option value="">Nothing else</option><option value="off">Turn the mode off</option></select>
           <button id="timerstart" class="solid">Start</button><button id="timerstop">Stop</button><button type="button" class="ghost boxclose">Done</button>
           <span id="timerstat" class="muted"></span></div>
         <div id="pushbox" class="popbox hidden"><span class="what">Open a page</span>
@@ -335,6 +338,11 @@
                 <label class="field">School name <span class="muted">Shown on the sign-in page above the app name.</span><input id="sschool" placeholder="School name (optional)"></label>
                 <label class="field">Sign-in notice <span class="muted">Optional text under the sign-in box, for example who to contact for help. Up to 300 characters.</span>
                   <textarea id="snotice" maxlength="300" style="min-height:4.5rem"></textarea></label>
+                <div class="field">School logo <span class="muted">Shown on the dashboard, the sign-in page and the Chromebooks' block and lock pages instead of the red box. PNG, JPEG, GIF or WebP, under 512 KB. A square picture looks best.</span>
+                  <div class="row" style="margin:.3rem 0 0;align-items:center"><span id="logopreview" class="logo big"></span>
+                    <input id="logofile" type="file" accept="image/png,image/jpeg,image/gif,image/webp" style="max-width:16rem">
+                    <button id="logoremove" type="button" class="quiet small hidden">Use the red box</button>
+                    <span id="logomsg" class="muted"></span></div></div>
                 <label class="field">Default look <span class="muted">For browsers where nobody picked a look with the toggle in the header.</span>
                   <select id="slook" style="max-width:14rem"><option value="light">Light</option><option value="dark">Dark</option><option value="auto">Match the computer</option></select></label>
               </div>
@@ -843,7 +851,7 @@
     <div id="reqbody"></div>
   </aside>
   <div id="toasts" aria-live="polite"></div>
-  <script src="/app.js?v=30"></script>
+  <script src="/app.js?v=31"></script>
   <script src="/filters.js?v=4"></script>
 </body>
 </html>

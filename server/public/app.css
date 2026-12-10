@@ -376,3 +376,9 @@ details summary { cursor: pointer; font-weight: 600; }
 .shotmeta { display: grid; grid-template-columns: max-content 1fr; gap: .25rem .8rem; margin: 0; font-size: .9rem; }
 .shotmeta dt { color: var(--muted); }
 .shotmeta dd { margin: 0; overflow-wrap: anywhere; }
+/* A class copy another teacher sent to a sub (POST /api/classes/:id/send). */
+.subcopy { font-size: .85rem; color: var(--accent); }
+p.subcopy { margin: 0 0 .5rem; }
+/* The school's logo in place of the red box (applyLogo in app.js). */
+.logo.haslogo { background-color: transparent; background-size: contain; background-repeat: no-repeat; background-position: center; border-radius: 0; width: 2rem; height: 2rem; }
+.logo.big.haslogo { width: 5rem; height: 5rem; }

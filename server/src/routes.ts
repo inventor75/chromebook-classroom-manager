@@ -37,6 +37,7 @@
 // the "sid" cookie: curl -H "Cookie: sid=<token>" http://localhost:3000/api/me
 // =====================================================================================================================
 
+import { clearLogo, getLogo, logoVersion, setLogo } from "./branding.js";
 import type { FastifyInstance } from "fastify";
 import fs from "node:fs";
 import path from "node:path";
@@ -115,7 +116,10 @@ import {
 const clean = (s: unknown, max = 100) => String(s ?? "").trim().slice(0, max);
 
 /** A class as the dashboard sees it: students, Chromebooks tied to it, and join codes that still work. */
-const withMembers = (c: ClassRow) => ({ ...classWithStudents(c), devices: classDevices(c.id), codes: activeJoinCodes(c.id) });
+const withMembers = (c: ClassRow) => ({
+  ...classWithStudents(c), devices: classDevices(c.id), codes: activeJoinCodes(c.id),
+  copiedFrom: (db.prepare("SELECT copied_from FROM classes WHERE id = ?").get(c.id) as { copied_from: string | null } | undefined)?.copied_from ?? null,
+});
 const loadClass = (id: number) =>
   db.prepare("SELECT id, name, period, owner_email FROM classes WHERE id = ?").get(id) as unknown as ClassRow | undefined;
 
@@ -147,7 +151,21 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
     schoolName: getConfig("SCHOOL_NAME"),
     signinNotice: getSetting("ui.signinNotice") ?? "",
     defaultLook: getSetting("ui.defaultLook") ?? "light",
+    logoVersion: logoVersion(), // 0 = no school logo: show the plain red box
   }));
+
+  // The school's logo (branding.ts). Public: the sign-in page and the Chromebooks' block pages show it. Other sites
+  // may load it as a picture (the block page is a chrome-extension:// page), nothing else.
+  app.get("/school-logo", async (_req, reply) => {
+    const logo = getLogo();
+    if (!logo) return reply.code(404).send({ error: "no school logo" });
+    reply.header("Content-Type", logo.type);
+    reply.header("Cache-Control", "public, max-age=300");
+    reply.header("Cross-Origin-Resource-Policy", "cross-origin");
+    reply.header("X-Content-Type-Options", "nosniff");
+    reply.header("Content-Security-Policy", "default-src 'none'; sandbox");
+    return reply.send(logo.data);
+  });
 
   // Starts a session for an existing account id and returns who they are.
   const startSession = (id: string, googleName: string | undefined, reply: any) => {
@@ -332,6 +350,40 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
     db.prepare("DELETE FROM classes WHERE id = ?").run(id);
     onRosterChange();
     return { ok: true };
+  });
+
+  // ---- sending a copy of a class to a substitute ----
+  // Same idea as sending a mode: the copy (name, period, students and the room's Chromebooks) appears at once in the
+  // other teacher's classes, marked with who sent it. It's a separate class: the sub deletes it when they're done,
+  // and the original teacher's class is untouched. Join codes are not copied.
+  app.post("/api/classes/:id/send", { preHandler: requireUser }, async (req, reply) => {
+    const u = req.user!;
+    const id = Number((req.params as any).id);
+    const c = db.prepare("SELECT id, name, period, owner_email FROM classes WHERE id = ?").get(id) as unknown as ClassRow | undefined;
+    if (!c || !canEdit(u, c)) return reply.code(404).send({ error: "class not found" });
+    const to = findModeRecipient((req.body as any)?.to);
+    if (!to) return reply.code(400).send({ error: "No teacher with that email. Check the spelling, or ask an admin to add their account." });
+    if (to.email === c.owner_email) return reply.code(400).send({ error: "That teacher already has this class." });
+    const from = (db.prepare("SELECT name FROM users WHERE email = ?").get(c.owner_email) as { name: string | null } | undefined)?.name || c.owner_email;
+    const taken = new Set((db.prepare("SELECT name FROM classes WHERE owner_email = ?").all(to.email) as { name: string }[]).map((r) => r.name.toLowerCase()));
+    let name = c.name;
+    for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${c.name.slice(0, 50)} (${n})`;
+    let newId = 0;
+    db.exec("BEGIN");
+    try {
+      const r = db.prepare("INSERT INTO classes (name, period, owner_email, created_at, copied_from) VALUES (?, ?, ?, ?, ?)")
+        .run(name, c.period, to.email, Date.now(), from);
+      newId = Number(r.lastInsertRowid);
+      db.prepare("INSERT INTO class_students (class_id, student_email) SELECT ?, student_email FROM class_students WHERE class_id = ?").run(newId, id);
+      db.prepare("INSERT INTO class_devices (class_id, device_id, added_at) SELECT ?, device_id, ? FROM class_devices WHERE class_id = ?").run(newId, Date.now(), id);
+      db.exec("COMMIT");
+    } catch (err) {
+      db.exec("ROLLBACK");
+      throw err;
+    }
+    onRosterChange();
+    logActivity({ actor: u.email, action: "class-share", classId: newId, target: to.email, detail: `copy of class #${id} "${c.name}"` });
+    return { ok: true, to: to.name || to.email, name, id: newId };
   });
 
   // ---- saved website rule sets ("Testing", "Research", ...) ----
@@ -714,6 +766,22 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
     } catch (e) {
       return accountFailure(e, reply);
     }
+  });
+
+  // The school's logo: upload (a data: URL from the Settings page) or remove. See branding.ts.
+  app.put("/api/settings/logo", { preHandler: requireAdmin, bodyLimit: 1024 * 1024 }, async (req, reply) => {
+    try {
+      const v = setLogo((req.body as any)?.dataUrl);
+      logActivity({ actor: req.user!.email, action: "settings", target: "school logo", detail: "uploaded" });
+      return { logoVersion: v };
+    } catch (e) {
+      return reply.code(400).send({ error: (e as Error).message });
+    }
+  });
+  app.delete("/api/settings/logo", { preHandler: requireAdmin }, async (req) => {
+    clearLogo();
+    logActivity({ actor: req.user!.email, action: "settings", target: "school logo", detail: "removed" });
+    return { logoVersion: 0 };
   });
 
   // Everything the admin needs to install the extension on Chromebooks through Google Admin.
