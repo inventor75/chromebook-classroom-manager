@@ -174,6 +174,7 @@ function connectWs() {
     }
     else if (m.type === "joined") onJoined(m);
     else if (m.type === "frame") onFrame(m);
+    else if (m.type === "lastFrames") onLastFrames(m);
     else if (m.type === "locks") { lockedIds = new Set(m.classIds); lockedStudents = m.students || {}; updateLockUi(); }
     else if (m.type === "rulesState") { rulesById = m.rules; updateRulesUi(); }
     else if (m.type === "sent") showSent(m);
@@ -326,9 +327,23 @@ let watching = null; // { id, name, period, students: [emails], devices: [{ id, 
 let zoomEmail = null, zoomTabsKey = "";
 const frames = new Map();
 const lastFrameAt = new Map(), onlineSince = new Map(), lastSeen = new Map(); // email -> time
+const shotAt = new Map(); // email -> when the picture on their tile was taken (shown on not-active tiles in "All students")
 const INACTIVE_MS = 2 * 60_000; // no screen for this long while watching: moved to "Not active"
 const wsSend = (o) => ws && ws.readyState === 1 && ws.send(JSON.stringify(o));
 
+// "Only active" / "All students" (remembered per browser): All also shows not-active students as full tiles with their
+// last picture and when it was taken. The server sends those pictures as {type:"lastFrames"} (server/src/lastframes.ts).
+let showAll = (() => { try { return localStorage.getItem("showAllStudents") === "1"; } catch { return false; } })();
+function applyShowWho() {
+  for (const r of document.querySelectorAll('input[name="showwho"]')) r.checked = r.value === (showAll ? "all" : "active");
+  $("bars").classList.toggle("allshots", showAll && screensOn);
+}
+for (const r of document.querySelectorAll('input[name="showwho"]')) r.onchange = () => {
+  showAll = r.value === "all";
+  try { localStorage.setItem("showAllStudents", showAll ? "1" : "0"); } catch { /* private window: just this visit */ }
+  applyShowWho();
+  updateTiles();
+};
 let screensOn = true, lockedIds = new Set(), lockedStudents = {}; // lockedStudents: { classId: [emails locked one by one] }
 const selected = new Set(); // ticked tiles; empty = act on the whole class
 let alerts = [], alertsClearedAt = 0; // students who tried a blocked site, and concerning-content marks
@@ -502,6 +517,7 @@ $("screens").onclick = () => {
   $("grid").classList.toggle("noshots", !screensOn);
   if (!screensOn) closeZoom(false);
   wsSend({ type: "watch", classId: screensOn ? watching.id : null });
+  applyShowWho();
   updateTiles();
 };
 
@@ -550,9 +566,9 @@ const classTitle = (c) => (c.period ? `${c.name} · Period ${c.period}` : c.name
 function watchClass(c) {
   restricted = new Set();
   watching = { id: c.id, name: c.name, period: c.period, students: c.students, devices: c.devices || [] }; updateChatButtons();
-  frames.clear(); lastFrameAt.clear(); selected.clear(); alerts = []; alertsClearedAt = 0; renderAlerts();
+  frames.clear(); lastFrameAt.clear(); shotAt.clear(); selected.clear(); alerts = []; alertsClearedAt = 0; renderAlerts();
   tileCache = new Map(); placed = ""; $("grid").replaceChildren(); $("bars").replaceChildren();
-  screensOn = true; $("screens").textContent = "Hide screens"; $("grid").classList.remove("noshots");
+  screensOn = true; $("screens").textContent = "Hide screens"; $("grid").classList.remove("noshots"); applyShowWho();
   $("livestatus").textContent = ""; $("lockmsg").value = ""; $("annmsg").value = ""; $("lockmsgbtn").textContent = "+ lock message";
   for (const b of boxes) $(b).classList.add("hidden");
   $("historybox").classList.add("hidden");
@@ -728,7 +744,7 @@ function updateTiles() {
     const seen = lastSeen.get(email);
     t.querySelector(".meta").textContent = why ? why + (email && !isOn && seen ? ` · last seen ${clock(seen)}` : "") : "";
     t.classList.toggle("reconnecting", inGrace(email));
-    if (!isOn) t.querySelector(".shot span").textContent = email ? "offline" : "nobody signed in";
+    if (!isOn) t.querySelector(".shot span").textContent = !email ? "nobody signed in" : showAll ? "offline · no recent picture" : "offline";
   }
   // Only move tiles when who is where changed, so screens don't flicker.
   const key = active.map((t) => t.dataset.title).join("|") + "#" + idle.map((t) => t.dataset.title).join("|");
@@ -755,6 +771,7 @@ setInterval(() => { if (watching) refreshGrid(); }, 5_000);
 function onFrame(m) {
   if (!watching) return;
   frames.set(m.email, m);
+  shotAt.set(m.email, m.ts || Date.now());
   lastFrameAt.set(m.email, Date.now());
   lastSeen.set(m.email, Date.now());
   paintTile(m);
@@ -763,6 +780,18 @@ function onFrame(m) {
     if (m.image) showImage($("zimg"), m.image);
     $("zurl").textContent = m.url;
     renderZoomTabs();
+  }
+}
+// {type:"lastFrames", frames:[{email, image, url, title, ts}]}: the last picture of each student of the class, sent
+// once when this page starts watching it. Live pictures replace them as they come; offline and idle students keep
+// theirs, shown under "Not active" in the "All students" view with the time it was taken.
+function onLastFrames(m) {
+  if (!watching) return;
+  for (const f of m.frames || []) {
+    if ((shotAt.get(f.email) || 0) >= f.ts) continue; // already have a newer one
+    frames.set(f.email, f);
+    shotAt.set(f.email, f.ts);
+    paintTile(f);
   }
 }
 // Swaps in a new picture only once the browser has decoded it, so the old one stays visible meanwhile (no blink).
@@ -788,7 +817,12 @@ setInterval(() => {
   for (const t of tiles) {
     const note = t.querySelector(".stale"); if (!note) continue;
     const img = t.querySelector("img");
-    const txt = img.hidden ? "" : staleNote(t.dataset.email, t.dataset.cantCapture === "1");
+    // Not-active tiles in "All students" say when their picture was taken instead.
+    const old = showAll && screensOn && !img.hidden && t.parentNode === $("bars");
+    const at = shotAt.get(t.dataset.email);
+    const txt = img.hidden ? "" : old ? (at ? `Last picture ${new Date(at).toDateString() === new Date().toDateString() ? clock(at) : new Date(at).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}` : "")
+      : staleNote(t.dataset.email, t.dataset.cantCapture === "1");
+    note.classList.toggle("old", old);
     if (note.textContent !== txt) note.textContent = txt;
     note.hidden = !txt;
   }

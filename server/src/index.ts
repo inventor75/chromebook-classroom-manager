@@ -107,6 +107,7 @@ import { endSession, pruneSessions, readHistory, recordNav, runningSessions, ses
 import { concerningSettings, logConcerning, pruneConcerning, rulesForExtension, startSourceScheduler } from "./concerning.js";
 import { describeStudents, logActivity, startActivityPruning } from "./activity.js";
 import { pruneScreenshots, saveScreenshot } from "./screenshots.js";
+import { forgetFrames, lastFramesFor, pruneFrames, rememberFrame } from "./lastframes.js";
 import {
   classDeviceIds,
   classIdsForDevice,
@@ -490,6 +491,7 @@ function pruneLocks() {
   }
 }
 setInterval(pruneLocks, 15_000);
+setInterval(() => pruneFrames(), 10 * 60_000).unref();
 // Once a minute: end class sessions nobody is watching any more (history.ts), move unanswered unblock requests on
 // to the admins when their class has ended, drop old chats and finished timers.
 setInterval(() => {
@@ -646,6 +648,8 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
       t.watching = new Set(list);
       t.focus = null;
       send(socket, { type: "chatAwaiting", emails: awaitingReply(t.watchClassId, list) });
+      // The last picture of each student, for the "All students" view of offline and idle students (lastframes.ts).
+      send(socket, { type: "lastFrames", frames: lastFramesFor(list) });
       sendChatOff(socket, t);
       sendTimerStates();
       openSession(t.watchClassId);
@@ -873,6 +877,7 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
     approvals.delete(id); // sites the teacher opened for the lesson
     sendToStudents(new Set(classMembers(t.user, id) ?? []), { type: "mute", muted: false }, EXT_MODES);
     endSession(id); // forget this class's browsing history
+    forgetFrames(classMembers(t.user, id) ?? []); // and its students' last screen pictures
     clearChat(id); // and its chats
     resetStudentChats(classMembers(t.user, id) ?? []);
     const ended = new Set(classMembers(t.user, id) ?? []);
@@ -1579,7 +1584,10 @@ app.get("/ws/student", { websocket: true }, (socket, req) => {
       tabs: cleanTabs(m.tabs), // every open tab (extension 0.7.0+); undefined from older extensions
       ts: Date.now(),
     };
-    // Relayed, never stored. The latest sharp picture is kept in memory for the Screenshot button (screenshots.ts).
+    // Relayed, never written to disk. Each student's newest grid picture stays in memory for the "All students" view
+    // (lastframes.ts), so a teacher can see what an offline or idle student was last working on.
+    if (image) rememberFrame({ email: student.email, image, url: out.url, title: out.title, ts: out.ts });
+    // The latest sharp picture is kept in memory for the Screenshot button (screenshots.ts).
     if (image && student.monitor === "full") student.lastFull = { image, url: out.url, title: out.title, at: out.ts };
     for (const [ts, t] of teachers) if (t.watching.has(student.email)) send(ts, out);
   });

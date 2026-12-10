@@ -180,7 +180,7 @@ main { max-width: 1200px; margin: 1.25rem auto 3rem; padding: 0 1.25rem; }
 .tile .shot { position: relative; }
 .tile .stale { position: absolute; left: 0; right: 0; bottom: 0; padding: .2rem .4rem; font-size: .72rem; font-style: normal; text-align: center; background: rgba(232,24,60,.88); color: #fff; }
 .tile .stale[hidden], .stale-note[hidden] { display: none; }
-#bars .tile .stale { display: none; }
+#bars:not(.allshots) .tile .stale { display: none; }
 .stale-note { margin: .3rem 0; padding: .3rem .6rem; border-radius: 8px; background: #E8183C; color: #fff; font-size: .85rem; }
 .tile .cap { padding: .4rem .6rem; font-size: .82rem; }
 .tile .cap b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -208,17 +208,25 @@ main { max-width: 1200px; margin: 1.25rem auto 3rem; padding: 0 1.25rem; }
 .tile.flagged .cap b::before { content: "Concerning content · "; color: var(--main); }
 .tile.low .cap b::after { content: " · battery low"; color: var(--main); font-weight: 500; }
 /* Not active: thin bars, one line each */
-#bars { display: flex; flex-direction: column; gap: .35rem; }
+#bars:not(.allshots) { display: flex; flex-direction: column; gap: .35rem; }
 #bars:empty::before { content: "Everyone is active."; color: var(--muted); font-size: .9rem; }
-#bars .tile { display: flex; align-items: center; border-radius: 8px; padding: .3rem .6rem .3rem 2.1rem; min-height: 2.3rem; }
-#bars .tile .shot, #bars .tile .badges .b-tabs { display: none; }
-#bars .tile .pick { top: 50%; transform: translateY(-50%); }
-#bars .tile .badges { position: static; order: 3; margin-left: .5rem; }
-#bars .tile .cap { display: flex; align-items: baseline; gap: .75rem; padding: 0; flex: 1; min-width: 0; font-size: .85rem; }
-#bars .tile .cap b { flex: 0 0 auto; max-width: 16rem; }
-#bars .tile .cap .meta { display: inline; color: var(--warn); white-space: nowrap; flex: none; }
-#bars .tile .cap .page { flex: 1; min-width: 0; }
-#bars .tile.empty { cursor: default; }
+#bars:not(.allshots) .tile { display: flex; align-items: center; border-radius: 8px; padding: .3rem .6rem .3rem 2.1rem; min-height: 2.3rem; }
+#bars:not(.allshots) .tile .shot, #bars:not(.allshots) .tile .badges .b-tabs { display: none; }
+#bars:not(.allshots) .tile .pick { top: 50%; transform: translateY(-50%); }
+#bars:not(.allshots) .tile .badges { position: static; order: 3; margin-left: .5rem; }
+#bars:not(.allshots) .tile .cap { display: flex; align-items: baseline; gap: .75rem; padding: 0; flex: 1; min-width: 0; font-size: .85rem; }
+#bars:not(.allshots) .tile .cap b { flex: 0 0 auto; max-width: 16rem; }
+#bars:not(.allshots) .tile .cap .meta { display: inline; color: var(--warn); white-space: nowrap; flex: none; }
+#bars:not(.allshots) .tile .cap .page { flex: 1; min-width: 0; }
+#bars:not(.allshots) .tile.empty { cursor: default; }
+/* "All students": not-active students as full tiles too, with the last picture of their screen (dimmed) and when it
+   was taken. Set on #bars by applyShowWho() in app.js. */
+#bars.allshots { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: .8rem; }
+#bars.allshots .tile img { opacity: .7; filter: grayscale(.35); }
+#bars.allshots .tile .cap .meta { display: block; color: var(--warn); }
+#bars.allshots .tile .stale.old { background: rgba(20,8,40,.78); }
+#bars.allshots .tile.empty { cursor: default; }
+.seg.small label { padding: .2rem .6rem; font-size: .8rem; }
 
 /* ---- zoomed student (screen 4) ---- */
 #zoom { position: fixed; inset: 0; background: rgba(13,6,25,.85); z-index: 10; display: flex; align-items: center; justify-content: center; padding: 1rem; overscroll-behavior: contain; }
