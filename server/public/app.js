@@ -938,7 +938,10 @@ function renderZoomTabs() {
           wsSend({ type: "closeTabs", classId: watching.id, students: [zoomEmail], tabIds: [tab.id], titles: [tab.title || host] });
         } })
       : "";
-    const go = /^https?:/.test(tab.url) && !tab.active
+    // canFocus === false: the server says this Chromebook's extension is too old for Go here (older servers don't send it).
+    const go = /^https?:/.test(tab.url) && !tab.active && f.canFocus === false
+      ? el("span", { className: "muted", style: "font-size:.85rem;white-space:nowrap", textContent: "Go here: update needed", title: `This Chromebook runs extension ${f.ext || "(unknown)"}; Go here needs 0.17.0 or newer. Restarting the Chromebook usually updates it.` })
+      : /^https?:/.test(tab.url) && !tab.active
       ? el("button", { className: "ghost small", textContent: "Go here", title: "Switch the student to this tab", onclick: () => {
           showErr();
           wsSend({ type: "focusTab", classId: watching.id, students: [zoomEmail], tabId: tab.id, title: tab.title || host });
@@ -1798,6 +1801,19 @@ function renderHealth() {
   box.replaceChildren(t);
 }
 $("hlthbehind").onchange = renderHealth;
+// "Check for updates now": connected Chromebooks (extension 0.17.2+) ask Chrome for a new version right away and
+// reload into it; older ones keep Chrome's own schedule (every few hours, or a restart).
+$("hlthupdate").onclick = async () => {
+  const b = $("hlthupdate");
+  b.disabled = true;
+  try {
+    const r = await api("POST", "/api/settings/chromebooks/check-update");
+    $("hlthsum").textContent = `Asked ${plural(r.asked, "connected Chromebook")} to check for an update now.` +
+      (r.old ? ` ${plural(r.old, "Chromebook")} on a version older than ${r.needs} can't do this yet and will update on their own schedule (or when restarted).` : "") +
+      " Refresh in a minute or two to see new versions.";
+  } catch (e) { $("hlthsum").textContent = e.message; }
+  setTimeout(() => (b.disabled = false), 5000);
+};
 $("hlthbtn").onclick = () => loadChromebooks().catch(showErr);
 
 // ---- Sign-in (Google) ----

@@ -129,6 +129,7 @@ export interface LiveHooks {
   onStudentKeyChange: () => void;
   connectedVersions: () => { version: string; count: number }[];
   studentHealth: () => unknown;
+  requestUpdateChecks: () => { asked: number; old: number; needs: string };
   dropDevice: (deviceId: string, code: number, reason: string) => void;
   concerningChanged: () => void;
   screenChanged: () => void;
@@ -733,6 +734,12 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
   // Settings -> Chromebook health: every student's last known extension version (online or not), plus the last health
   // report of the ones connected right now (index.ts studentHealth).
   app.get("/api/settings/chromebooks", { preHandler: requireAdmin }, async () => live.studentHealth());
+  // "Check for updates now": every connected Chromebook (extension 0.17.2+) asks Chrome for a new version right away.
+  app.post("/api/settings/chromebooks/check-update", { preHandler: requireAdmin }, async (req) => {
+    const r = live.requestUpdateChecks();
+    logActivity({ actor: req.user!.email, action: "settings", target: "extension updates", detail: `check now: ${r.asked} Chromebook(s) asked` });
+    return r;
+  });
 
   // ---- how Chromebooks prove who they are (verified Google sign-in, device keys) ----
   // Public on purpose (the extension asks before it has any credentials): which Google client to ask for a sign-in token

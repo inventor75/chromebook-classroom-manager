@@ -264,6 +264,7 @@ function handleCommand(msg) {
   else if (msg.type === "announce") showAnnouncement(msg);
   else if (msg.type === "closeTabs") closeTabs(msg.tabIds);
   else if (msg.type === "focusTab") focusTab(msg.tabId);
+  else if (msg.type === "checkUpdate") checkForUpdate();
   else if (msg.type === "mute") setMute(msg);
   else if (msg.type === "sound") playSound(msg);
   else if (msg.type === "timer") setTimer(msg);
@@ -807,8 +808,27 @@ async function focusTab(tabId) {
   const tab = await chrome.tabs.get(tabId).catch(() => null);
   if (!tab || !/^https?:/.test(tab.url || tab.pendingUrl || "")) return;
   await chrome.tabs.update(tab.id, { active: true }).catch(() => {});
-  chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
+  await chrome.windows.update(tab.windowId, { focused: true }).catch(() => {});
+  // A minimized window can take focus and stay minimized, so the student would see nothing change: bring it back up
+  // (maximized, the usual Chromebook layout).
+  const win = await chrome.windows.get(tab.windowId).catch(() => null);
+  if (win?.state === "minimized") chrome.windows.update(tab.windowId, { state: "maximized", focused: true }).catch(() => {});
 }
+
+// ---------- "check for updates now" (Settings -> Chromebooks) ----------
+// An admin asked every connected Chromebook to look for a new extension version right away instead of waiting for
+// Chrome's own check (every few hours). If one is found, Chrome downloads it and fires onUpdateAvailable; reloading
+// then installs it and the extension reconnects within seconds. A locked screen is left alone: it updates later.
+let updateAsked = false;
+async function checkForUpdate() {
+  updateAsked = true;
+  const r = await chrome.runtime.requestUpdateCheck().catch((e) => ({ status: "error: " + e.message }));
+  console.log("update check:", r?.status, r?.version || "");
+}
+chrome.runtime.onUpdateAvailable.addListener((d) => {
+  console.log("update ready:", d.version);
+  if (updateAsked && !lockState) chrome.runtime.reload();
+});
 
 // ---------- push a URL ----------
 async function openUrl(raw) {

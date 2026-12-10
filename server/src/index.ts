@@ -222,6 +222,7 @@ const EXT_MODES = "0.9.0";
 const EXT_TIMER = "0.12.0"; // countdown timer shown on students' screens
 const EXT_SOUND = "0.12.0"; // sounds a teacher plays on a Chromebook, and students' replies to messages
 const EXT_FOCUS_TAB = "0.17.0"; // "go to this tab": bring one of the student's open tabs to the front
+const EXT_UPDATE_CHECK = "0.17.2"; // "check for updates now" from Settings -> Chromebooks
 /** Sounds a teacher can play on a Chromebook. Files live in public/sounds. */
 const SOUNDS: Record<string, string> = { ding: "Ding", chime: "Chime", buzzer: "Buzzer", siren: "Siren" };
 /** Extension version with page history, concerning-content checks, device keys and verified sign-in. */
@@ -836,6 +837,11 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
     if (!tg.only || tg.only.length !== 1 || !Number.isInteger(m.tabId) || m.tabId < 0)
       return send(socket, { type: "error", error: "pick a tab on one student" });
     const r = sendToStudents(tg.members, { type: "focusTab", tabId: m.tabId }, EXT_FOCUS_TAB);
+    // Skipped because the Chromebook's extension is too old: say so plainly instead of a quiet status line.
+    if (r.old && !r.count) {
+      const v = [...students.values()].find((s) => tg.members.has(s.email))?.version ?? "unknown";
+      return send(socket, { type: "error", error: `Go here needs extension ${EXT_FOCUS_TAB} or newer; this Chromebook has ${v}. It will work once the Chromebook updates (restarting it usually does that).` });
+    }
     send(socket, { type: "sent", what: "focusTab", ...r });
     logActivity({ actor: t.user.email, action: "focus-tab", classId: tg.classId, target: describeStudents(tg.only),
       detail: String(m.title ?? "").slice(0, 120) });
@@ -1381,6 +1387,14 @@ registerRoutes(app, onRosterChange, {
   },
   // Every student whose extension ever reported in, online or not, with its last version and (when connected) its
   // self-reported health. Settings → Chromebooks, admins only. Behind = older than the newest version anyone runs.
+  // "Check for updates now": asks every connected Chromebook new enough to understand it to check right away.
+  requestUpdateChecks: () => {
+    let asked = 0, old = 0;
+    for (const s of students.values()) {
+      if (extAtLeast(s, EXT_UPDATE_CHECK)) { send(s.socket, { type: "checkUpdate" }); asked++; } else old++;
+    }
+    return { asked, old, needs: EXT_UPDATE_CHECK };
+  },
   studentHealth: () => {
     const saved = listExtVersions().rows;
     const online = new Map<string, Student>();
@@ -1582,6 +1596,8 @@ app.get("/ws/student", { websocket: true }, (socket, req) => {
       url: typeof m.url === "string" ? m.url.slice(0, 500) : "",
       title: typeof m.title === "string" ? m.title.slice(0, 200) : "",
       tabs: cleanTabs(m.tabs), // every open tab (extension 0.7.0+); undefined from older extensions
+      ext: student.version, // so the tab list can say "Go here" needs a newer extension instead of offering it
+      canFocus: extAtLeast(student, EXT_FOCUS_TAB),
       ts: Date.now(),
     };
     // Relayed, never written to disk. Each student's newest grid picture stays in memory for the "All students" view
