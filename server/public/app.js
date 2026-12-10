@@ -566,6 +566,7 @@ function watchClass(c) {
   $("classessec").classList.add("hidden");
   $("live").classList.remove("hidden");
   window.scrollTo(0, 0);
+  remember();
 }
 // Students under a stricter school web filter (no reasons or group names), marked on their tiles.
 let restricted = new Set();
@@ -584,6 +585,7 @@ function stopWatching() {
   wsSend({ type: "watch", classId: null });
   $("live").classList.add("hidden");
   if (view === "classes") $("classessec").classList.remove("hidden");
+  remember();
 }
 $("stopwatch").onclick = stopWatching;
 
@@ -939,11 +941,13 @@ function openZoom(email) {
   updateLockUi();
   $("zoom").classList.remove("hidden");
   wsSend({ type: "focus", email });
+  remember();
 }
 function closeZoom(notify = true) {
   zoomEmail = null;
   $("zoom").classList.add("hidden");
   if (notify) wsSend({ type: "focus", email: null });
+  remember();
 }
 // Like cmd(), but always aimed at just the zoomed student.
 const just = (type, extra) => wsSend({ type, classId: watching.id, students: [zoomEmail], ...extra });
@@ -1601,6 +1605,7 @@ function showSection(id, force) {
     "sec-directory": loadDirSettings, "sec-security": loadSecurity, "sec-screen": loadScreen, "sec-concerning": loadConcerningSettings, "sec-backups": loadBackups,
     "sec-activity": () => loadActivity(false), "sec-chatlog": () => loadChatLog(false), "sec-shots": () => loadShots(false) }[id];
   if (load) load().catch(showErr);
+  remember();
 }
 for (const b of document.querySelectorAll("#setnav button")) b.onclick = () => showSection(b.dataset.sec);
 for (const id of ["sec-school", "sec-server", "sec-google", "sec-security", "sec-screen", "sec-concerning"]) {
@@ -2280,12 +2285,89 @@ function showView(v) {
   if (v === "settings") { loadSettingsDots().catch(() => {}); showSection(section, true); }
   if (v === "filters") loadFilters().catch(showErr); // filters.js
   window.scrollTo(0, 0);
+  remember();
 }
 $("classesbtn").onclick = () => { if (view === "classes" && watching) stopWatching(); showView("classes"); };
 $("modesbtn").onclick = () => showView("modes");
 $("usersbtn").onclick = () => showView("users");
 $("settingsbtn").onclick = () => showView("settings");
 $("filtersbtn").onclick = () => showView("filters");
+
+// ---------- the browser's Back and Forward buttons ----------
+// Every screen is in this one page, so without help the browser sees a single page: Back would leave the site (often
+// to the Google sign-in), and a reload would always land on the class list. So each screen change writes where we are
+// into the address after "#" as a new history entry (remember), and Back/Forward (popstate) reopen that screen
+// (applyRoute). The addresses:
+//   #classes                 the class list
+//   #class/<id>              the live view of a class      #class/<id>/<email>   ...with one student zoomed in
+//   #modes  #users           those pages
+//   #settings/<section>      a Settings section (ids in SECTIONS)
+//   #filters/<section>       a Filters sub-page (ids in FSECTIONS, filters.js)
+// A reload or a bookmark opens the same screen again. Shared mode links (#mode=...) are handled by openModeLink.
+let routeReady = false; // false until boot has opened the first screen; nothing is remembered before that
+let routing = false; // true while Back/Forward reopens a screen, so that doesn't add new entries
+function currentRoute() {
+  if (me && me.role === "filter") return `#filters/${fsection}`;
+  if (view === "classes") return watching ? `#class/${watching.id}` + (zoomEmail ? "/" + encodeURIComponent(zoomEmail) : "") : "#classes";
+  if (view === "settings") return `#settings/${section}`;
+  if (view === "filters") return `#filters/${fsection}`;
+  return "#" + view;
+}
+const routeUrl = () => location.pathname + location.search + currentRoute();
+// Adds a history entry for the screen now showing (called at the end of everything that changes screens).
+function remember() {
+  if (!routeReady || routing || location.hash === currentRoute()) return;
+  history.pushState(null, "", routeUrl());
+}
+// Opens the screen an address names. Unknown or not-allowed addresses land on the first page instead.
+function applyRoute(hash) {
+  const [kind, a, b] = hash.replace(/^#/, "").split("/").map((x) => { try { return decodeURIComponent(x); } catch { return x; } });
+  routing = true;
+  try {
+    // Pop-ups that aren't part of the address close on Back.
+    if (codeView) closeCodeView();
+    if (!$("shotview").classList.contains("hidden")) $("shotvclose").click();
+    if (me.role === "filter" || kind === "filters") {
+      if (me.role !== "admin" && me.role !== "filter") return applyRoute("#classes");
+      const fs = FSECTIONS.includes(a) ? a : fsection;
+      if (view === "filters") { if (fs !== fsection) showFSection(fs); }
+      else { fsection = fs; showView("filters"); }
+      return;
+    }
+    if (kind === "settings" && me.role === "admin") {
+      const sec = SECTIONS.includes(a) ? a : section;
+      if (view === "settings") showSection(sec);
+      else { const before = section; section = sec; showView("settings"); if (view !== "settings") section = before; }
+      return;
+    }
+    if (kind === "modes" || (kind === "users" && me.role === "admin")) return showView(kind);
+    const c = kind === "class" && classes.find((x) => String(x.id) === a);
+    if (c) {
+      if (view !== "classes") showView("classes");
+      if (view !== "classes") return; // stayed on Settings with unsaved changes
+      if (!watching || watching.id !== c.id) { closeZoom(); watchClass(c); }
+      if (b && b !== zoomEmail && screensOn) openZoom(b);
+      else if (!b && zoomEmail) closeZoom();
+      return;
+    }
+    if (view !== "classes") showView("classes");
+    if (view === "classes" && watching) stopWatching();
+  } finally {
+    routing = false;
+    // The address shows the screen we actually ended up on (e.g. still Settings after "keep my unsaved changes").
+    if (location.hash !== currentRoute()) history.replaceState(null, "", routeUrl());
+  }
+}
+window.addEventListener("popstate", () => {
+  if (!routeReady || !me || /^#mode=/.test(location.hash)) return; // a pasted mode link: openModeLink (hashchange)
+  applyRoute(location.hash);
+});
+// Boot: open the screen the address names (a reload or bookmark), then start remembering.
+function startRouting() {
+  if (location.hash && !/^#mode=/.test(location.hash)) applyRoute(location.hash);
+  history.replaceState(null, "", routeUrl());
+  routeReady = true;
+}
 
 // ---------- page history, red flags and low battery in the class view ----------
 let flagged = new Map(); // email -> time of the last concerning-content mark (shown 30 minutes)
@@ -2330,7 +2412,8 @@ async function start() {
     $("classesbtn").classList.add("hidden");
     $("modesbtn").classList.add("hidden");
     api("GET", "/api/config").then((cfg) => { if (cfg.defaultLook) { localStorage.setItem("schoolLook", cfg.defaultLook); applyLook(); } }).catch(() => {});
-    return showView("filters");
+    showView("filters");
+    return startRouting();
   }
   document.querySelectorAll(".admin-only").forEach((n) => n.classList.toggle("hidden", !admin));
   api("GET", "/api/config").then((cfg) => { if (cfg.defaultLook) { localStorage.setItem("schoolLook", cfg.defaultLook); applyLook(); } }).catch(() => {});
@@ -2338,6 +2421,7 @@ async function start() {
   openModeLink(); // a shared mode link (#mode=...) opens the Modes page with an "Add to my modes" offer
   if (admin) loadExtensionSettings(true).catch(() => {}); // "install the extension" reminder until a student connects
   await loadClasses();
+  startRouting();
   connectWs();
 }
 start();

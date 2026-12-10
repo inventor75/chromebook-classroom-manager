@@ -60,6 +60,7 @@ function showFSection(id) {
     "f-lists": renderLists, "f-online": loadOnline, "f-blocked": loadBlocked, "f-bypass": loadBypass, "f-visits": loadVisits, "f-searches": loadSearches, "f-log": loadFLog,
   }[id];
   if (load) Promise.resolve(load()).catch(showErr);
+  remember(); // app.js: a Back/Forward history entry for this sub-page
 }
 for (const b of document.querySelectorAll("#fnav button")) b.onclick = () => showFSection(b.dataset.fsec);
 
