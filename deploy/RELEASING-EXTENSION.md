@@ -23,7 +23,31 @@ values in `server/extension-defaults.json` before you cut a release, so schools'
 { "id": "<the 32-letter extension ID>", "updateUrl": "https://<your host>/<path>/update.xml" }
 ```
 
-## Cutting a release
+## Cutting a release with one command (your own host)
+If you publish from the machine that holds the key and the folder your host serves, `tools/release-extension.mjs` does
+steps 2 to 4 below and checks the result:
+
+```
+node tools/release-extension.mjs --dry-run      # build and check everything, write nothing
+node tools/release-extension.mjs --commit       # publish the next patch version and commit the raised version
+node tools/release-extension.mjs minor          # or: major, or an exact version like 1.2.3
+```
+
+It picks the next version (or the one already in `extension/manifest.json`, if you raised it yourself), refuses to
+ship uncommitted extension code or a version that isn't newer than the published one, syntax-checks the scripts, signs
+the package, then verifies the signature, that the extension ID matches the one you expect (a wrong key would install a
+second extension), and the packaged manifest. It writes the `.crx` first and swaps `update.xml` in by rename, keeps the
+old `update.xml` as a backup, and finally fetches the public `update.xml` to confirm the new version is being offered.
+
+Its settings live **outside the repository** in `~/.config/classroom/extension-release.json` (or `--config <file>`):
+```json
+{ "url": "https://<your host>", "prefix": "", "key": "/path/outside/repo/key.pem",
+  "dist": "/folder/your/host/serves", "id": "<the 32-letter extension ID>" }
+```
+No server restart is needed when the host serves that folder directly; Chromebooks pick up the new version on their
+next update check.
+
+## Cutting a release by hand
 1. Finish and test the change. If the conversation between extension and server changed in a way an older side can't
    ignore, raise `PROTOCOL` in `extension/background.js` and `SERVER_PROTOCOL` in `server/src/protocol.ts`, and keep the
    server accepting the previous number (`MIN_EXTENSION_PROTOCOL`) for at least one release.

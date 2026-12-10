@@ -11,6 +11,8 @@
 // --prefix path on that address where the files are served. Default /ext, which is what the Classroom server uses
 //         when it hosts the files itself. Use --prefix "" when you publish them at the root of your own static host.
 // --out   output folder (default ./extension-dist). Copy its contents to <install>/extension-dist/ on the server.
+// --version  pack under this version instead of the one in extension/manifest.json (the repo file is not changed).
+//         Used by tools/release-extension.mjs so a dry run can build the next version without touching the repo.
 //
 // The packaged copy gets an update_url pointing at --url; the manifest in the repo is left untouched.
 //
@@ -66,6 +68,10 @@ const mf = files.find((f) => f.name === "manifest.json");
 if (!mf) die("extension/manifest.json not found");
 const manifest = JSON.parse(mf.data.toString("utf8"));
 manifest.update_url = `${base}${prefix}/update.xml`;
+if (args.version !== undefined) {
+  if (!/^\d+(\.\d+){0,3}$/.test(args.version)) die("--version must look like 1.2.3");
+  manifest.version = args.version;
+}
 mf.data = Buffer.from(JSON.stringify(manifest, null, 2) + "\n");
 const version = manifest.version;
 
