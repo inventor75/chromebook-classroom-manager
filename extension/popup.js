@@ -1,41 +1,20 @@
 // popup.js: the script of popup.html, the window that opens from the extension's toolbar icon.
 //
 // Asks the background worker for {type:"status"} (answered in the "messages from the extension's own pages" section
-// of background.js) and lists what is going on: connected or not (with the reason the server turned it away, if any),
-// locked, screen being viewed, class mode, timer, history recording, the student's classes. Also sends {type:"join"}
+// of background.js) and shows whether it is connected (with the reason the server turned it away, if any). Kept short
+// on purpose: what the teacher is doing shows on the screen itself (lock page, timer, block page). Also sends {type:"join"}
 // for a join code and {type:"chat"} for "Message my teacher". The popup has no connection of its own.
 //
 // Toolbar popup: shows whether this Chromebook is connected, and lets a student type a join code.
 // The background worker does the talking to the server (see joinClass in background.js).
 const $ = (id) => document.getElementById(id);
 
-function item(list, text, cls) {
-  const li = document.createElement("li");
-  li.textContent = text;
-  if (cls) li.className = cls;
-  list.append(li);
-}
 function loadStatus() {
   return chrome.runtime.sendMessage({ type: "status" }).then((s) => {
     if (!s) return;
     $("status").classList.toggle("on", s.connected);
     $("statustext").textContent = s.connected ? `Connected as ${s.email}` : s.problem || "Not connected to the classroom server";
-    const now = $("now");
-    now.replaceChildren();
-    if (s.locked) item(now, "Your screen is locked by your teacher", "watch");
-    if (s.mode && s.mode !== "off") item(now, "Your teacher can see your screen", "watch");
-    if (s.rules) {
-      const what = s.rules.mode === "allow" ? "only some sites allowed" : s.rules.mode === "block" ? "some sites blocked" : "";
-      item(now, [s.rules.name ? `Mode: ${s.rules.name}` : "A class mode is on", what].filter(Boolean).join(" · "));
-    }
-    if (s.timer && s.timer.endsAt > Date.now()) item(now, `Timer: ${Math.ceil((s.timer.endsAt - Date.now()) / 60000)} min left${s.timer.label ? " (" + s.timer.label + ")" : ""}`, "watch");
-    if (s.recording) item(now, "The pages you visit are recorded until class ends");
-    if (!now.children.length) item(now, "Nothing right now", "none");
-    const classes = Array.isArray(s.classes) ? s.classes : [];
-    $("classes").replaceChildren();
-    for (const c of classes) item($("classes"), c);
-    $("classessec").hidden = !classes.length;
-    $("ver").textContent = `Version ${s.version}`;
+    $("ver").textContent = `Version ${s.version}.`;
   }).catch(() => {});
 }
 loadStatus();
@@ -61,7 +40,6 @@ $("f").onsubmit = async (e) => {
             ? `You're already in ${r.className}.`
             : `You joined ${r.className}.`;
       $("code").value = "";
-      setTimeout(loadStatus, 800); // the new class shows up once the server sends the list
     } else {
       $("result").className = "err";
       $("result").textContent = (r && r.error) || "Something went wrong. Try again.";
@@ -100,5 +78,5 @@ $("chatform").onsubmit = async (e) => {
     $("chatsend").disabled = false;
   }
 };
-showChat($("chatlog"), "No messages yet this class.");
+showChat($("chatlog"), ""); // hidden while empty (popup.html CSS)
 $("chattext").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("chatform").requestSubmit(); } });

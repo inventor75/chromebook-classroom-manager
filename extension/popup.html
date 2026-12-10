@@ -1,5 +1,6 @@
 <!doctype html>
-<!-- Toolbar popup: connection status, what the teacher is doing right now, join a class, message the teacher.
+<!-- Toolbar popup: connection status, join a class, message the teacher, and a one-line notice that school staff
+     can see and record what happens on the Chromebook.
      Behaviour in popup.js, which asks background.js for everything. -->
 <html lang="en">
 <head>
@@ -23,18 +24,14 @@
     #result:empty { display: none; }
     #result.ok { color: #1e6b31; }
     #result.err, #chatresult.err { color: #b00020; }
-    #chatlog { max-height: 14rem; min-height: 3rem; margin-bottom: .5rem; }
-    #chatform { display: flex; flex-direction: column; gap: .4rem; align-items: stretch; }
-    #chattext { width: 100%; box-sizing: border-box; font: inherit; font-size: .9rem; padding: .45rem .55rem; border: 1px solid var(--line); border-radius: 6px; resize: vertical; min-height: 3.6rem; }
+    #chatlog { max-height: 14rem; margin-bottom: .5rem; }
+    #chatlog:has(.chatempty) { display: none; } /* no "no messages" box: just the message field until there are some */
+    #chatform { display: flex; gap: .4rem; align-items: stretch; }
+    #chattext { flex: 1; min-width: 0; box-sizing: border-box; font: inherit; font-size: .9rem; padding: .45rem .55rem; border: 1px solid var(--line); border-radius: 6px; resize: none; min-height: 2.5rem; }
     #chatresult { margin: .4rem 0 0; font-size: .86rem; }
     #chatresult:empty { display: none; }
     #chatresult.ok { color: #1e6b31; }
-    ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: .35rem; }
-    li { display: flex; gap: .5rem; align-items: baseline; }
-    li::before { content: ""; width: .45rem; height: .45rem; border-radius: 50%; background: var(--accent); flex: none; transform: translateY(-1px); }
-    li.watch::before { background: var(--main); }
-    #now li.none::before { background: var(--line); }
-    #classes li::before { border-radius: 2px; }
+    footer { line-height: 1.35; }
     footer { padding: .5rem 1rem .7rem; font-size: .78rem; }
   </style>
 </head>
@@ -49,28 +46,18 @@
       <input id="code" autocomplete="off" spellcheck="false" maxlength="9" placeholder="ABC-DEF" autofocus>
       <button class="main">Join</button>
     </form>
-    <p class="muted" style="margin:.4rem 0 0;font-size:.82rem">Type the code your teacher is showing.</p>
     <p id="result"></p>
   </section>
   <section id="chatsec">
     <h2><label for="chattext">Message my teacher</label></h2>
     <div id="chatlog" class="chatlog" aria-live="polite"></div>
     <form id="chatform">
-      <textarea id="chattext" rows="2" maxlength="300" placeholder="Type a message to your teacher"></textarea>
+      <textarea id="chattext" rows="1" maxlength="300" placeholder="Type a message"></textarea>
       <button class="main" id="chatsend">Send</button>
     </form>
-    <p class="muted" style="margin:.4rem 0 0;font-size:.78rem">Messages are saved in a log that your school's administrators can read.</p>
     <p id="chatresult"></p>
   </section>
-  <section>
-    <h2>On right now</h2>
-    <ul id="now"></ul>
-  </section>
-  <section id="classessec" hidden>
-    <h2>Your classes</h2>
-    <ul id="classes"></ul>
-  </section>
-  <footer class="muted" id="ver"></footer>
+  <footer class="muted"><span>Your school's admins and teachers can see and record what you do on this Chromebook at any time.</span> <span id="ver"></span></footer>
   <script src="chatview.js"></script>
   <script src="popup.js"></script>
 </body>
