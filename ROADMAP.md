@@ -134,13 +134,22 @@ Docker:
 - [x] Safety alerts: imported word lists (asked for 2026-12-08, extension 0.16.0). Admins add lists from a web
       address (downloaded again nightly) or a pasted/uploaded file, each under a list heading; up to 5,000 words a heading.
 - [ ] Safety alerts: a local AI that reads searches for meaning instead of exact words (future; needs stronger hardware).
-- [ ] Saved website lists ("scenes") and timed focus sessions.
+- [x] Timed focus sessions (2026-12-10): the class timer's "When it ends" can start a mode ("Start a mode…" opens a
+      list of modes), turn the mode off, or lock screens (2026-12-11), for the whole class or one group. Saved website
+      lists ("scenes") are covered by modes. Live view tidied: Mode is one button with a pop-up, no timer presets.
+- [x] **Groups inside a class** (teacher request, built 2026-12-11): a teacher splits a class into groups (from ticked
+      students or at random). The live view shows each group in its own colored box (active students, then not-active
+      ones as smaller rows); one click picks a whole group, and every button, mode and timer then acts on that group
+      only. Groups are saved per class (server/src/groups.ts) and copied when a class is sent to a sub.
 - [ ] Class periods / schedule.
 - [ ] Optional: list every Chromebook the server knows (Settings), and import names/rooms from Google Admin.
-- [ ] Co-teachers and substitutes; monitoring only during school hours.
+- [x] Substitutes (2026-12-10): send a copy of a class to another teacher, who deletes it when done.
+- [ ] Co-teachers sharing one class; monitoring only during school hours.
+- [ ] Lock screen options for students (being designed 2026-12-11).
 - [x] UI refresh: new dashboard (classes, live view, modes, users, settings, light/dark) and student pages
       (extension 0.11.0), per docs/UI-REDESIGN.md. Student replies to messages: front end only, back end to do.
-- [ ] Logo and icons (16/48/128), store screenshots.
+- [x] Logo and icons (red box icon), and a school logo admins upload (2026-12-10).
+- [ ] Store screenshots.
 - [ ] Privacy policy page; optional Chrome Web Store listing.
 - [ ] Verified student identity (Google token) and per-device tokens; CSV class-list import.
 
