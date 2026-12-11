@@ -507,6 +507,36 @@ function setStudentsMode(t: TeacherConn, id: number, emails: string[], m: any, v
   sendRulesState();
   return null;
 }
+/**
+ * Locks or unlocks a class (only = null) or some of its students. Used by the Lock/Unlock buttons and by a timer's
+ * "when it ends: lock screens" choice (`via` then says so in the activity log).
+ */
+function setLock(t: TeacherConn, classId: number, only: string[] | null, locked: boolean, msg: unknown, via = "") {
+  const by = t.user.name ?? t.user.email;
+  const message = String(msg ?? "").trim().slice(0, 200) || DEFAULT_LOCK_MSG;
+  if (only) {
+    // Lock or unlock just the chosen students.
+    for (const e of only) {
+      if (locked) studentLocks.set(e, { message, by, className: classLabel(classId), until: Date.now() + LOCK_MAX_MS, classId });
+      else studentLocks.delete(e);
+    }
+  } else if (locked) {
+    locks.set(classId, { message, by, className: classLabel(classId), until: Date.now() + LOCK_MAX_MS });
+  } else {
+    // Unlocking the class also releases students locked one by one from it.
+    locks.delete(classId);
+    for (const [e, l] of studentLocks) if (l.classId === classId) studentLocks.delete(e);
+  }
+  // A custom lock-screen message is something a student is told, so it goes in the message record too.
+  if (locked && message !== DEFAULT_LOCK_MSG) {
+    const members = new Set(only ?? classMembers(t.user, classId) ?? []);
+    for (const st of students.values()) if (members.has(st.email)) logChat({ student: st.email, teacher: t.user.email, sender: "teacher", classId, text: message, kind: "lock screen" });
+  }
+  recomputeLocks();
+  sendLocks();
+  logActivity({ actor: t.user.email, action: locked ? "lock" : "unlock", classId,
+    target: describeStudents(only), detail: [locked ? message : "", via].filter(Boolean).join(" | ") });
+}
 /** Checks a mode before it is started (or saved on a timer to start later). Returns an error message or null. */
 function checkModeMessage(m: any): string | null {
   if (m.mode === "off") return null;
@@ -647,19 +677,22 @@ function sendTimerStates() {
     }
     const end = t.watchClassId === null ? undefined : timerEnds.get(String(t.watchClassId));
     // Each watched student's own timer, so the live view can show a countdown on each group.
-    const each: Record<string, { endsAt: number; label: string; then?: { off: true } | { name: string } }> = {};
+    const each: Record<string, { endsAt: number; label: string; then?: { lock: true } | { off: true } | { name: string } }> = {};
     for (const e of t.watching) {
       const x = timers.get(e);
       if (x && x.endsAt > now) each[e] = { endsAt: x.endsAt, label: x.label };
     }
     for (const [key, x] of timerEnds) {
       if (!x.emails || x.classId !== t.watchClassId || x.endsAt <= now) continue;
-      for (const e of x.emails) if (each[e]) each[e].then = x.then.mode === "off" ? { off: true } : { name: x.name };
+      for (const e of x.emails) if (each[e]) each[e].then = endInfo(x);
     }
     send(ts, { type: "timerState", endsAt: best?.endsAt ?? null, label: best?.label ?? "", students: each,
-      then: end && end.endsAt > now ? (end.then.mode === "off" ? { off: true } : { name: end.name }) : null });
+      then: end && end.endsAt > now ? endInfo(end) : null });
   }
 }
+/** What a timer's "when it ends" will do, for the dashboard: { lock } | { off } | { name } (a mode starts). */
+const endInfo = (x: { then: any; name: string }): { lock: true } | { off: true } | { name: string } =>
+  x.then.lock === true ? { lock: true } : x.then.mode === "off" ? { off: true } : { name: x.name };
 /**
  * What happens to a class when its timer reaches zero (the teacher's "When it ends" pick): start a mode, or turn the
  * class's mode off. In memory like the timers themselves; a new timer or Stop replaces or cancels it.
@@ -686,6 +719,8 @@ function scheduleTimerEnd(classId: number, t: TeacherConn, then: any, endsAt: nu
   const handle = setTimeout(() => {
     timerEnds.delete(key);
     if (!classExists(classId)) return;
+    // "Lock screens" locks the same students the timer was for; otherwise start (or end) a mode.
+    if (then.lock === true) return void (setLock(t, classId, emails, true, then.message, "when the timer ended"), sendTimerStates());
     const err = emails
       ? setStudentsMode(t, classId, emails, then, "when the timer ended")
       : setClassMode(t, classId, then, "when the timer ended");
@@ -693,7 +728,7 @@ function scheduleTimerEnd(classId: number, t: TeacherConn, then: any, endsAt: nu
     sendTimerStates();
   }, Math.max(0, endsAt - Date.now()));
   handle.unref?.();
-  const name = then.mode === "off" ? "" : (typeof then.name === "string" ? then.name.trim().slice(0, 60) : "") || "a mode";
+  const name = then.lock === true || then.mode === "off" ? "" : (typeof then.name === "string" ? then.name.trim().slice(0, 60) : "") || "a mode";
   timerEnds.set(key, { handle, endsAt, then, name, classId, emails });
 }
 
@@ -795,28 +830,7 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
   } else if (m.type === "lock") {
     const tg = targets(socket, t, m);
     if (!tg) return;
-    const by = t.user.name ?? t.user.email;
-    const message = String(m.message ?? "").trim().slice(0, 200) || DEFAULT_LOCK_MSG;
-    if (tg.only) {
-      // Lock or unlock just the chosen students.
-      for (const e of tg.only) {
-        if (m.locked) studentLocks.set(e, { message, by, className: classLabel(tg.classId), until: Date.now() + LOCK_MAX_MS, classId: tg.classId });
-        else studentLocks.delete(e);
-      }
-    } else if (m.locked) {
-      locks.set(tg.classId, { message, by, className: classLabel(tg.classId), until: Date.now() + LOCK_MAX_MS });
-    } else {
-      // Unlocking the class also releases students locked one by one from it.
-      locks.delete(tg.classId);
-      for (const [e, l] of studentLocks) if (l.classId === tg.classId) studentLocks.delete(e);
-    }
-    // A custom lock-screen message is something a student is told, so it goes in the message record too.
-    if (m.locked && message !== DEFAULT_LOCK_MSG)
-      for (const st of students.values()) if (tg.members.has(st.email)) logChat({ student: st.email, teacher: t.user.email, sender: "teacher", classId: tg.classId, text: message, kind: "lock screen" });
-    recomputeLocks();
-    sendLocks();
-    logActivity({ actor: t.user.email, action: m.locked ? "lock" : "unlock", classId: tg.classId,
-      target: describeStudents(tg.only), detail: m.locked ? message : "" });
+    setLock(t, tg.classId, tg.only, m.locked === true, m.message);
   } else if (m.type === "rules") {
     const id = Number(m.classId);
     if (watchableStudents(t.user, id) === null) return send(socket, { type: "error", error: "no access to that class" });
@@ -924,7 +938,7 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
     // "When it ends": start a mode, or turn the mode off, on the class (or, for a timer on a group or ticked
     // students, on just them).
     const then = m.then && typeof m.then === "object" ? m.then : null;
-    if (then) {
+    if (then && then.lock !== true) {
       const err = checkModeMessage(then);
       if (err) return send(socket, { type: "error", error: err });
     }
@@ -935,7 +949,7 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
     const r = sendToStudents(tg.members, { type: "timer", remainingMs: seconds * 1000, label, by }, EXT_TIMER);
     send(socket, { type: "sent", what: "timer", ...r });
     sendTimerStates();
-    logActivity({ actor: t.user.email, action: "timer", classId: tg.classId, target: describeStudents(tg.only), detail: `${Math.round(seconds / 6) / 10} min${label ? ": " + label : ""}${then ? (then.mode === "off" ? "; then mode off" : `; then mode ${then.name || then.mode}`) : ""}` });
+    logActivity({ actor: t.user.email, action: "timer", classId: tg.classId, target: describeStudents(tg.only), detail: `${Math.round(seconds / 6) / 10} min${label ? ": " + label : ""}${then ? (then.lock === true ? "; then lock" : then.mode === "off" ? "; then mode off" : `; then mode ${then.name || then.mode}`) : ""}` });
   } else if (m.type === "sound") {
     // Play a short sound out loud on the chosen students' Chromebooks (or stop it).
     const tg = targets(socket, t, m);

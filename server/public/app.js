@@ -350,7 +350,7 @@ const wsSend = (o) => ws && ws.readyState === 1 && ws.send(JSON.stringify(o));
 let showAll = (() => { try { return localStorage.getItem("showAllStudents") === "1"; } catch { return false; } })();
 function applyShowWho() {
   for (const r of document.querySelectorAll('input[name="showwho"]')) r.checked = r.value === (showAll ? "all" : "active");
-  $("bars").classList.toggle("allshots", showAll && screensOn);
+  for (const b of document.querySelectorAll("#live .barlist")) b.classList.toggle("allshots", showAll && screensOn);
 }
 for (const r of document.querySelectorAll('input[name="showwho"]')) r.onchange = () => {
   showAll = r.value === "all";
@@ -471,16 +471,17 @@ $("timerstart").onclick = () => {
   const extra = {};
   const pick = $("timerthen").value;
   if (pick === "off") extra.then = { mode: "off" };
+  else if (pick === "lock") extra.then = { lock: true, message: $("lockmsg").value.trim() }; // uses the "+ lock message" text, if any
   else if (pick) {
     const r = ruleSets.find((x) => String(x.id) === pick);
     if (r) extra.then = { name: r.name, mode: r.mode, sites: r.sites, oneTab: !!r.options.oneTab, mute: !!r.options.mute };
   }
   cmd("timer", { seconds: Math.round(minutes * 60), label: $("timerlabel").value.trim(), ...extra });
 };
-// The "When it ends" list: nothing, turn the mode off, or start one of this teacher's modes.
+// The "When it ends" list: nothing, lock the screens, turn the mode off, or start one of this teacher's modes.
 function fillTimerThen() {
   const sel = $("timerthen"), prev = sel.value;
-  sel.replaceChildren(el("option", { value: "" }, "Nothing else"), el("option", { value: "off" }, "Turn the mode off"),
+  sel.replaceChildren(el("option", { value: "" }, "Nothing else"), el("option", { value: "lock" }, "Lock screens"), el("option", { value: "off" }, "Turn the mode off"),
     ...ruleSets.map((r) => el("option", { value: String(r.id) }, `Start mode: ${r.name}`)));
   sel.value = [...sel.options].some((o) => o.value === prev) ? prev : "";
 }
@@ -491,7 +492,7 @@ function showTimer() {
   const left = timerEnds - Date.now();
   const on = left > 0;
   $("timeropen").textContent = on ? `Timer ${Math.floor(left / 60000)}:${String(Math.floor((left % 60000) / 1000)).padStart(2, "0")}` : "Timer";
-  const then = on && timerThen ? (timerThen.off ? " · then the mode turns off" : ` · then mode “${timerThen.name}” starts`) : "";
+  const then = on && timerThen ? (timerThen.lock ? " · then screens lock" : timerThen.off ? " · then the mode turns off" : ` · then mode “${timerThen.name}” starts`) : "";
   $("timerstat").textContent = on ? `Running${timerLabel ? ": " + timerLabel : ""}${then}` : "";
   updateGroupHeads();
 }
@@ -633,7 +634,8 @@ function clusterFor(g) {
       el("div", { className: "ghead" }, el("span", { className: "gname" }), el("span", { className: "gcount" }),
         el("span", { className: "gstat gmode", hidden: true }), el("span", { className: "gstat gtimer", hidden: true }),
         el("span", { className: "sp" }), sel),
-      el("div", { className: "ggrid" }));
+      el("div", { className: "ggrid" }),
+      el("div", { className: "gbars barlist" + (showAll && screensOn ? " allshots" : "") }));
     clusterCache.set(id, c);
   }
   c.dataset.gid = id;
@@ -646,28 +648,31 @@ function clusterFor(g) {
   };
   return c;
 }
-// Puts the active tiles into their group boxes, in the teacher's group order, then "Not in a group".
-function placeGrouped(active) {
+// Puts every tile into its group's box, in the teacher's group order, then "Not in a group": active tiles in the
+// box's grid, not-active ones as smaller rows under them.
+function placeGrouped(active, idle) {
   const grid = $("grid");
   grid.classList.add("grouped");
-  const byGroup = new Map();
-  const rest = [];
-  for (const t of active) {
-    const g = groupOf.get(t.dataset.email);
-    if (g) { if (!byGroup.has(g.id)) byGroup.set(g.id, []); byGroup.get(g.id).push(t); } else rest.push(t);
-  }
+  const sort = (list) => {
+    const by = new Map();
+    for (const t of list) { const g = groupOf.get(t.dataset.email); const k = g ? g.id : "none"; if (!by.has(k)) by.set(k, []); by.get(k).push(t); }
+    return by;
+  };
+  const act = sort(active), off = sort(idle);
   const boxes = [];
   const keep = new Map();
   for (const g of watching.groups) {
     const c = clusterFor(g);
     keep.set(String(g.id), c);
-    placeInOrder(c.querySelector(".ggrid"), byGroup.get(g.id) || []);
+    placeInOrder(c.querySelector(".ggrid"), act.get(g.id) || []);
+    placeInOrder(c.querySelector(".gbars"), off.get(g.id) || []);
     boxes.push(c);
   }
-  if (rest.length) {
+  if (act.has("none") || off.has("none")) {
     const c = clusterFor(null);
     keep.set("none", c);
-    placeInOrder(c.querySelector(".ggrid"), rest);
+    placeInOrder(c.querySelector(".ggrid"), act.get("none") || []);
+    placeInOrder(c.querySelector(".gbars"), off.get("none") || []);
     boxes.push(c);
   }
   clusterCache = keep;
@@ -692,7 +697,7 @@ function updateGroupHeads() {
     for (const e of m) { const x = studentTimers[e]; if (x && x.endsAt > end) ({ endsAt: end, label, then } = { endsAt: x.endsAt, label: x.label, then: x.then || null }); }
     const tm = c.querySelector(".gtimer");
     tm.hidden = !g || end <= now;
-    tm.textContent = end > now ? `⏱ ${mmss(end - now)}${label ? " " + label : ""}${then ? (then.off ? " · then mode off" : ` · then “${then.name}”`) : ""}` : "";
+    tm.textContent = end > now ? `⏱ ${mmss(end - now)}${label ? " " + label : ""}${then ? (then.lock ? " · then lock" : then.off ? " · then mode off" : ` · then “${then.name}”`) : ""}` : "";
     const picked = m.length > 0 && m.every((e) => selected.has(e));
     c.classList.toggle("picked", !!g && picked);
     c.querySelector(".ghead button").textContent = g ? (picked ? "Unselect group" : "Select group") : "Select these";
@@ -1022,9 +1027,14 @@ function updateTiles() {
   const key = active.map((t) => t.dataset.title).join("|") + "#" + idle.map((t) => t.dataset.title).join("|");
   if (key !== placed) {
     placed = key;
-    if ((watching.groups || []).length) placeGrouped(active);
+    // With groups, each group's box holds its own active tiles and, under them, its not-active ones (groups come
+    // before the active / not-active split), so the "Not active" section is hidden.
+    const grouped = (watching.groups || []).length > 0;
+    if (grouped) placeGrouped(active, idle);
     else { $("grid").classList.remove("grouped"); placeInOrder($("grid"), active); }
-    placeInOrder($("bars"), idle);
+    placeInOrder($("bars"), grouped ? [] : idle);
+    $("bars").classList.toggle("hidden", grouped);
+    $("idlehead").classList.toggle("hidden", grouped);
   }
   updateGroupHeads();
   $("activecount").textContent = String(active.length);
@@ -1092,7 +1102,7 @@ setInterval(() => {
     const note = t.querySelector(".stale"); if (!note) continue;
     const img = t.querySelector("img");
     // Not-active tiles in "All students" say when their picture was taken instead.
-    const old = showAll && screensOn && !img.hidden && t.parentNode === $("bars");
+    const old = showAll && screensOn && !img.hidden && !!t.parentNode?.classList?.contains("barlist");
     const at = shotAt.get(t.dataset.email);
     const txt = img.hidden ? "" : old ? (at ? `Last picture ${new Date(at).toDateString() === new Date().toDateString() ? clock(at) : new Date(at).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}` : "")
       : staleNote(t.dataset.email, t.dataset.cantCapture === "1");

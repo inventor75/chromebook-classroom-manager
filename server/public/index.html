@@ -17,7 +17,7 @@
   <title>Classroom Manager</title>
   <script src="/theme.js?v=8"></script>
   <link rel="icon" id="favicon" href="/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/app.css?v=16">
+  <link rel="stylesheet" href="/app.css?v=17">
 </head>
 <body>
   <!-- ===== Screen 1: sign-in ===== -->
@@ -202,7 +202,7 @@
           <input id="timermin" type="number" min="0.5" max="240" step="0.5" value="10" style="width:5rem" aria-label="Minutes"><span class="muted">min</span>
           <input id="timerlabel" placeholder="What for? (optional, e.g. Quiz)" maxlength="40" style="flex:1;min-width:10rem">
           <label class="muted" for="timerthen" style="color:inherit">When it ends</label>
-          <select id="timerthen" title="What happens to the class when the timer reaches zero"><option value="">Nothing else</option><option value="off">Turn the mode off</option></select>
+          <select id="timerthen" title="What happens to the class when the timer reaches zero"><option value="">Nothing else</option><option value="lock">Lock screens</option><option value="off">Turn the mode off</option></select>
           <button id="timerstart" class="solid">Start</button><button id="timerstop">Stop</button><button type="button" class="ghost boxclose">Done</button>
           <span id="timerstat" class="muted"></span></div>
         <div id="pushbox" class="popbox hidden"><span class="what">Open a page</span>
@@ -235,8 +235,8 @@
           </div>
           <button id="screens" class="quiet small">Hide screens</button></div>
         <div id="grid"></div>
-        <div class="sechead"><h2>Not active <span id="idlecount" class="tag"></span></h2></div>
-        <div id="bars"></div>
+        <div id="idlehead" class="sechead"><h2>Not active <span id="idlecount" class="tag"></span></h2></div>
+        <div id="bars" class="barlist"></div>
       </section>
 
       <!-- ===== Screen 5: modes ===== -->
@@ -856,7 +856,7 @@
     <div id="reqbody"></div>
   </aside>
   <div id="toasts" aria-live="polite"></div>
-  <script src="/app.js?v=32"></script>
+  <script src="/app.js?v=33"></script>
   <script src="/filters.js?v=4"></script>
 </body>
 </html>
