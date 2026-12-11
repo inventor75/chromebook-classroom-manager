@@ -464,7 +464,6 @@ $("timeropen").onclick = () => toggleBox("timerbox", "timermin");
 // ---- class timer ----
 let timerEnds = 0, timerLabel = "", timerThen = null;
 let studentTimers = {}; // { email: { endsAt, label, then } } each watched student's own timer (for group headers)
-for (const b of document.querySelectorAll(".tpre")) b.onclick = () => { $("timermin").value = b.dataset.min; };
 $("timerstart").onclick = () => {
   const minutes = Number($("timermin").value);
   if (!(minutes >= 0.5 && minutes <= 240)) return showErr(new Error("Pick a time between half a minute and 4 hours."));
