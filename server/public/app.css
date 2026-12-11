@@ -382,3 +382,38 @@ p.subcopy { margin: 0 0 .5rem; }
 /* The school's logo in place of the red box (applyLogo in app.js). */
 .logo.haslogo { background-color: transparent; background-size: contain; background-repeat: no-repeat; background-position: center; border-radius: 0; width: 2rem; height: 2rem; }
 .logo.big.haslogo { width: 5rem; height: 5rem; }
+
+/* ---- groups inside a class (live view): colored clusters, chips in the scope bar, the Groups box ---- */
+.groupchips { display: inline-flex; gap: .35rem; flex-wrap: wrap; }
+.gchip { display: inline-flex; align-items: center; gap: .35rem; padding: .15rem .6rem; font-size: .82rem; border-radius: 99px; border: 2px solid var(--gc); background: var(--card); color: var(--text); }
+.gchip::before { content: ""; width: .6rem; height: .6rem; border-radius: 50%; background: var(--gc); }
+.gchip.on { background: var(--gc); color: #fff; }
+.gchip.on::before { background: #fff; }
+.scope.some .gchip { color: var(--text); background: var(--card); border-color: var(--gc); }
+.scope.some .gchip.on { background: var(--gc); color: #fff; border-color: #fff; }
+#grid.grouped { display: flex; flex-direction: column; gap: .9rem; }
+.gcluster { border: 3px solid var(--gc); border-radius: 14px; padding: .5rem .7rem .75rem; background: color-mix(in srgb, var(--gc) 7%, transparent); }
+.gcluster.nogroup { border-style: dashed; border-width: 2px; --gc: var(--line-strong); background: none; }
+.gcluster.picked { box-shadow: 0 0 0 3px color-mix(in srgb, var(--gc) 35%, transparent); }
+.ghead { display: flex; align-items: center; gap: .6rem; flex-wrap: wrap; margin-bottom: .5rem; }
+.ghead .gname { font-weight: 700; color: var(--gc); font-size: 1rem; }
+.gcluster.nogroup .ghead .gname { color: var(--muted); }
+.ghead .gcount { color: var(--muted); font-size: .85rem; }
+.ghead .gstat { font-size: .78rem; font-weight: 600; border-radius: 99px; padding: .05rem .55rem; background: var(--gc); color: #fff; }
+.ghead .gstat[hidden] { display: none; }
+.ghead .sp { flex: 1; }
+.ggrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: .8rem; }
+#grid.noshots .ggrid { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
+.ggrid:empty::before { content: "Nobody in this group is active right now."; color: var(--muted); font-size: .85rem; }
+.tile.ingroup { border-color: var(--gc); border-width: 2px; }
+#bars .tile.ingroup { border-left: 6px solid var(--gc); }
+.tile .b-mode { background: var(--accent) !important; }
+.groupbox { flex-direction: column; align-items: stretch; }
+.groupbox .gtop { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; }
+.groupbox .gtop input[type=number] { flex: none; min-width: 0; width: 4rem; }
+.groupbox .grow { display: flex; gap: .5rem; align-items: center; flex-wrap: wrap; border-left: 6px solid var(--gc); padding: .3rem .5rem; border-radius: 6px; background: color-mix(in srgb, var(--gc) 8%, transparent); }
+.groupbox .grow input { flex: 0 1 14rem; min-width: 8rem; }
+.groupbox .gdot { width: 1.6rem; height: 1.6rem; border-radius: 50%; border: 2px solid var(--card); box-shadow: 0 0 0 1px var(--line-strong); background: var(--gc); padding: 0; }
+.groupbox .gwho { color: var(--muted); font-size: .82rem; flex: 1; min-width: 10rem; }
+#grid .tile.ingroup .b-mode { display: none; } /* the group's header already shows it */
+.tile .b-mode { max-width: 9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

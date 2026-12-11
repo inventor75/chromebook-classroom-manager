@@ -11,6 +11,7 @@
 //                  GET /api/me, POST /api/account/password [even if must change]
 //   Setup wizard   GET /api/setup/status, POST /api/setup/code, POST /api/setup [public, need the setup code]
 //   Classes        GET|POST /api/classes, PATCH|DELETE /api/classes/:id, GET /api/classes/:id/restricted [user]
+//                  PUT /api/classes/:id/groups [user, class owner or admin]       (groups inside a class, groups.ts)
 //   Class modes    GET|POST /api/rule-sets, PUT|DELETE /api/rule-sets/:id [user]   (saved modes, rulesets.ts)
 //                  POST /api/rule-sets/:id/send, GET /api/rule-sets/:id/link, GET /api/mode-recipients,
 //                  GET|POST /api/mode-links/:token [user]   (teachers sending each other a copy of a mode)
@@ -38,6 +39,7 @@
 // =====================================================================================================================
 
 import { clearLogo, getLogo, logoVersion, setLogo } from "./branding.js";
+import { classGroups, cleanGroups, setClassGroups } from "./groups.js";
 import type { FastifyInstance } from "fastify";
 import fs from "node:fs";
 import path from "node:path";
@@ -117,7 +119,7 @@ const clean = (s: unknown, max = 100) => String(s ?? "").trim().slice(0, max);
 
 /** A class as the dashboard sees it: students, Chromebooks tied to it, and join codes that still work. */
 const withMembers = (c: ClassRow) => ({
-  ...classWithStudents(c), devices: classDevices(c.id), codes: activeJoinCodes(c.id),
+  ...classWithStudents(c), devices: classDevices(c.id), codes: activeJoinCodes(c.id), groups: classGroups(c.id),
   copiedFrom: (db.prepare("SELECT copied_from FROM classes WHERE id = ?").get(c.id) as { copied_from: string | null } | undefined)?.copied_from ?? null,
 });
 const loadClass = (id: number) =>
@@ -352,6 +354,23 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
     return { ok: true };
   });
 
+  // ---- groups inside a class (groups.ts) ----
+  // The live view's Groups box saves the whole list at once. Answers with the class, like PATCH.
+  app.put("/api/classes/:id/groups", { preHandler: requireUser }, async (req, reply) => {
+    const u = req.user!;
+    const id = Number((req.params as any).id);
+    const c = loadClass(id);
+    if (!c || !canEdit(u, c)) return reply.code(404).send({ error: "class not found" });
+    const r = cleanGroups((req.body as any)?.groups);
+    if ("error" in r) return reply.code(400).send({ error: r.error });
+    const before = classGroups(id);
+    setClassGroups(id, r.groups);
+    const names = (l: { name: string; students: string[] }[]) => l.map((g) => `${g.name} (${g.students.length})`).join(", ");
+    if (names(before) !== names(r.groups))
+      logActivity({ actor: u.email, action: "class-groups", classId: id, detail: names(r.groups) || "no groups" });
+    return withMembers(c);
+  });
+
   // ---- sending a copy of a class to a substitute ----
   // Same idea as sending a mode: the copy (name, period, students and the room's Chromebooks) appears at once in the
   // other teacher's classes, marked with who sent it. It's a separate class: the sub deletes it when they're done,
@@ -376,6 +395,7 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
       newId = Number(r.lastInsertRowid);
       db.prepare("INSERT INTO class_students (class_id, student_email) SELECT ?, student_email FROM class_students WHERE class_id = ?").run(newId, id);
       db.prepare("INSERT INTO class_devices (class_id, device_id, added_at) SELECT ?, device_id, ? FROM class_devices WHERE class_id = ?").run(newId, Date.now(), id);
+      db.prepare("INSERT INTO class_groups (class_id, position, name, color, students) SELECT ?, position, name, color, students FROM class_groups WHERE class_id = ?").run(newId, id);
       db.exec("COMMIT");
     } catch (err) {
       db.exec("ROLLBACK");

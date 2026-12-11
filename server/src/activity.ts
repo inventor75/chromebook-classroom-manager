@@ -47,6 +47,7 @@ export type ActivityAction =
   | "blocked-site"
   | "class-create"
   | "class-edit"
+  | "class-groups"
   | "class-delete"
   | "join-code"
   | "joined"

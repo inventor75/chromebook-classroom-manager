@@ -15,6 +15,8 @@
 //   v12 unblock_requests (unblock.ts)
 //   v13 concerning_sources (concerning.ts, imported safety-alert word lists)
 //   v14 screenshots (screenshots.ts, teacher-taken pictures of a student's screen, with who/when/why)
+//   v15 extension_reports (extversions.ts)         v16 classes.copied_from (routes.ts, class sent to a sub)
+//   v17 class_groups (groups.ts, groups of students inside a class)
 //
 // Note on comments inside old migrations: they describe the database as it was when that migration shipped. For
 // example v2 says a local username never contains "@"; today local accounts use an email address as the username
@@ -541,6 +543,25 @@ CREATE TABLE extension_reports (
     // dashboard can mark it as a copy and suggest deleting it when they're done.
     up: (db) => {
       db.exec(`ALTER TABLE classes ADD COLUMN copied_from TEXT;`);
+    },
+  },
+  {
+    version: 17,
+    name: "Groups of students inside a class",
+    // A teacher splits a class into groups (groups.ts): each has a name, a color for its border in the live view,
+    // and its students (a JSON list of emails; a student is in at most one group of a class).
+    up: (db) => {
+      db.exec(`
+CREATE TABLE class_groups (
+  id        INTEGER PRIMARY KEY AUTOINCREMENT,
+  class_id  INTEGER NOT NULL REFERENCES classes(id) ON DELETE CASCADE,
+  position  INTEGER NOT NULL DEFAULT 0,
+  name      TEXT NOT NULL,
+  color     TEXT NOT NULL,
+  students  TEXT NOT NULL DEFAULT '[]'
+);
+CREATE INDEX idx_class_groups_class ON class_groups (class_id, position);
+`);
     },
   },
 ];

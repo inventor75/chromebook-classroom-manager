@@ -273,6 +273,9 @@ interface RulesInfo {
   until: number;
 }
 const rules = new Map<number, RulesInfo>();
+// Modes started on some students of a class (a group, or ticked tiles), by student email. More specific than the
+// class's mode, so it wins over it while both run. Starting or stopping a mode for the whole class clears these.
+const studentRules = new Map<string, RulesInfo & { classId: number }>();
 const RULES_MAX_MS = 2 * 60 * 60 * 1000;
 
 /** Sends one JSON message if the socket is still open (readyState 1); silently skips closed sockets. */
@@ -411,10 +414,13 @@ function sendLocks(only?: [WebSocket, TeacherConn]) {
  */
 function recomputeRules() {
   for (const s of students.values()) {
-    if (!rules.size && !s.rulesKey) continue;
+    if (!rules.size && !studentRules.size && !s.rulesKey) continue;
     let info: RulesInfo | null = null;
     s.rulesClassId = null;
-    for (const cid of classIdsFor(s)) {
+    const cids = classIdsFor(s);
+    const own = studentRules.get(s.email);
+    if (own && cids.includes(own.classId)) (info = own), (s.rulesClassId = own.classId);
+    else for (const cid of cids) {
       const r = rules.get(cid);
       if (r && (!info || r.until > info.until)) (info = r), (s.rulesClassId = cid);
     }
@@ -436,7 +442,10 @@ function sendRulesState(only?: [WebSocket, TeacherConn]) {
     const out: Record<number, { mode: string; name: string; sites: string[]; oneTab: boolean; mute: boolean }> = {};
     for (const [id, r] of rules)
       if (watchableStudents(t.user, id) !== null) out[id] = { mode: r.mode, name: r.name, sites: r.sites, oneTab: r.oneTab, mute: r.mute };
-    send(socket, { type: "rulesState", rules: out });
+    // Modes on some students (groups): only for the class this dashboard has open. { email: { name, mode } }
+    const some: Record<string, { name: string; mode: string }> = {};
+    for (const [e, r] of studentRules) if (r.classId === t.watchClassId) some[e] = { name: r.name, mode: r.mode };
+    send(socket, { type: "rulesState", rules: out, students: some });
   }
 }
 
@@ -446,8 +455,13 @@ function sendRulesState(only?: [WebSocket, TeacherConn]) {
  * there was nothing to turn off, or null when it worked (dashboards and Chromebooks are then told).
  */
 function setClassMode(t: TeacherConn, id: number, m: any, via = ""): string | null {
+  const err0 = checkModeMessage(m);
+  if (err0) return err0;
+  // A mode for the whole class replaces (or, turned off, ends) the modes running on its groups too.
+  let hadSome = false;
+  for (const [e, r] of studentRules) if (r.classId === id) (studentRules.delete(e), (hadSome = true));
   if (m.mode === "off") {
-    if (!rules.delete(id)) return "unchanged";
+    if (!rules.delete(id) && !hadSome) return "unchanged";
     logActivity({ actor: t.user.email, action: "rules-off", classId: id, detail: via });
   } else if (m.mode === "allow" || m.mode === "block" || m.mode === "open") {
     const err = checkModeMessage(m);
@@ -461,6 +475,33 @@ function setClassMode(t: TeacherConn, id: number, m: any, via = ""): string | nu
       detail: [sites.join(", "), opts].filter(Boolean).join(" | ") });
   } else {
     return "unknown mode";
+  }
+  recomputeRules();
+  sendRulesState();
+  return null;
+}
+/**
+ * Same as setClassMode, for some students of a class (a group, or ticked tiles): their mode wins over the class's
+ * while it runs. {mode:"off"} ends theirs (they go back to the class's mode, if one is running).
+ */
+function setStudentsMode(t: TeacherConn, id: number, emails: string[], m: any, via = ""): string | null {
+  const err = checkModeMessage(m);
+  if (err) return err;
+  const who = describeStudents(emails);
+  if (m.mode === "off") {
+    let any = false;
+    for (const e of emails) if (studentRules.get(e)?.classId === id) (studentRules.delete(e), (any = true));
+    if (!any) return "unchanged";
+    logActivity({ actor: t.user.email, action: "rules-off", classId: id, target: who, detail: via });
+  } else {
+    const sites = m.mode === "open" ? [] : normSites(m.sites);
+    const oneTab = m.oneTab === true, mute = m.mute === true;
+    const info = { mode: m.mode, name: typeof m.name === "string" ? m.name.trim().slice(0, 60) : "", sites, oneTab, mute, by: t.user.name ?? t.user.email, until: Date.now() + RULES_MAX_MS, classId: id };
+    for (const e of emails) studentRules.set(e, info);
+    const opts = [oneTab && "one tab only", mute && "muted", via].filter(Boolean).join(", ");
+    logActivity({ actor: t.user.email, action: "rules", classId: id,
+      target: `${m.mode === "allow" ? "only allow" : m.mode === "block" ? "block" : "no site limits"} for ${who}`,
+      detail: [sites.join(", "), opts].filter(Boolean).join(" | ") });
   }
   recomputeRules();
   sendRulesState();
@@ -515,6 +556,12 @@ function pruneLocks() {
   for (const [id, r] of rules) {
     if (r.until <= Date.now() || !classExists(id)) {
       rules.delete(id);
+      rulesChanged = true;
+    }
+  }
+  for (const [e, r] of studentRules) {
+    if (r.until <= Date.now() || !classExists(r.classId)) {
+      studentRules.delete(e);
       rulesChanged = true;
     }
   }
@@ -598,8 +645,18 @@ function sendTimerStates() {
       const x = timers.get(e);
       if (x && x.endsAt > now && (!best || x.endsAt > best.endsAt)) best = x;
     }
-    const end = t.watchClassId === null ? undefined : timerEnds.get(t.watchClassId);
-    send(ts, { type: "timerState", endsAt: best?.endsAt ?? null, label: best?.label ?? "",
+    const end = t.watchClassId === null ? undefined : timerEnds.get(String(t.watchClassId));
+    // Each watched student's own timer, so the live view can show a countdown on each group.
+    const each: Record<string, { endsAt: number; label: string; then?: { off: true } | { name: string } }> = {};
+    for (const e of t.watching) {
+      const x = timers.get(e);
+      if (x && x.endsAt > now) each[e] = { endsAt: x.endsAt, label: x.label };
+    }
+    for (const [key, x] of timerEnds) {
+      if (!x.emails || x.classId !== t.watchClassId || x.endsAt <= now) continue;
+      for (const e of x.emails) if (each[e]) each[e].then = x.then.mode === "off" ? { off: true } : { name: x.name };
+    }
+    send(ts, { type: "timerState", endsAt: best?.endsAt ?? null, label: best?.label ?? "", students: each,
       then: end && end.endsAt > now ? (end.then.mode === "off" ? { off: true } : { name: end.name }) : null });
   }
 }
@@ -607,24 +664,37 @@ function sendTimerStates() {
  * What happens to a class when its timer reaches zero (the teacher's "When it ends" pick): start a mode, or turn the
  * class's mode off. In memory like the timers themselves; a new timer or Stop replaces or cancels it.
  */
-const timerEnds = new Map<number, { handle: NodeJS.Timeout; endsAt: number; then: any; name: string }>();
-function cancelTimerEnd(classId: number) {
-  const x = timerEnds.get(classId);
-  if (x) clearTimeout(x.handle);
-  timerEnds.delete(classId);
+// Keyed "<classId>" for a whole-class timer, or "<classId>:<sorted emails>" for a timer on some students (a group),
+// whose "when it ends" mode then starts on just those students.
+const timerEnds = new Map<string, { handle: NodeJS.Timeout; endsAt: number; then: any; name: string; classId: number; emails: string[] | null }>();
+/**
+ * Cancels "when it ends" actions: with no emails, every one of the class (whole class and groups); with emails, the
+ * class-wide one is kept and group ones that include any of those students are cancelled.
+ */
+function cancelTimerEnd(classId: number, emails?: string[]) {
+  const hit = emails ? new Set(emails) : null;
+  for (const [key, x] of timerEnds) {
+    if (x.classId !== classId) continue;
+    if (hit && (!x.emails || !x.emails.some((e) => hit.has(e)))) continue;
+    clearTimeout(x.handle);
+    timerEnds.delete(key);
+  }
   sendTimerStates();
 }
-function scheduleTimerEnd(classId: number, t: TeacherConn, then: any, endsAt: number) {
+function scheduleTimerEnd(classId: number, t: TeacherConn, then: any, endsAt: number, emails: string[] | null = null) {
+  const key = emails ? `${classId}:${[...emails].sort().join(",")}` : String(classId);
   const handle = setTimeout(() => {
-    timerEnds.delete(classId);
+    timerEnds.delete(key);
     if (!classExists(classId)) return;
-    const err = setClassMode(t, classId, then, "when the timer ended");
+    const err = emails
+      ? setStudentsMode(t, classId, emails, then, "when the timer ended")
+      : setClassMode(t, classId, then, "when the timer ended");
     if (err && err !== "unchanged") console.error("timer end action failed", classId, err);
     sendTimerStates();
   }, Math.max(0, endsAt - Date.now()));
   handle.unref?.();
   const name = then.mode === "off" ? "" : (typeof then.name === "string" ? then.name.trim().slice(0, 60) : "") || "a mode";
-  timerEnds.set(classId, { handle, endsAt, then, name });
+  timerEnds.set(key, { handle, endsAt, then, name, classId, emails });
 }
 
 /** A Chromebook that connects (or reconnects) during a timer gets the time that is left. */
@@ -715,6 +785,7 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
       send(socket, { type: "lastFrames", frames: lastFramesFor(list) });
       sendChatOff(socket, t);
       sendTimerStates();
+      sendRulesState([socket, t]); // its groups' modes
       openSession(t.watchClassId);
     }
     recomputeMonitoring();
@@ -750,7 +821,13 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
     const id = Number(m.classId);
     if (watchableStudents(t.user, id) === null) return send(socket, { type: "error", error: "no access to that class" });
     openSession(id);
-    const err = setClassMode(t, id, m);
+    let err: string | null;
+    if (Array.isArray(m.students)) {
+      // A mode for a group (or ticked students) only.
+      const tg = targets(socket, t, m);
+      if (!tg) return;
+      err = setStudentsMode(t, id, tg.only ?? [...tg.members], m);
+    } else err = setClassMode(t, id, m);
     if (err === "unchanged") return sendRulesState([socket, t]);
     if (err) return send(socket, { type: "error", error: err });
   } else if (m.type === "openUrl") {
@@ -833,7 +910,7 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
     const tg = targets(socket, t, m);
     if (!tg) return;
     if (m.stop === true) {
-      if (!tg.only) cancelTimerEnd(tg.classId);
+      cancelTimerEnd(tg.classId, tg.only ?? undefined);
       for (const e of tg.members) timers.delete(e);
       const r = sendToStudents(tg.members, { type: "timer", stop: true }, EXT_TIMER);
       send(socket, { type: "sent", what: "timerStop", ...r });
@@ -844,19 +921,16 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
     if (!(seconds >= 10 && seconds <= 4 * 3600)) return send(socket, { type: "error", error: "pick a time between 10 seconds and 4 hours" });
     const label = cleanChatText(m.label, 40);
     const by = t.user.name ?? t.user.email;
-    // "When it ends": start a mode on the class, or turn its mode off. Modes belong to the whole class, so this is
-    // only offered for a whole-class timer.
+    // "When it ends": start a mode, or turn the mode off, on the class (or, for a timer on a group or ticked
+    // students, on just them).
     const then = m.then && typeof m.then === "object" ? m.then : null;
     if (then) {
-      if (tg.only) return send(socket, { type: "error", error: "“When it ends” works on a timer for the whole class. Clear the selection first." });
       const err = checkModeMessage(then);
       if (err) return send(socket, { type: "error", error: err });
     }
     const endsAt = Date.now() + seconds * 1000;
-    if (!tg.only) {
-      cancelTimerEnd(tg.classId);
-      if (then) scheduleTimerEnd(tg.classId, t, then, endsAt);
-    }
+    cancelTimerEnd(tg.classId, tg.only ?? undefined);
+    if (then) scheduleTimerEnd(tg.classId, t, then, endsAt, tg.only);
     for (const e of tg.members) timers.set(e, { endsAt, label, by });
     const r = sendToStudents(tg.members, { type: "timer", remainingMs: seconds * 1000, label, by }, EXT_TIMER);
     send(socket, { type: "sent", what: "timer", ...r });
@@ -940,6 +1014,7 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
     locks.delete(id);
     for (const [e, l] of studentLocks) if (l.classId === id) studentLocks.delete(e);
     rules.delete(id);
+    for (const [e, r] of studentRules) if (r.classId === id) studentRules.delete(e); // and its groups' modes
     cancelTimerEnd(id); // and a mode waiting on its timer
     approvals.delete(id); // sites the teacher opened for the lesson
     sendToStudents(new Set(classMembers(t.user, id) ?? []), { type: "mute", muted: false }, EXT_MODES);
@@ -1134,7 +1209,7 @@ setInterval(() => { try { pruneFilterEvents(); unblock.pruneRequests(); } catch 
 // In memory on purpose, like a class mode: they end with the class (End class, or the session timing out).
 const approvals = new Map<number, Map<string, Set<string>>>();
 /** A class counts as "in class now" while its session is running (a teacher has it open) or a class mode is on. */
-const inClassNow = (cid: number) => sessionRunning(cid) || rules.has(cid);
+const inClassNow = (cid: number) => sessionRunning(cid) || rules.has(cid) || [...studentRules.values()].some((r) => r.classId === cid);
 
 /** Sites teachers opened for this student right now, from every class of theirs that is in class now. */
 function approvedFor(s: Student): string[] {

@@ -17,7 +17,7 @@
   <title>Classroom Manager</title>
   <script src="/theme.js?v=8"></script>
   <link rel="icon" id="favicon" href="/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/app.css?v=15">
+  <link rel="stylesheet" href="/app.css?v=16">
 </head>
 <body>
   <!-- ===== Screen 1: sign-in ===== -->
@@ -176,8 +176,13 @@
           <span>Acting on <strong id="scopelabel">the whole class</strong></span>
           <button id="selall" type="button" class="small">Select all online</button>
           <button id="selnone" type="button" class="small hidden">Clear selection</button>
-          <span class="muted" style="color:inherit;opacity:.8">Tick students' tiles to act on just them.</span>
+          <span id="groupchips" class="groupchips"></span>
+          <span id="scopehint" class="muted" style="color:inherit;opacity:.8">Tick students' tiles to act on just them.</span>
+          <span class="sp" style="flex:1"></span>
+          <button id="groupsopen" type="button" class="small" title="Split the class into groups, each with its own colored border">Groups</button>
         </div>
+        <!-- Groups inside the class (server/src/groups.ts). Filled by renderGroupBox() in app.js. -->
+        <div id="groupbox" class="popbox groupbox hidden"></div>
         <div class="groups">
           <div class="grp"><div class="glabel">Screens</div>
             <div class="btns"><button id="lockbtn" class="primary">Lock class</button><button id="unlockbtn">Unlock</button>
@@ -851,7 +856,7 @@
     <div id="reqbody"></div>
   </aside>
   <div id="toasts" aria-live="polite"></div>
-  <script src="/app.js?v=31"></script>
+  <script src="/app.js?v=32"></script>
   <script src="/filters.js?v=4"></script>
 </body>
 </html>

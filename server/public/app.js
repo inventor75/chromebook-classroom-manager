@@ -190,11 +190,11 @@ function connectWs() {
     else if (m.type === "frame") onFrame(m);
     else if (m.type === "lastFrames") onLastFrames(m);
     else if (m.type === "locks") { lockedIds = new Set(m.classIds); lockedStudents = m.students || {}; updateLockUi(); }
-    else if (m.type === "rulesState") { rulesById = m.rules; updateRulesUi(); }
+    else if (m.type === "rulesState") { rulesById = m.rules; studentModes = m.students || {}; updateRulesUi(); }
     else if (m.type === "sent") showSent(m);
     else if (m.type === "historyData") showHistory(m);
     else if (m.type === "flag") { flagged.set(m.email, m.at); addFlag(m); updateTiles(); }
-    else if (m.type === "timerState") { timerEnds = m.endsAt || 0; timerLabel = m.label || ""; timerThen = m.then || null; showTimer(); }
+    else if (m.type === "timerState") { timerEnds = m.endsAt || 0; timerLabel = m.label || ""; timerThen = m.then || null; studentTimers = m.students || {}; showTimer(); }
     else if (m.type === "chat") onChat(m);
     else if (m.type === "screenshot") onScreenshot(m);
     else if (m.type === "chatHistory") { chats.set(m.email, m.msgs); if (m.email === zoomEmail) renderChat(); }
@@ -362,7 +362,12 @@ let screensOn = true, lockedIds = new Set(), lockedStudents = {}; // lockedStude
 const selected = new Set(); // ticked tiles; empty = act on the whole class
 let alerts = [], alertsClearedAt = 0; // students who tried a blocked site, and concerning-content marks
 
-const scopeText = () => (selected.size ? plural(selected.size, "selected student") : "the whole class");
+const scopeText = () => {
+  if (!selected.size) return "the whole class";
+  const gs = pickedGroups();
+  if (gs) return gs.length === 1 ? `group “${gs[0].name}” (${plural(selected.size, "student")})` : `${gs.length} groups (${plural(selected.size, "student")})`;
+  return plural(selected.size, "selected student");
+};
 // Every classroom command names the class and, when tiles are ticked, just those students.
 // The server checks the teacher may control that class, then answers with {type:"sent"} (showSent) or {type:"error"}.
 const cmd = (type, extra = {}) => {
@@ -376,7 +381,8 @@ const isLocked = (email) => lockedIds.has(watching.id) || (lockedStudents[watchi
 // the tick boxes and the lock buttons.
 function updateScopeUi() {
   if (!watching) return;
-  const who = selected.size ? `${selected.size} selected` : "class";
+  const gs = selected.size ? pickedGroups() : null;
+  const who = !selected.size ? "class" : gs ? (gs.length === 1 ? "group" : "groups") : `${selected.size} selected`;
   $("scopelabel").textContent = scopeText();
   $("scopebar").classList.toggle("some", selected.size > 0);
   $("selnone").classList.toggle("hidden", !selected.size);
@@ -388,6 +394,12 @@ function updateScopeUi() {
     t.classList.toggle("selected", on);
     t.querySelector(".pick").checked = on;
   }
+  $("scopehint").classList.toggle("hidden", !!(watching.groups || []).length);
+  renderGroupChips();
+  updateGroupHeads();
+  // Redraw the Groups box (its buttons depend on the selection), unless the teacher is typing a group name in it.
+  const gb = $("groupbox");
+  if (!gb.classList.contains("hidden") && !(gb.contains(document.activeElement) && document.activeElement.tagName === "INPUT")) renderGroupBox();
   updateLockUi();
 }
 
@@ -401,14 +413,14 @@ function updateLockUi() {
   $("lockbtn").disabled = classLocked;
   $("unlockbtn").disabled = !classLocked && !single.length;
   // While the whole class is locked, Unlock frees everyone (unlocking a few wouldn't free them).
-  $("unlockbtn").textContent = classLocked || !selected.size ? "Unlock class" : `Unlock ${selected.size} selected`;
+  $("unlockbtn").textContent = classLocked || !selected.size ? "Unlock class" : `Unlock ${pickedGroups() ? "group" : selected.size + " selected"}`;
   for (const t of document.querySelectorAll("#live .tile")) t.querySelector(".b-lock").hidden = !t.dataset.email || !isLocked(t.dataset.email);
   if (zoomEmail) {
     $("zlock").textContent = isLocked(zoomEmail) ? "Unlock" : "Lock";
     $("zlock").disabled = classLocked;
   }
 }
-let rulesById = {};
+let rulesById = {}, studentModes = {}; // studentModes: { email: { name, mode } } modes on groups / ticked students
 let idleBy = new Map(); // email -> "idle" | "locked" for students whose Chromebook is not in use
 // Shows which class mode is running for the watched class (from {type:"rulesState"}) and enables "Stop".
 function updateRulesUi() {
@@ -417,7 +429,16 @@ function updateRulesUi() {
   const what = r ? r.name || (r.mode === "allow" ? `only ${plural(r.sites.length, "site")}` : r.mode === "block" ? `${plural(r.sites.length, "site")} blocked` : "no site limits") : "";
   $("rulestatus").textContent = r ? `Active: ${what}` : "";
   $("rulestatus").classList.toggle("hidden", !r);
-  $("rsstop").disabled = !r;
+  const some = Object.keys(studentModes).length > 0;
+  $("rsstop").disabled = !r && !some;
+  // A mode running on just some students (a group, or ticked tiles) is marked on their tiles and group header.
+  for (const t of tiles) {
+    const b = t.querySelector(".b-mode"), sm = studentModes[t.dataset.email];
+    if (!b) continue;
+    b.hidden = !sm;
+    b.textContent = sm ? `Mode: ${sm.name || (sm.mode === "allow" ? "only some sites" : sm.mode === "block" ? "some sites blocked" : "limits")}` : "";
+  }
+  updateGroupHeads();
 }
 // {type:"sent"}: how many online Chromebooks got the last command, and how many were skipped because their extension
 // is too old for it (see server/src/protocol.ts).
@@ -442,6 +463,7 @@ $("pushopen").onclick = () => toggleBox("pushbox", "pushurl");
 $("timeropen").onclick = () => toggleBox("timerbox", "timermin");
 // ---- class timer ----
 let timerEnds = 0, timerLabel = "", timerThen = null;
+let studentTimers = {}; // { email: { endsAt, label, then } } each watched student's own timer (for group headers)
 for (const b of document.querySelectorAll(".tpre")) b.onclick = () => { $("timermin").value = b.dataset.min; };
 $("timerstart").onclick = () => {
   const minutes = Number($("timermin").value);
@@ -453,7 +475,6 @@ $("timerstart").onclick = () => {
     const r = ruleSets.find((x) => String(x.id) === pick);
     if (r) extra.then = { name: r.name, mode: r.mode, sites: r.sites, oneTab: !!r.options.oneTab, mute: !!r.options.mute };
   }
-  if (extra.then && selected.size) return showErr(new Error("“When it ends” works on a timer for the whole class. Clear the selection first, or pick “Nothing else”."));
   cmd("timer", { seconds: Math.round(minutes * 60), label: $("timerlabel").value.trim(), ...extra });
 };
 // The "When it ends" list: nothing, turn the mode off, or start one of this teacher's modes.
@@ -472,6 +493,7 @@ function showTimer() {
   $("timeropen").textContent = on ? `Timer ${Math.floor(left / 60000)}:${String(Math.floor((left % 60000) / 1000)).padStart(2, "0")}` : "Timer";
   const then = on && timerThen ? (timerThen.off ? " · then the mode turns off" : ` · then mode “${timerThen.name}” starts`) : "";
   $("timerstat").textContent = on ? `Running${timerLabel ? ": " + timerLabel : ""}${then}` : "";
+  updateGroupHeads();
 }
 setInterval(showTimer, 1000);
 for (const b of document.querySelectorAll(".boxclose")) b.onclick = () => b.closest(".popbox").classList.add("hidden");
@@ -502,9 +524,15 @@ $("rsapply").onclick = () => {
   const r = currentRuleSet();
   if (!r) return;
   showErr();
-  wsSend({ type: "rules", classId: watching.id, name: r.name, mode: r.mode, sites: r.sites, oneTab: !!r.options.oneTab, mute: !!r.options.mute });
+  // With tiles ticked (or a group picked) the mode runs on just them; otherwise on the whole class.
+  wsSend({ type: "rules", classId: watching.id, ...(selected.size ? { students: [...selected] } : {}), name: r.name, mode: r.mode, sites: r.sites, oneTab: !!r.options.oneTab, mute: !!r.options.mute });
+  $("livestatus").textContent = `Starting “${r.name}” for ${scopeText()}.`;
 };
-$("rsstop").onclick = () => { showErr(); wsSend({ type: "rules", classId: watching.id, mode: "off" }); };
+$("rsstop").onclick = () => {
+  showErr();
+  wsSend({ type: "rules", classId: watching.id, ...(selected.size ? { students: [...selected] } : {}), mode: "off" });
+  $("livestatus").textContent = selected.size ? `Mode stopped for ${scopeText()}.` : "Mode stopped for the whole class (and its groups).";
+};
 $("editmodes").onclick = () => showView("modes");
 $("livecheckbtn").onclick = () => {
   const box = $("livecheck");
@@ -552,6 +580,205 @@ $("screens").onclick = () => {
   updateTiles();
 };
 
+// ---- groups inside the class (server/src/groups.ts) ----
+// A teacher splits the class into groups. Active tiles are shown in one colored box per group (then "Not in a
+// group"), and a chip in the scope bar or the box's header selects the whole group, so every button (lock, message,
+// timer, mode...) acts on just that group. Groups are saved on the server with PUT /api/classes/:id/groups.
+const GROUP_COLORS = ["#2f6fdf", "#e0731a", "#1e9e5a", "#b0359f", "#c9a400", "#0f9fb3", "#d63c3c", "#6b4fd8",
+  "#7a8a12", "#a15c2f", "#e05f9e", "#4a6378"]; // same list as COLORS in groups.ts
+let groupOf = new Map(); // email -> its group in the watched class
+let clusterCache = new Map(); // group id ("none" = not in a group) -> its box in #grid
+// Members of a group who are in the class right now (on the roster or at one of its Chromebooks).
+const groupMembers = (g) => { const all = new Set(members()); return g.students.filter((e) => all.has(e)); };
+// The groups the selection is made of, when it is exactly one or more whole groups; otherwise null.
+function pickedGroups() {
+  if (!watching || !selected.size) return null;
+  const out = [];
+  let n = 0;
+  for (const g of watching.groups || []) {
+    const m = groupMembers(g);
+    if (!m.length) continue;
+    const inSel = m.filter((e) => selected.has(e)).length;
+    if (inSel === m.length) { out.push(g); n += m.length; } else if (inSel) return null;
+  }
+  return out.length && n === selected.size ? out : null;
+}
+// Picks a whole group (adding it to the selection), or drops it if it was already fully picked.
+function toggleGroup(g) {
+  const m = groupMembers(g);
+  if (!m.length) return showErr(new Error(`Nobody from “${g.name}” is in this class right now.`));
+  const all = m.every((e) => selected.has(e));
+  for (const e of m) all ? selected.delete(e) : selected.add(e);
+  updateScopeUi();
+}
+function renderGroupChips() {
+  const gs = watching.groups || [];
+  $("groupchips").replaceChildren(...(gs.length ? [el("span", { textContent: "Pick a group:" })] : []), ...gs.map((g) => {
+    const m = groupMembers(g);
+    const on = m.length > 0 && m.every((e) => selected.has(e));
+    const b = el("button", { type: "button", className: "gchip" + (on ? " on" : ""), textContent: `${g.name} (${m.length})`,
+      title: on ? "Click to unselect this group" : "Select everyone in this group" });
+    b.style.setProperty("--gc", g.color);
+    b.onclick = () => toggleGroup(g);
+    return b;
+  }));
+}
+// The box for one group (or "none") in #grid: a header (name, count, mode, timer, Select) and its own tile grid.
+function clusterFor(g) {
+  const id = g ? String(g.id) : "none";
+  let c = clusterCache.get(id);
+  if (!c) {
+    const sel = el("button", { type: "button", className: "small" });
+    c = el("div", { className: "gcluster" + (g ? "" : " nogroup") },
+      el("div", { className: "ghead" }, el("span", { className: "gname" }), el("span", { className: "gcount" }),
+        el("span", { className: "gstat gmode", hidden: true }), el("span", { className: "gstat gtimer", hidden: true }),
+        el("span", { className: "sp" }), sel),
+      el("div", { className: "ggrid" }));
+    clusterCache.set(id, c);
+  }
+  c.dataset.gid = id;
+  if (g) c.style.setProperty("--gc", g.color);
+  c.querySelector(".gname").textContent = g ? g.name : "Not in a group";
+  c.querySelector(".ghead button").onclick = g ? () => toggleGroup(g) : () => {
+    // Select everyone online who isn't in a group.
+    for (const e of members()) if (!groupOf.has(e) && online.has(e)) selected.add(e);
+    updateScopeUi();
+  };
+  return c;
+}
+// Puts the active tiles into their group boxes, in the teacher's group order, then "Not in a group".
+function placeGrouped(active) {
+  const grid = $("grid");
+  grid.classList.add("grouped");
+  const byGroup = new Map();
+  const rest = [];
+  for (const t of active) {
+    const g = groupOf.get(t.dataset.email);
+    if (g) { if (!byGroup.has(g.id)) byGroup.set(g.id, []); byGroup.get(g.id).push(t); } else rest.push(t);
+  }
+  const boxes = [];
+  const keep = new Map();
+  for (const g of watching.groups) {
+    const c = clusterFor(g);
+    keep.set(String(g.id), c);
+    placeInOrder(c.querySelector(".ggrid"), byGroup.get(g.id) || []);
+    boxes.push(c);
+  }
+  if (rest.length) {
+    const c = clusterFor(null);
+    keep.set("none", c);
+    placeInOrder(c.querySelector(".ggrid"), rest);
+    boxes.push(c);
+  }
+  clusterCache = keep;
+  placeInOrder(grid, boxes);
+}
+const mmss = (ms) => `${Math.floor(ms / 60000)}:${String(Math.floor((ms % 60000) / 1000)).padStart(2, "0")}`;
+// Refreshes each group box's header: how many are active, the group's own mode and timer, and Select/Unselect.
+function updateGroupHeads() {
+  if (!watching || !(watching.groups || []).length) return;
+  const now = Date.now();
+  for (const c of $("grid").querySelectorAll(".gcluster")) {
+    const g = (watching.groups || []).find((x) => String(x.id) === c.dataset.gid);
+    const m = g ? groupMembers(g) : members().filter((e) => !groupOf.has(e));
+    const act = c.querySelectorAll(".ggrid .tile").length;
+    c.querySelector(".gcount").textContent = `${act} active of ${m.length}`;
+    const modes = new Set(m.map((e) => studentModes[e]?.name ?? (studentModes[e] ? "a mode" : "")));
+    const md = c.querySelector(".gmode");
+    const one = modes.size === 1 ? [...modes][0] : "";
+    md.hidden = !g || !(one || modes.size > 1);
+    md.textContent = one ? `Mode: ${one}` : "Mode on some";
+    let end = 0, label = "", then = null;
+    for (const e of m) { const x = studentTimers[e]; if (x && x.endsAt > end) ({ endsAt: end, label, then } = { endsAt: x.endsAt, label: x.label, then: x.then || null }); }
+    const tm = c.querySelector(".gtimer");
+    tm.hidden = !g || end <= now;
+    tm.textContent = end > now ? `⏱ ${mmss(end - now)}${label ? " " + label : ""}${then ? (then.off ? " · then mode off" : ` · then “${then.name}”`) : ""}` : "";
+    const picked = m.length > 0 && m.every((e) => selected.has(e));
+    c.classList.toggle("picked", !!g && picked);
+    c.querySelector(".ghead button").textContent = g ? (picked ? "Unselect group" : "Select group") : "Select these";
+  }
+}
+
+// The Groups box: make, rename, recolor, fill and delete groups. Every change is saved at once.
+async function saveGroups(list) {
+  try {
+    const c = await api("PUT", `/api/classes/${watching.id}/groups`, { groups: list.map((g) => ({ name: g.name, color: g.color, students: g.students })) });
+    const i = classes.findIndex((x) => x.id === c.id);
+    if (i >= 0) classes[i] = c;
+    if (watching && watching.id === c.id) { watching.groups = c.groups || []; buildGrid(); renderGroupBox(); }
+  } catch (e) { showErr(e); }
+}
+const groupsCopy = () => (watching.groups || []).map((g) => ({ ...g, students: [...g.students] }));
+const nextColor = (list) => GROUP_COLORS.find((c) => !list.some((g) => g.color === c)) || GROUP_COLORS[list.length % GROUP_COLORS.length];
+function renderGroupBox() {
+  const box = $("groupbox");
+  const gs = watching.groups || [];
+  const sel = [...selected];
+  const count = el("input", { type: "number", min: "2", max: "12", value: String(gs.length || 4), "aria-label": "How many groups" });
+  const top = el("div", { className: "gtop" },
+    el("span", { className: "what" }, "Groups"),
+    el("button", { type: "button", className: "solid", disabled: !sel.length, title: sel.length ? "" : "Tick students' tiles first",
+      onclick: () => {
+        const list = groupsCopy().map((g) => ({ ...g, students: g.students.filter((e) => !selected.has(e)) }));
+        if (list.length >= 12) return showErr(new Error("A class can have at most 12 groups."));
+        list.push({ name: `Group ${list.length + 1}`, color: nextColor(list), students: sel });
+        selected.clear(); updateScopeUi();
+        saveGroups(list);
+      } }, sel.length ? `+ New group from ${plural(sel.length, "selected student")}` : "+ New group from selected"),
+    el("span", { className: "muted" }, "or split everyone at random into"), count,
+    el("button", { type: "button", onclick: () => {
+      const n = Math.round(Number(count.value));
+      if (!(n >= 2 && n <= 12)) return showErr(new Error("Pick between 2 and 12 groups."));
+      if (gs.length && !confirm(`Replace the ${plural(gs.length, "group")} you have with ${n} random groups?`)) return;
+      const people = members().map((e) => [Math.random(), e]).sort((a, b) => a[0] - b[0]).map((x) => x[1]);
+      const list = Array.from({ length: n }, (_, i) => ({ name: `Group ${i + 1}`, color: GROUP_COLORS[i], students: [] }));
+      people.forEach((e, i) => list[i % n].students.push(e));
+      saveGroups(list);
+    } }, "groups"),
+    el("span", { className: "sp", style: "flex:1" }),
+    gs.length ? el("button", { type: "button", className: "ghost small", onclick: () => { if (confirm("Delete every group in this class? Students stay in the class.")) saveGroups([]); } }, "Delete all") : null,
+    el("button", { type: "button", className: "ghost", onclick: () => box.classList.add("hidden") }, "Done"));
+  const rows = gs.map((g, i) => {
+    const m = groupMembers(g);
+    const name = el("input", { value: g.name, maxLength: 40, "aria-label": "Group name" });
+    name.onchange = () => { const list = groupsCopy(); list[i].name = name.value.trim() || `Group ${i + 1}`; saveGroups(list); };
+    name.onkeydown = (e) => { if (e.key === "Enter") name.blur(); };
+    const dot = el("button", { type: "button", className: "gdot", title: "Change color" });
+    dot.onclick = () => {
+      const list = groupsCopy();
+      const at = GROUP_COLORS.indexOf(g.color);
+      for (let k = 1; k <= GROUP_COLORS.length; k++) {
+        const c = GROUP_COLORS[(at + k) % GROUP_COLORS.length];
+        if (!list.some((x, j) => j !== i && x.color === c) || k === GROUP_COLORS.length) { list[i].color = c; break; }
+      }
+      saveGroups(list);
+    };
+    const who = m.length ? m.map(shortName).sort(byText).join(", ") : "Nobody yet: tick tiles, then Add selected";
+    const row = el("div", { className: "grow" }, dot, name,
+      el("span", { className: "gwho", title: m.join("\n") }, `${plural(m.length, "student")}: ${who}`),
+      el("button", { type: "button", className: "small", disabled: !sel.length, title: "Move the ticked students into this group",
+        onclick: () => {
+          const list = groupsCopy().map((x, j) => ({ ...x, students: j === i ? [...new Set([...x.students, ...sel])] : x.students.filter((e) => !selected.has(e)) }));
+          selected.clear(); updateScopeUi(); saveGroups(list);
+        } }, "Add selected"),
+      el("button", { type: "button", className: "small", disabled: !sel.some((e) => g.students.includes(e)), title: "Take the ticked students out of this group",
+        onclick: () => {
+          const list = groupsCopy(); list[i].students = list[i].students.filter((e) => !selected.has(e));
+          selected.clear(); updateScopeUi(); saveGroups(list);
+        } }, "Remove selected"),
+      el("button", { type: "button", className: "ghost small", title: "Delete this group (its students stay in the class)",
+        onclick: () => { const list = groupsCopy(); list.splice(i, 1); saveGroups(list); } }, "Delete"));
+    row.style.setProperty("--gc", g.color);
+    return row;
+  });
+  box.replaceChildren(top, ...rows,
+    ...gs.length ? [] : [el("p", { className: "muted", style: "margin:0" }, "Tick the students for a group on their tiles, then click “New group from selected”. Each group gets its own colored border, and you can pick a whole group to lock it, message it, give it a timer or start a mode on just that group.")]);
+}
+$("groupsopen").onclick = () => {
+  const box = $("groupbox");
+  if (!box.classList.toggle("hidden")) renderGroupBox();
+};
+
 // ---- students who tried a blocked site, and concerning-content marks ----
 function addAlert(a, fresh) {
   if (!watching || a.at <= alertsClearedAt) return;
@@ -596,12 +823,13 @@ const classTitle = (c) => (c.period ? `${c.name} · Period ${c.period}` : c.name
 // starts screen pictures from its students' Chromebooks), and loads modes, alerts and the stricter-filter marks.
 function watchClass(c) {
   restricted = new Set();
-  watching = { id: c.id, name: c.name, period: c.period, students: c.students, devices: c.devices || [] }; updateChatButtons();
+  watching = { id: c.id, name: c.name, period: c.period, students: c.students, devices: c.devices || [], groups: c.groups || [] }; updateChatButtons();
   frames.clear(); lastFrameAt.clear(); shotAt.clear(); selected.clear(); alerts = []; alertsClearedAt = 0; renderAlerts();
-  tileCache = new Map(); placed = ""; $("grid").replaceChildren(); $("bars").replaceChildren();
+  tileCache = new Map(); clusterCache = new Map(); placed = ""; $("grid").replaceChildren(); $("grid").classList.remove("grouped"); $("bars").replaceChildren();
   screensOn = true; $("screens").textContent = "Hide screens"; $("grid").classList.remove("noshots"); applyShowWho();
   $("livestatus").textContent = ""; $("lockmsg").value = ""; $("annmsg").value = ""; $("lockmsgbtn").textContent = "+ lock message";
   for (const b of boxes) $(b).classList.add("hidden");
+  $("groupbox").classList.add("hidden");
   $("historybox").classList.add("hidden");
   $("livecheck").classList.add("hidden");
   wsSend({ type: "watch", classId: c.id });
@@ -694,6 +922,7 @@ function makeTile(email, title, sub) {
     el("span", { className: "b-strict", textContent: "Stricter filter", hidden: !restricted.has(email),
       title: "This student is under a stricter school web filter. If a lesson needs a site they can't open, add it to your class mode's allowed sites." }),
     el("span", { className: "b-lock", textContent: "Locked", hidden: true }),
+    el("span", { className: "b-mode", hidden: true }),
     el("span", { className: "b-tabs", hidden: true }));
   const tile = el("div", { className: "tile" }, pick, badges, shot,
     el("div", { className: "cap" }, el("b", { textContent: title, title: sub }), el("span", { className: "meta" }), el("span", { className: "page", textContent: "" })));
@@ -740,7 +969,17 @@ function buildGrid() {
   }
   for (const email of watching.students) if (!shown.has(email)) tiles.push(tile(email, shortName(email), email));
   tiles.sort((a, b) => byText(a.dataset.title, b.dataset.title));
+  // Color each tile by its group (border in the grid, left edge in "Not active").
+  groupOf = new Map();
+  for (const g of watching.groups || []) for (const e of g.students) groupOf.set(e, g);
+  for (const t of tiles) {
+    const g = groupOf.get(t.dataset.email);
+    t.classList.toggle("ingroup", !!g);
+    if (g) t.style.setProperty("--gc", g.color); else t.style.removeProperty("--gc");
+  }
+  placed = "";
   updateTiles();
+  updateRulesUi();
   // Only brand-new tiles need their last picture; reused ones still show it.
   for (const [, f] of frames) if (all.has(f.email)) { const t = tileFor(f.email); if (t && t.querySelector("img").hidden) paintTile(f); }
   updateScopeUi();
@@ -783,9 +1022,11 @@ function updateTiles() {
   const key = active.map((t) => t.dataset.title).join("|") + "#" + idle.map((t) => t.dataset.title).join("|");
   if (key !== placed) {
     placed = key;
-    placeInOrder($("grid"), active);
+    if ((watching.groups || []).length) placeGrouped(active);
+    else { $("grid").classList.remove("grouped"); placeInOrder($("grid"), active); }
     placeInOrder($("bars"), idle);
   }
+  updateGroupHeads();
   $("activecount").textContent = String(active.length);
   $("idlecount").textContent = String(idle.length);
 }
@@ -1084,7 +1325,7 @@ async function loadClasses() {
   if ($("checksite").dataset.key !== ck) { $("checksite").dataset.key = ck; checkSiteBox($("checksite")); }
   if (watching) {
     const c = classes.find((x) => x.id === watching.id);
-    if (!c) stopWatching(); else { Object.assign(watching, { students: c.students, devices: c.devices || [], name: c.name, period: c.period }); buildGrid(); }
+    if (!c) stopWatching(); else { Object.assign(watching, { students: c.students, devices: c.devices || [], name: c.name, period: c.period, groups: c.groups || [] }); buildGrid(); if (!$("groupbox").classList.contains("hidden")) renderGroupBox(); }
   }
 }
 
@@ -2191,7 +2432,7 @@ const ACT_KINDS = {
 const ACT_WORDS = {
   lock: "Locked screens", unlock: "Unlocked screens", rules: "Started a mode", "rules-off": "Stopped a mode", mute: "Muted audio", unmute: "Unmuted audio", "ruleset-save": "Saved a mode", "ruleset-delete": "Deleted a mode", "ruleset-share": "Shared a mode", "class-share": "Sent a class to a sub", "focus-tab": "Sent back to a tab",
   "open-url": "Opened a page", announce: "Sent a message", sound: "Played a sound", timer: "Started a timer", "close-tabs": "Closed tabs", "end-class": "Ended class",
-  "blocked-site": "Tried a blocked site", "unblock-allow": "Allowed a requested site", "unblock-deny": "Declined a requested site", "class-create": "Created a class", "class-edit": "Changed a class",
+  "blocked-site": "Tried a blocked site", "unblock-allow": "Allowed a requested site", "unblock-deny": "Declined a requested site", "class-create": "Created a class", "class-edit": "Changed a class", "class-groups": "Changed groups",
   "class-delete": "Deleted a class", "join-code": "Put up a join code", joined: "Joined with a code",
   "device-remove": "Removed a Chromebook", "device-rename": "Renamed a Chromebook", "user-create": "Added an account", "user-remove": "Removed an account",
   "user-role": "Changed a role", "user-password": "Set a password", "user-google": "Changed a Google link",
