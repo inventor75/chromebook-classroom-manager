@@ -471,19 +471,24 @@ $("timerstart").onclick = () => {
   const pick = $("timerthen").value;
   if (pick === "off") extra.then = { mode: "off" };
   else if (pick === "lock") extra.then = { lock: true, message: $("lockmsg").value.trim() }; // uses the "+ lock message" text, if any
-  else if (pick) {
-    const r = ruleSets.find((x) => String(x.id) === pick);
-    if (r) extra.then = { name: r.name, mode: r.mode, sites: r.sites, oneTab: !!r.options.oneTab, mute: !!r.options.mute };
+  else if (pick === "mode") {
+    const r = ruleSets.find((x) => String(x.id) === $("timermode").value);
+    if (!r) return showErr(new Error("Pick which mode to start when the timer ends."));
+    extra.then = { name: r.name, mode: r.mode, sites: r.sites, oneTab: !!r.options.oneTab, mute: !!r.options.mute };
   }
   cmd("timer", { seconds: Math.round(minutes * 60), label: $("timerlabel").value.trim(), ...extra });
 };
-// The "When it ends" list: nothing, lock the screens, turn the mode off, or start one of this teacher's modes.
+// The "When it ends" list: nothing, lock the screens, turn the mode off, or start a mode. "Start a mode" shows a
+// second list (#timermode) with this teacher's modes, so a long list of modes doesn't crowd the first one.
 function fillTimerThen() {
-  const sel = $("timerthen"), prev = sel.value;
-  sel.replaceChildren(el("option", { value: "" }, "Nothing else"), el("option", { value: "lock" }, "Lock screens"), el("option", { value: "off" }, "Turn the mode off"),
-    ...ruleSets.map((r) => el("option", { value: String(r.id) }, `Start mode: ${r.name}`)));
-  sel.value = [...sel.options].some((o) => o.value === prev) ? prev : "";
+  const sel = $("timermode"), prev = sel.value;
+  sel.replaceChildren(...(ruleSets.length ? ruleSets.map((r) => el("option", { value: String(r.id) }, r.name + (r.shared ? " (shared)" : "")))
+    : [el("option", { value: "" }, "(no modes yet: make one)")]));
+  if ([...sel.options].some((o) => o.value === prev)) sel.value = prev;
+  showTimerMode();
 }
+const showTimerMode = () => $("timermode").classList.toggle("hidden", $("timerthen").value !== "mode");
+$("timerthen").onchange = showTimerMode;
 $("timerstop").onclick = () => cmd("timer", { stop: true });
 $("timermin").addEventListener("keydown", (e) => { if (e.key === "Enter") $("timerstart").click(); });
 // Redraws the Timer button as a countdown; called every second and on {type:"timerState"}.

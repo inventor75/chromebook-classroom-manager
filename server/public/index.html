@@ -198,10 +198,11 @@
         <div id="annbox" class="popbox hidden"><span class="what">Message</span>
           <input id="annmsg" placeholder="Message to pop up on screens" maxlength="500"><button id="annbtn" class="solid">Send</button><button type="button" class="ghost boxclose">Cancel</button></div>
         <div id="timerbox" class="popbox hidden"><span class="what">Timer</span>
-          <input id="timermin" type="number" min="0.5" max="240" step="0.5" value="10" style="width:5rem" aria-label="Minutes"><span class="muted">min</span>
+          <input id="timermin" type="number" min="0.5" max="240" step="0.5" value="10" style="width:6.5rem;flex:none;min-width:0" aria-label="Minutes"><span class="muted">min</span>
           <input id="timerlabel" placeholder="What for? (optional, e.g. Quiz)" maxlength="40" style="flex:1;min-width:10rem">
           <label class="muted" for="timerthen" style="color:inherit">When it ends</label>
-          <select id="timerthen" title="What happens to the class when the timer reaches zero"><option value="">Nothing else</option><option value="lock">Lock screens</option><option value="off">Turn the mode off</option></select>
+          <select id="timerthen" title="What happens to the class when the timer reaches zero"><option value="">Nothing else</option><option value="lock">Lock screens</option><option value="off">Turn the mode off</option><option value="mode">Start a mode…</option></select>
+          <select id="timermode" class="hidden" aria-label="Which mode to start" title="The mode that starts when the timer ends"></select>
           <button id="timerstart" class="solid">Start</button><button id="timerstop">Stop</button><button type="button" class="ghost boxclose">Done</button>
           <span id="timerstat" class="muted"></span></div>
         <div id="pushbox" class="popbox hidden"><span class="what">Open a page</span>
@@ -855,7 +856,7 @@
     <div id="reqbody"></div>
   </aside>
   <div id="toasts" aria-live="polite"></div>
-  <script src="/app.js?v=34"></script>
+  <script src="/app.js?v=35"></script>
   <script src="/filters.js?v=4"></script>
 </body>
 </html>
