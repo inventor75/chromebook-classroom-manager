@@ -178,11 +178,7 @@
           <button id="selnone" type="button" class="small hidden">Clear selection</button>
           <span id="groupchips" class="groupchips"></span>
           <span id="scopehint" class="muted" style="color:inherit;opacity:.8">Tick students' tiles to act on just them.</span>
-          <span class="sp" style="flex:1"></span>
-          <button id="groupsopen" type="button" class="small" title="Split the class into groups, each with its own colored border">Groups</button>
         </div>
-        <!-- Groups inside the class (server/src/groups.ts). Filled by renderGroupBox() in app.js. -->
-        <div id="groupbox" class="popbox groupbox hidden"></div>
         <div class="groups">
           <div class="grp"><div class="glabel">Screens</div>
             <div class="btns"><button id="lockbtn" class="primary">Lock class</button><button id="unlockbtn">Unlock</button>
@@ -192,7 +188,17 @@
           <div class="grp"><div class="glabel">Tabs and sound</div>
             <div class="btns"><button id="closetabsbtn">Close tabs</button><button id="mutebtn">Mute</button><button id="unmutebtn">Unmute</button>
               <button id="historybtn" class="quiet" title="Pages students opened since class started. Deleted when you end class.">Page history</button></div></div>
+          <div class="grp"><div class="glabel">Websites</div>
+            <div class="btns"><button id="modeopen" title="Start or stop a mode (which websites are allowed or blocked)">Mode</button>
+              <button id="livecheckbtn" type="button" class="quiet">Check a site</button></div></div>
         </div>
+        <div id="modebox" class="popbox hidden"><span class="what">Mode</span>
+          <select id="rulesetsel" style="max-width:24rem"></select>
+          <button id="rsapply" class="solid">Start</button>
+          <button id="rsstop">Stop</button>
+          <button id="editmodes" type="button" class="linkbtn">Make or edit modes</button>
+          <span class="sp" style="flex:1"></span>
+          <button type="button" class="ghost boxclose">Done</button></div>
         <div id="lockbox" class="popbox hidden"><span class="what">Lock screen message</span>
           <input id="lockmsg" placeholder="Optional, e.g. Eyes up front" maxlength="200"><button type="button" class="ghost boxclose">Done</button></div>
         <div id="annbox" class="popbox hidden"><span class="what">Message</span>
@@ -207,15 +213,6 @@
           <span id="timerstat" class="muted"></span></div>
         <div id="pushbox" class="popbox hidden"><span class="what">Open a page</span>
           <input id="pushurl" placeholder="Web address, e.g. khanacademy.org"><button id="pushbtn" class="solid">Open</button><button type="button" class="ghost boxclose">Cancel</button></div>
-        <div class="moderow">
-          <label for="rulesetsel"><b>Mode</b></label>
-          <select id="rulesetsel"></select>
-          <button id="rsapply" class="solid">Start</button>
-          <button id="rsstop">Stop</button>
-          <button id="editmodes" type="button" class="linkbtn">Make or edit modes</button>
-          <span class="sp" style="flex:1"></span>
-          <button id="livecheckbtn" type="button" class="small">Check a site</button>
-        </div>
         <div id="livecheck" class="panel checksite hidden"></div>
         <p id="livestatus" class="muted"></p>
         <div id="historybox" class="panel hidden">
@@ -233,7 +230,10 @@
             <label><input type="radio" name="showwho" value="active" checked>Only active</label>
             <label><input type="radio" name="showwho" value="all">All students</label>
           </div>
+          <button id="groupsopen" type="button" class="quiet small" title="Split the class into groups, each with its own colored border">Groups</button>
           <button id="screens" class="quiet small">Hide screens</button></div>
+        <!-- Groups inside the class (server/src/groups.ts). Filled by renderGroupBox() in app.js. -->
+        <div id="groupbox" class="popbox groupbox hidden"></div>
         <div id="grid"></div>
         <div id="idlehead" class="sechead"><h2>Not active <span id="idlecount" class="tag"></span></h2></div>
         <div id="bars" class="barlist"></div>
@@ -856,7 +856,7 @@
     <div id="reqbody"></div>
   </aside>
   <div id="toasts" aria-live="polite"></div>
-  <script src="/app.js?v=35"></script>
+  <script src="/app.js?v=36"></script>
   <script src="/filters.js?v=4"></script>
 </body>
 </html>

@@ -424,3 +424,4 @@ p.subcopy { margin: 0 0 .5rem; }
 .groupbox .gwho { color: var(--muted); font-size: .82rem; flex: 1; min-width: 10rem; }
 #grid .tile.ingroup .b-mode { display: none; } /* the group's header already shows it */
 .tile .b-mode { max-width: 9rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#modeopen.on { background: var(--accent); color: #fff; }

@@ -429,6 +429,9 @@ function updateRulesUi() {
   const what = r ? r.name || (r.mode === "allow" ? `only ${plural(r.sites.length, "site")}` : r.mode === "block" ? `${plural(r.sites.length, "site")} blocked` : "no site limits") : "";
   $("rulestatus").textContent = r ? `Active: ${what}` : "";
   $("rulestatus").classList.toggle("hidden", !r);
+  // The Mode button says what's running, like the Timer button shows its countdown.
+  $("modeopen").textContent = r ? `Mode: ${r.name || what}` : Object.keys(studentModes).length ? "Mode: on some" : "Mode";
+  $("modeopen").classList.toggle("on", !!r || Object.keys(studentModes).length > 0);
   const some = Object.keys(studentModes).length > 0;
   $("rsstop").disabled = !r && !some;
   // A mode running on just some students (a group, or ticked tiles) is marked on their tiles and group header.
@@ -450,7 +453,7 @@ function showSent(m) {
 }
 
 // ---- the small boxes under the control groups (lock message, message, open a page) ----
-const boxes = ["lockbox", "annbox", "pushbox", "timerbox"];
+const boxes = ["lockbox", "annbox", "pushbox", "timerbox", "modebox"];
 // Opens one of the small pop-out boxes under the controls (closing the others), or closes it if it was open.
 function toggleBox(id, focus) {
   const open = $(id).classList.contains("hidden");
@@ -461,6 +464,7 @@ $("lockmsgbtn").onclick = () => toggleBox("lockbox", "lockmsg");
 $("annopen").onclick = () => toggleBox("annbox", "annmsg");
 $("pushopen").onclick = () => toggleBox("pushbox", "pushurl");
 $("timeropen").onclick = () => toggleBox("timerbox", "timermin");
+$("modeopen").onclick = () => toggleBox("modebox", "rulesetsel");
 // ---- class timer ----
 let timerEnds = 0, timerLabel = "", timerThen = null;
 let studentTimers = {}; // { email: { endsAt, label, then } } each watched student's own timer (for group headers)
@@ -532,6 +536,7 @@ $("rsapply").onclick = () => {
   // With tiles ticked (or a group picked) the mode runs on just them; otherwise on the whole class.
   wsSend({ type: "rules", classId: watching.id, ...(selected.size ? { students: [...selected] } : {}), name: r.name, mode: r.mode, sites: r.sites, oneTab: !!r.options.oneTab, mute: !!r.options.mute });
   $("livestatus").textContent = `Starting “${r.name}” for ${scopeText()}.`;
+  $("modebox").classList.add("hidden");
 };
 $("rsstop").onclick = () => {
   showErr();
