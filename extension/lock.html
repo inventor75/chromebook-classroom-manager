@@ -1,6 +1,7 @@
 <!doctype html>
 <!-- Full-screen lock page. background.js opens it, keeps it focused and closes it on unlock; lock.js fills in
-     the teacher's message from chrome.storage.session "lock" and runs the "Request to unlock site" form. -->
+     the teacher's message from chrome.storage.session "lock" and runs the two things a locked student can do:
+     "Request to unlock" and "Message my teacher" (the second only while chat is allowed). -->
 <html lang="en">
 <meta charset="utf-8">
 <title>Screen locked</title>
@@ -16,20 +17,25 @@
   #who { font-size: 1rem; color: #9C8FBD; margin-top: 2rem; }
   #schoollogo img { max-width: 14rem; max-height: 7rem; object-fit: contain; display: block; }
   [hidden] { display: none !important; }
-  /* "Request to unlock site" (the form under the message). */
-  #reqbtn { margin-top: 1.5rem; background: transparent; color: #fff; border-color: #5E4A8C; }
-  #reqbtn:hover { border-color: #CFC4E8; }
-  #reqbox { width: 100%; max-width: 28rem; display: flex; flex-direction: column; gap: .6rem; text-align: left; margin-top: 1.25rem;
-            background: rgba(255, 255, 255, .06); border: 1px solid #3D2A66; border-radius: 14px; padding: 1.1rem 1.2rem; }
-  #reqbox label { color: #CFC4E8; font-size: .95rem; }
-  #reqbox input, #reqbox textarea { font: inherit; background: #241142; color: #fff; border: 1px solid #5E4A8C; border-radius: 8px; padding: .55rem .7rem; }
-  #reqbox textarea { resize: vertical; min-height: 4rem; }
-  #reqbox input::placeholder, #reqbox textarea::placeholder { color: #8E80B0; }
-  #reqbox .btns { display: flex; gap: .5rem; justify-content: flex-end; }
-  #reqbox .cancel { background: transparent; color: #CFC4E8; border-color: transparent; }
-  #reqstate { font-size: 1.05rem; font-weight: 600; max-width: 32rem; margin: 1rem 0 0; }
-  #reqstate.ok { color: #6EE7A0; }
-  #reqstate.no { color: #FF8AA0; }
+  .actions { display: flex; gap: .75rem; justify-content: center; flex-wrap: wrap; margin-top: 1.25rem; }
+  .actions button { background: transparent; color: #fff; border-color: #5E4A8C; padding: .6rem 1.2rem; }
+  .actions button:hover { border-color: #CFC4E8; }
+  .actions button.asked { border-color: #2EC4F0; color: #8FE3FF; }
+  #askstate { font-size: 1.05rem; font-weight: 600; max-width: 32rem; margin: .25rem 0 0; color: #8FE3FF; }
+  #askstate.no { color: #FF8AA0; }
+  /* "Message my teacher": the conversation (chatview.js) and a box to write in. */
+  #chatbox { width: 100%; max-width: 28rem; display: flex; flex-direction: column; gap: .5rem; text-align: left; margin-top: .5rem;
+             background: rgba(255, 255, 255, .06); border: 1px solid #3D2A66; border-radius: 14px; padding: 1rem 1.1rem; }
+  #chatbox .chatlog { max-height: 14rem; background: #200D3F; border-color: #3D2A66; }
+  #chatbox .chatlog .chatempty { color: #9C8FBD; }
+  #chatbox .chatlog .bub.teacher { background: #2C1752; border-color: #4A3478; color: #fff; }
+  #chatform { display: flex; gap: .5rem; }
+  #chattext { flex: 1; min-width: 0; font: inherit; background: #241142; color: #fff; border: 1px solid #5E4A8C; border-radius: 8px;
+              padding: .5rem .65rem; resize: none; min-height: 2.6rem; }
+  #chattext::placeholder { color: #8E80B0; }
+  #chatresult { margin: 0; font-size: .9rem; color: #CFC4E8; }
+  #chatresult.err { color: #FF8AA0; }
+  #chatresult:empty { display: none; }
 </style>
 <div class="center">
   <div id="schoollogo"></div>
@@ -38,16 +44,21 @@
   <p id="msg">Your screen is locked</p>
   <p id="sub" hidden>Your screen is locked</p>
   <p id="who"></p>
-  <button id="reqbtn">Request to unlock site</button>
-  <div id="reqbox" hidden>
-    <label for="reqsite">Which site do you need?</label>
-    <input id="reqsite" maxlength="300" placeholder="e.g. kidshealth.org" autocomplete="off" spellcheck="false">
-    <label for="reqreason">Why do you need it? (helps your teacher decide)</label>
-    <textarea id="reqreason" maxlength="300" placeholder="For my health project…"></textarea>
-    <div class="btns"><button id="reqcancel" class="cancel">Cancel</button><button id="reqsend" class="main">Send request</button></div>
+  <div class="actions">
+    <button id="askbtn">Request to unlock</button>
+    <button id="chatbtn" hidden>Message my teacher</button>
   </div>
-  <p id="reqstate" hidden></p>
+  <p id="askstate" hidden></p>
+  <div id="chatbox" hidden>
+    <div id="chatlog" class="chatlog" aria-live="polite"></div>
+    <form id="chatform">
+      <textarea id="chattext" rows="1" maxlength="300" placeholder="Type a message to your teacher"></textarea>
+      <button class="main" id="chatsend">Send</button>
+    </form>
+    <p id="chatresult"></p>
+  </div>
 </div>
 <script src="branding.js"></script>
+<script src="chatview.js"></script>
 <script src="lock.js"></script>
 </html>

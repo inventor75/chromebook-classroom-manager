@@ -17,7 +17,7 @@
 //     setApproved, sendUnblockRequest, alwaysBlocks and filterReport are defined there but called here (and vice versa:
 //     they use ws, rulesState, getConfig, BLOCKED_PAGE... from this file).
 //   - Extension pages talk to this worker with chrome.runtime.sendMessage: popup.js (status / join / chat),
-//     announce.js (reply), blocked.js (blocked / unblockRequest / canRequest), lock.js (unblockRequest), offscreen.js (battery / sounds),
+//     announce.js (reply), blocked.js (blocked / unblockRequest / canRequest), lock.js (unlockAsk / chat), offscreen.js (battery / sounds),
 //     identify.js (writes typedEmail to storage), lock.js and timer.js (read chrome.storage.session).
 //   - The message vocabulary in both directions is listed in the header of server/src/index.ts; the version number
 //     of that conversation is PROTOCOL below and server/src/protocol.ts on the server.
@@ -271,6 +271,7 @@ function handleCommand(msg) {
   else if (msg.type === "classes") setClassNames(msg.names);
   else if (msg.type === "joinResult") pendingJoins.get(msg.id)?.(msg), pendingJoins.delete(msg.id);
   else if (msg.type === "chatResult") pendingChats.get(msg.id)?.(msg), pendingChats.delete(msg.id);
+  else if (msg.type === "unlockAskResult") pendingUnlockAsks.get(msg.id)?.(msg), pendingUnlockAsks.delete(msg.id);
   else if (msg.type === "chatMsg") addChatMsg(msg.msg);
   else if (msg.type === "chatHistory") setChatHistory(msg.msgs);
   else if (msg.type === "chatReset") requestChatHistory();
@@ -326,6 +327,19 @@ function sendChat(text) {
     pendingChats.set(id, resolve);
     ws.send(JSON.stringify({ type: "chat", id, text: String(text).slice(0, 300) }));
     setTimeout(() => { if (pendingChats.delete(id)) resolve({ ok: false, error: "The server didn't answer. It may need an update before messages work." }); }, 10_000);
+  });
+}
+// "Request to unlock" on the lock screen: {type:"unlockAsk", id} -> the server makes this student's tile glow on the
+// teacher's live view until the teacher unlocks them or clears it, and answers {type:"unlockAskResult", id, ok}.
+const pendingUnlockAsks = new Map();
+let unlockAskSeq = 0;
+function sendUnlockAsk() {
+  return new Promise((resolve) => {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return resolve({ ok: false, error: "Not connected to the classroom server right now. Try again in a moment." });
+    const id = ++unlockAskSeq;
+    pendingUnlockAsks.set(id, resolve);
+    ws.send(JSON.stringify({ type: "unlockAsk", id }));
+    setTimeout(() => { if (pendingUnlockAsks.delete(id)) resolve({ ok: false, error: "The server didn't answer. It may need an update first." }); }, 10_000);
   });
 }
 function joinClass(code) {
@@ -860,10 +874,11 @@ let lockState = null; // { message, by, until }
 let lastSeen = Date.now(); // last time we heard from the server
 let lockBusy = false;
 
-// {type:"lock", locked, message, by, until, className}. locked false = unlock.
+// {type:"lock", locked, message, by, until, className, chat}. locked false = unlock.
 async function setLock(msg) {
   if (!msg.locked) return releaseLock();
-  lockState = { message: msg.message, by: msg.by, until: msg.until, className: String(msg.className ?? "").slice(0, 80) };
+  // chat: may the student write to the teacher right now (lock.js shows "Message my teacher" only then).
+  lockState = { message: msg.message, by: msg.by, until: msg.until, className: String(msg.className ?? "").slice(0, 80), chat: msg.chat !== false };
   await chrome.storage.session.set({ lock: lockState });
   enforceLock();
 }
@@ -871,7 +886,7 @@ async function setLock(msg) {
 // Unlock: forget the lock and close the lock window(s).
 async function releaseLock() {
   lockState = null;
-  await chrome.storage.session.remove("lock");
+  await chrome.storage.session.remove(["lock", "unlockAsked"]);
   const wins = await chrome.windows.getAll({ populate: true });
   for (const w of wins) {
     if (w.tabs?.some((t) => (t.url || t.pendingUrl || "").startsWith(LOCK_URL))) {
@@ -1047,9 +1062,17 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     else sendChat(text).then(sendResponse); // same path as "Message my teacher": waits for the server's answer (turned off, too many...)
     return true;
   }
-  // The blocked page asks to unblock its site, and whether it can. The lock screen's "Request to unlock site" form
-  // (lock.js) sends the same request for a site the student types.
-  else if (msg.type === "unblockRequest" && sender.id === chrome.runtime.id && ((sender.url || "").startsWith(BLOCKED_PAGE) || (sender.url || "").startsWith(LOCK_URL))) {
+  // The lock screen (lock.js): "Request to unlock" (the teacher's tile for this student glows) and "Message my teacher".
+  else if (msg.type === "unlockAsk" && sender.id === chrome.runtime.id && (sender.url || "").startsWith(LOCK_URL)) {
+    sendUnlockAsk().then(sendResponse);
+    return true;
+  }
+  else if (msg.type === "chat" && sender.id === chrome.runtime.id && (sender.url || "").startsWith(LOCK_URL)) {
+    sendChat(msg.text).then(sendResponse);
+    return true;
+  }
+  // The blocked page asks to unblock its site, and whether it can.
+  else if (msg.type === "unblockRequest" && sender.id === chrome.runtime.id && (sender.url || "").startsWith(BLOCKED_PAGE)) {
     sendUnblockRequest(String(msg.url), msg.reason).then(sendResponse);
     return true;
   }

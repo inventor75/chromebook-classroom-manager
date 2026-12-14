@@ -7,7 +7,7 @@
 // and the school filter, but never the Always blocked list (whose rules have a higher priority still).
 //
 // THE WHOLE TRIP OF ONE REQUEST
-//   blocked.js or lock.js "Request to unlock site" -> runtime message {type:"unblockRequest"} -> background.js -> sendUnblockRequest() here
+//   blocked.js "Request to unblock site" -> runtime message {type:"unblockRequest"} -> background.js -> sendUnblockRequest() here
 //   -> WebSocket {type:"unblockRequest", id, url, reason} -> server/src/unblock.ts stores it and tells the teacher/admins
 //   -> the server answers at once with {type:"unblockResult", id, ok, to} (the block page says who it went to)
 //   -> later a teacher/admin decides on the dashboard -> the server sends {type:"unblockDecision"} (onUnblockDecision
@@ -79,8 +79,8 @@ async function onUnblockDecision(msg) {
     if (!u.startsWith(BLOCKED_PAGE)) return false;
     try { return hostMatches(new URL(decodeURI(u.split("#")[1] || "")).hostname, host); } catch { return false; }
   });
-  // The block page reads it from storage and says so itself; so does the lock screen (lock.js), and a pop-up there
-  // would fight the lock for focus.
+  // The block page reads it from storage and says so itself. While the screen is locked a pop-up would fight the lock
+  // for focus, so the answer waits for the block page.
   if (showing || lockState) return;
   const what = d.approved
     ? (d.scope === "school" ? `${host} is now unblocked for the school.` : d.scope === "student" ? `${host} is now unblocked for you.` : `You can open ${host} for the rest of this class.`)
