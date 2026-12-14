@@ -50,10 +50,10 @@
 //
 // MESSAGES FROM A CHROMEBOOK (/ws/student, handled at the bottom of this file)
 //   frame, nav, idle, health, blocked, join, chat/reply, concerning, filterApplied, filterEvent, check,
-//   unblockRequest, visit
+//   unblockRequest, visit, unlockAsk
 // MESSAGES TO A CHROMEBOOK
 //   hello, enrolled, monitor, lock, rules, history, concerning, classes, filter, checked, approved, timer, sound,
-//   openUrl, announce, closeTabs, mute, joinResult, chatResult, unblockResult, unblockDecision
+//   openUrl, announce, closeTabs, mute, joinResult, chatResult, unblockResult, unblockDecision, unlockAskResult
 //
 // DEBUGGING
 //   - GET /health returns { ok, students: <connected Chromebooks> } (silent in the log, Docker polls it).
@@ -254,6 +254,9 @@ const locks = new Map<number, LockInfo>();
 // Locks on single students (by email), set from a class's live view. classId is the class it was set from, so
 // only that class's teacher (or an admin) sees and releases it, and "Unlock"/"End class" there clears it.
 const studentLocks = new Map<string, LockInfo & { classId: number }>();
+// "Request to unlock" from a locked student's lock screen: email -> when they asked. The teacher's live view makes that
+// student's tile glow until they are unlocked (recomputeLocks clears it) or the teacher clears it (unlockAskClear).
+const unlockAsks = new Map<string, number>();
 const LOCK_MAX_MS = 60 * 60 * 1000; // locks always expire so a forgotten lock can't strand a class
 const DEFAULT_LOCK_MSG = "Eyes up — your teacher has locked your screen.";
 /** "Algebra 2 · Period 2", for the student's lock screen and message pop-up. */
@@ -376,6 +379,8 @@ function refreshWatch(t: TeacherConn) {
  * its classes (or a single-student lock from another class) is still locked; the `locks` message to dashboards shows both.
  */
 function recomputeLocks() {
+  let asksChanged = false;
+  const off = chatOff();
   for (const s of students.values()) {
     if (!locks.size && !studentLocks.size && !s.lockKey) continue;
     let info: LockInfo | null = studentLocks.get(s.email) ?? null;
@@ -383,14 +388,29 @@ function recomputeLocks() {
       const l = locks.get(cid);
       if (l && (!info || l.until > info.until)) info = l;
     }
-    const key = info ? `${info.until}|${info.message}` : "";
+    if (!info && unlockAsks.delete(s.email)) asksChanged = true; // unlocked: the request is answered
+    // chat: whether the lock screen offers "Message my teacher" (the teacher can turn student chat off).
+    const chat = info ? !studentChatBlocked(s.email, classIdsFor(s), off) : false;
+    const key = info ? `${info.until}|${info.message}|${chat}` : "";
     if (key === s.lockKey) continue;
     s.lockKey = key;
     send(
       s.socket,
-      info ? { type: "lock", locked: true, message: info.message, by: info.by, className: info.className, until: info.until } : { type: "lock", locked: false },
+      info ? { type: "lock", locked: true, message: info.message, by: info.by, className: info.className, until: info.until, chat } : { type: "lock", locked: false },
     );
   }
+  if (asksChanged) sendLocks();
+}
+
+/** {type:"unlockAsk", id} from a locked student's lock screen ("Request to unlock"). */
+function onUnlockAsk(s: Student, m: any) {
+  const answer = (r: object) => send(s.socket, { type: "unlockAskResult", id: m.id, ...r });
+  if (!s.lockKey) return answer({ ok: false, error: "Your screen isn't locked." });
+  if (!unlockAsks.has(s.email)) {
+    unlockAsks.set(s.email, Date.now());
+    sendLocks();
+  }
+  answer({ ok: true });
 }
 
 /** Let each teacher's dashboard know which of their classes are locked. */
@@ -403,7 +423,11 @@ function sendLocks(only?: [WebSocket, TeacherConn]) {
       if (watchableStudents(t.user, l.classId) === null) continue;
       (single[l.classId] ??= []).push(email);
     }
-    send(socket, { type: "locks", classIds: ids, students: single });
+    // Students asking to be unlocked ({ email: when }), for the ones this teacher can see.
+    const canSee = visibilityFor(t.user);
+    const asks: Record<string, number> = {};
+    for (const [email, at] of unlockAsks) if ([...students.values()].some((st) => st.email === email && canSee(st))) asks[email] = at;
+    send(socket, { type: "locks", classIds: ids, students: single, asks });
   }
 }
 
@@ -794,6 +818,7 @@ function safeUrl(raw: unknown): string | null {
  *   focusTab          bring one of a student's open tabs to the front (the tab list in the zoomed view)
  *   mute              mute/unmute audio                               history    pages visited this session
  *   unblockAnswer / unblockForward   answer a student's unblock request (see unblock.ts)
+ *   unlockAskClear                   stop a "Request to unlock" glow without unlocking the student
  *   screenshot        save the zoomed student's screen with an audit record (see screenshots.ts)
  *   endClass          release everything this class set and forget its session data
  */
@@ -898,6 +923,7 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
       logActivity({ actor: t.user.email, action: "announce", classId: t.watchClassId ?? undefined, target: email, detail: off ? "chat turned off for this student" : "chat turned on for this student" });
     } else return;
     for (const [ts, tt] of teachers) sendChatOff(ts, tt);
+    recomputeLocks(); // a lock screen shows "Message my teacher" only while chat is on
   } else if (m.type === "screenshot") {
     // Saves the zoomed student's current screen with a record of who took it (screenshots.ts). Only the student this
     // dashboard is zoomed in on, so the picture is the sharp one. The teacher's page downloads the copy sent back.
@@ -1010,6 +1036,11 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
     const h = readHistory(id, only ? new Set([...only].filter((e) => list.includes(e))) : new Set(list));
     send(socket, { type: "historyData", classId: id, startedAt: h?.startedAt ?? null, students: h?.students ?? {} });
     logActivity({ actor: t.user.email, action: "history-view", classId: id, target: only && only.size === 1 ? [...only][0] : "class" });
+  } else if (m.type === "unlockAskClear") {
+    // The teacher saw a "Request to unlock" and leaves the student locked: stop the glow.
+    const email = typeof m.email === "string" ? normEmail(m.email) : "";
+    if (!t.watching.has(email)) return send(socket, { type: "error", error: "that student isn't in the class you're watching" });
+    if (unlockAsks.delete(email)) sendLocks();
   } else if (m.type === "unblockAnswer") {
     onUnblockAnswer(socket, t, m);
   } else if (m.type === "unblockForward") {
@@ -1735,6 +1766,7 @@ app.get("/ws/student", { websocket: true }, (socket, req) => {
     }
     if (m.type === "concerning") return onConcerning(student, m);
     if (m.type === "reply" || m.type === "chat") return onStudentChat(student, m);
+    if (m.type === "unlockAsk") return onUnlockAsk(student, m);
     if (m.type === "chatHistory") return send(student.socket, { type: "chatHistory", id: m.id, msgs: studentChat(student.email) });
     if (m.type !== "frame" || student.monitor === "off") return; // ignore frames nobody asked for
     const image =

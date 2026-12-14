@@ -4,7 +4,7 @@
 // rules are built in buildRules (background.js); school filter rules in buildFilterRules (filter.js), which add
 // "?by=filter". Tabs already open on a blocked site are moved here by sweepOpenTabs / sweepForFilter.
 // WHAT IT DOES: shows which site was blocked and why, tells the background worker ({type:"blocked"}) so the teacher or
-// the Filters page sees the attempt, and offers "Request to unlock site" (see unblock.js for the whole trip of a request).
+// the Filters page sees the attempt, and offers "Request to unblock site" (see unblock.js for the whole trip of a request).
 // DEBUGGING: open the page's own DevTools (right-click > Inspect); the decision arrives through
 // chrome.storage.session "decisions", which you can watch from the background worker's console.
 //

@@ -189,7 +189,7 @@ function connectWs() {
     else if (m.type === "joined") onJoined(m);
     else if (m.type === "frame") onFrame(m);
     else if (m.type === "lastFrames") onLastFrames(m);
-    else if (m.type === "locks") { lockedIds = new Set(m.classIds); lockedStudents = m.students || {}; updateLockUi(); }
+    else if (m.type === "locks") { lockedIds = new Set(m.classIds); lockedStudents = m.students || {}; unlockAsks = m.asks || {}; updateLockUi(); }
     else if (m.type === "rulesState") { rulesById = m.rules; studentModes = m.students || {}; updateRulesUi(); }
     else if (m.type === "sent") showSent(m);
     else if (m.type === "historyData") showHistory(m);
@@ -365,6 +365,7 @@ for (const r of document.querySelectorAll('input[name="showwho"]')) r.onchange =
   applyShowWho();
   updateTiles();
 };
+let unlockAsks = {}; // { email: when } students whose lock screen sent "Request to unlock" (the tile glows blue)
 let screensOn = true, lockedIds = new Set(), lockedStudents = {}; // lockedStudents: { classId: [emails locked one by one] }
 const selected = new Set(); // ticked tiles; empty = act on the whole class
 let alerts = [], alertsClearedAt = 0; // students who tried a blocked site, and concerning-content marks
@@ -421,7 +422,16 @@ function updateLockUi() {
   $("unlockbtn").disabled = !classLocked && !single.length;
   // While the whole class is locked, Unlock frees everyone (unlocking a few wouldn't free them).
   $("unlockbtn").textContent = classLocked || !selected.size ? "Unlock class" : `Unlock ${pickedGroups() ? "group" : selected.size + " selected"}`;
-  for (const t of document.querySelectorAll("#live .tile")) t.querySelector(".b-lock").hidden = !t.dataset.email || !isLocked(t.dataset.email);
+  for (const t of document.querySelectorAll("#live .tile")) {
+    t.querySelector(".b-lock").hidden = !t.dataset.email || !isLocked(t.dataset.email);
+    // "Request to unlock" from the student's lock screen: a blue glow and a badge whose × clears it.
+    const asking = !!t.dataset.email && !!unlockAsks[t.dataset.email] && isLocked(t.dataset.email);
+    t.classList.toggle("asking", asking);
+    t.querySelector(".b-ask").hidden = !asking;
+    if (asking) t.querySelector(".b-ask").title = `Asked to be unlocked at ${clock(unlockAsks[t.dataset.email])}. Click to clear without unlocking.`;
+  }
+  const asks = Object.keys(unlockAsks).filter((e) => isLocked(e) && (tiles || []).some((t) => t.dataset.email === e)).length;
+  if (asks) $("lockstatus").textContent += ` · ${plural(asks, "student")} asking to be unlocked`;
   if (zoomEmail) {
     $("zlock").textContent = isLocked(zoomEmail) ? "Unlock" : "Lock";
     $("zlock").disabled = classLocked;
@@ -943,6 +953,7 @@ function makeTile(email, title, sub) {
     el("span", { className: "b-strict", textContent: "Stricter filter", hidden: !restricted.has(email),
       title: "This student is under a stricter school web filter. If a lesson needs a site they can't open, add it to your class mode's allowed sites." }),
     el("span", { className: "b-lock", textContent: "Locked", hidden: true }),
+    askBadge(email),
     el("span", { className: "b-mode", hidden: true }),
     el("span", { className: "b-tabs", hidden: true }));
   const tile = el("div", { className: "tile" }, pick, badges, shot,
@@ -953,6 +964,14 @@ function makeTile(email, title, sub) {
   // Click a screen to zoom in; with screens hidden or nobody there, clicking selects instead.
   tile.onclick = () => { if (!email) return; screensOn && online.has(email) ? openZoom(email) : pick.click(); };
   return tile;
+}
+
+// The "Wants to unlock" badge on a tile. Clicking it clears the request (the student stays locked); unlocking the student
+// or the class clears it too.
+function askBadge(email) {
+  const b = el("span", { className: "b-ask", textContent: "✋ Wants to unlock ×", hidden: true });
+  b.onclick = (e) => { e.stopPropagation(); wsSend({ type: "unlockAskClear", email }); };
+  return b;
 }
 
 let tiles = []; // every tile of the watched class, active or not
