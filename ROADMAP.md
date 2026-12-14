@@ -145,7 +145,11 @@ Docker:
 - [ ] Optional: list every Chromebook the server knows (Settings), and import names/rooms from Google Admin.
 - [x] Substitutes (2026-12-10): send a copy of a class to another teacher, who deletes it when done.
 - [ ] Co-teachers sharing one class; monitoring only during school hours.
-- [ ] Lock screen options for students (being designed 2026-12-11).
+- [x] Lock screen options for students (2026-12-14, extension 0.20.0): "Request to unlock" makes the student's tile
+      glow blue on the teacher's live view until they are unlocked (or the teacher clears it), and "Message my
+      teacher" chats from the lock screen while student chat is on. Site unblock requests stay on the block page
+      ("Request to unblock site"), where a teacher can now also "Send to admin" without answering; only admins
+      open a site for the whole school.
 - [x] UI refresh: new dashboard (classes, live view, modes, users, settings, light/dark) and student pages
       (extension 0.11.0), per docs/UI-REDESIGN.md. Student replies to messages: front end only, back end to do.
 - [x] Logo and icons (red box icon), and a school logo admins upload (2026-12-10).
