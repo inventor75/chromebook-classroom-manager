@@ -1,10 +1,11 @@
 // unblock.ts: unblock requests, the stored side. A student asks for a blocked site from the block page.
 // Live delivery (to the teacher's dashboard and back to the student's Chromebook) is in index.ts ("Unblock requests"
 // section); the admins' queue is served by filter-routes.ts (/api/filter/requests). Extension side:
-// extension/unblock.js (the request form on the block page) and blocked.js. User guide: deploy/FILTER.md.
+// extension/unblock.js, blocked.js (the request form on the block page) and lock.js (the same form on the lock screen). User guide: deploy/FILTER.md.
 //
 //   - In class (a class they're in is in session), the request goes to the class's teacher. The teacher answers:
-//       "for this student" or "for the whole class" opens the site until the class ends (in memory, index.ts), or "no".
+//       "for this student" or "for the whole class" opens the site until the class ends (in memory, index.ts), "no",
+//       or "Send to admin" (passes it on without opening it). A teacher can never open a site for the whole school.
 //     After a yes for a site the SCHOOL FILTER blocks, the teacher is asked whether to pass it on to the admins so it
 //     can be unblocked for the whole school.
 //   - Out of class, or passed on by a teacher, the request waits in the admins' queue (Filters → Unblock requests),
@@ -17,7 +18,8 @@
 // Status of a request (column `status` in table unblock_requests):
 //
 //   new request ──in class──> "teacher" ──yes──> "approved" ──(teacher passes it on)──> "admin"
-//        │                        │      └─no──> "denied"
+//        │                        │      ├─no──> "denied"
+//        │                        │      └─"Send to admin" (no answer of their own)──> "admin"
 //        │                        └─class ended, unanswered──> "admin" (school filter blocks it) or "expired"
 //        └─out of class──> "admin" ──admin decides──> "approved" / "denied"
 //
@@ -102,12 +104,21 @@ export function teacherAnswer(id: number, teacher: string, answer: TeacherAnswer
   return getRequest(id)!;
 }
 
-/** After a yes: the teacher passes the request on to the admins, to unblock the site for the whole school. */
-export function forwardToAdmins(id: number, teacher: string, note: unknown): UnblockRequest {
+/**
+ * The teacher passes the request on to the admins, who can unblock the site for the whole school (a teacher can only
+ * open it for their own class). Either instead of answering ("Send to admin" on a waiting request: the class gets
+ * nothing meanwhile), or after a yes for this student or the class.
+ */
+export function forwardToAdmins(id: number, teacher: string, note: unknown, now = Date.now()): UnblockRequest {
   const r = getRequest(id);
   if (!r) throw new FilterError("No such request.", 404);
-  if (r.status !== "approved" || !r.teacherAnswer || r.teacherAnswer === "no" || r.forwarded) throw new FilterError("This request can't be passed on.", 409);
   const extra = cut(note, 300);
+  if (r.status === "teacher") {
+    db.prepare("UPDATE unblock_requests SET status = 'admin', forwarded = 1, teacher = ?, teacher_at = ?, teacher_note = ? WHERE id = ?")
+      .run(teacher, now, extra, id);
+    return getRequest(id)!;
+  }
+  if (r.status !== "approved" || !r.teacherAnswer || r.teacherAnswer === "no" || r.forwarded) throw new FilterError("This request can't be passed on.", 409);
   db.prepare("UPDATE unblock_requests SET status = 'admin', forwarded = 1, teacher_note = CASE WHEN ? != '' THEN ? ELSE teacher_note END WHERE id = ?")
     .run(extra, extra, id);
   return getRequest(id)!;

@@ -449,6 +449,7 @@ function requestStory(r) {
   else parts.push("Out of class.");
   if (r.teacherAnswer && r.teacherAnswer !== "no") parts.push(`${r.teacher} opened it for ${r.teacherAnswer === "class" ? "the class" : "the student"} during the lesson${r.forwarded ? " and asked for it to be unblocked for the school" : ""}.`);
   else if (r.teacherAnswer === "no") parts.push(`${r.teacher} said no.`);
+  else if (r.forwarded && r.teacher) parts.push(`${r.teacher} sent it to the admins without opening it.`);
   if (r.teacherNote) parts.push(`Note: "${r.teacherNote}"`);
   return parts.join(" ");
 }

@@ -50,6 +50,19 @@ test("in class: the teacher answers, can pass a yes on to the admins, who allow 
   assert.deepEqual(u.untold(KID), []);
 });
 
+test("a teacher can send a waiting request to the admins without answering it", () => {
+  const r = u.createRequest({ ...base, host: "send.test", url: "https://send.test/", classId: 7 });
+  const fw = u.forwardToAdmins(r.id, "Ms T", "");
+  assert.equal(fw.status, "admin");
+  assert.equal(fw.forwarded, true);
+  assert.equal(fw.teacher, "Ms T");
+  assert.equal(fw.teacherAnswer, null);
+  assert.deepEqual(u.teacherQueue([7]).filter((x) => x.id === r.id), []);
+  assert.ok(u.adminList("open").some((x) => x.id === r.id));
+  assert.throws(() => u.forwardToAdmins(r.id, "Ms T", ""), /can't be passed on/);
+  u.adminDecide(r.id, A, "denied", "", "");
+});
+
 test("a teacher's no can't be passed on; an unanswered request moves to the admins when class ends", () => {
   const r = u.createRequest({ ...base, classId: 7 });
   u.teacherAnswer(r.id, "Ms T", "no", "not today");

@@ -243,7 +243,8 @@ function onAnswered(m) {
   renderRequests();
 }
 // Draws the request dock in the corner (#reqdock in index.html): first the "ask an admin?" cards, then each waiting
-// request with Yes for this student / Yes whole class / No, sent as {type:"unblockAnswer", id, answer}.
+// request with Yes for this student / Yes whole class / No, sent as {type:"unblockAnswer", id, answer}, or Send to
+// admin ({type:"unblockForward", id}).
 function renderRequests() {
   const dock = $("reqdock");
   const items = [];
@@ -257,6 +258,12 @@ function renderRequests() {
     items.push(el("div", { className: "req ask" }, el("div", {}, "Opened ", el("span", { className: "site" }, f.host), ` for ${shortName(f.email)} until class ends.`),
       el("div", {}, "Ask an admin to unblock it for the whole school too?"), note, el("div", { className: "btns" }, yes, no)));
   }
+  // "Send to admin": pass a request on without answering it (only an admin can open a site for the whole school).
+  const toAdmin = (r) => {
+    const x = el("button", { className: "quiet small", textContent: "Send to admin", title: "An admin can unblock it for the whole school. Nothing opens for the class meanwhile." });
+    x.onclick = () => { x.disabled = true; wsSend({ type: "unblockForward", id: r.id, note: "" }); };
+    return x;
+  };
   for (const r of requests) {
     const act = (answer) => () => wsSend({ type: "unblockAnswer", id: r.id, answer });
     const b = (text, cls, answer) => { const x = el("button", { className: cls, textContent: text }); x.onclick = act(answer); return x; };
@@ -264,7 +271,7 @@ function renderRequests() {
       el("div", {}, el("span", { className: "who", title: r.email }, shortName(r.email)), " asks for ", el("span", { className: "site", title: r.url }, r.host)),
       el("div", { className: "muted" }, `${r.className ? r.className + " · " : ""}${clock(r.at)}${r.blockedBy === "filter" ? " · blocked by the school filter" : " · blocked by your class mode"}`),
       r.reason ? el("div", { className: "why" }, `"${r.reason}"`) : null,
-      el("div", { className: "btns" }, b(`Yes, for ${shortName(r.email)}`, "solid small", "student"), b("Yes, whole class", "small", "class"), b("No", "quiet small", "no"))));
+      el("div", { className: "btns" }, b(`Yes, for ${shortName(r.email)}`, "solid small", "student"), b("Yes, whole class", "small", "class"), b("No", "quiet small", "no"), toAdmin(r))));
   }
   dock.classList.toggle("hidden", !items.length);
   dock.classList.toggle("folded", reqFolded);
@@ -2451,7 +2458,7 @@ const ACT_KINDS = {
 const ACT_WORDS = {
   lock: "Locked screens", unlock: "Unlocked screens", rules: "Started a mode", "rules-off": "Stopped a mode", mute: "Muted audio", unmute: "Unmuted audio", "ruleset-save": "Saved a mode", "ruleset-delete": "Deleted a mode", "ruleset-share": "Shared a mode", "class-share": "Sent a class to a sub", "focus-tab": "Sent back to a tab",
   "open-url": "Opened a page", announce: "Sent a message", sound: "Played a sound", timer: "Started a timer", "close-tabs": "Closed tabs", "end-class": "Ended class",
-  "blocked-site": "Tried a blocked site", "unblock-allow": "Allowed a requested site", "unblock-deny": "Declined a requested site", "class-create": "Created a class", "class-edit": "Changed a class", "class-groups": "Changed groups",
+  "blocked-site": "Tried a blocked site", "unblock-allow": "Allowed a requested site", "unblock-deny": "Declined a requested site", "unblock-forward": "Sent a requested site to the admins", "class-create": "Created a class", "class-edit": "Changed a class", "class-groups": "Changed groups",
   "class-delete": "Deleted a class", "join-code": "Put up a join code", joined: "Joined with a code",
   "device-remove": "Removed a Chromebook", "device-rename": "Renamed a Chromebook", "user-create": "Added an account", "user-remove": "Removed an account",
   "user-role": "Changed a role", "user-password": "Set a password", "user-google": "Changed a Google link",

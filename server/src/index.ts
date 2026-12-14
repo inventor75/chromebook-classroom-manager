@@ -1020,7 +1020,9 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
     } catch (e) {
       return send(socket, { type: "error", error: (e as Error).message });
     }
+    sendUnblockQueues(); // a request sent on before any answer leaves the teacher's list
     send(socket, { type: "unblockForwarded", id: r.id });
+    logActivity({ actor: t.user.email, action: "unblock-forward", classId: r.classId, target: r.email, detail: r.host });
   } else if (m.type === "endClass") {
     // One click at the end of the lesson: release every lock and website rule this class set.
     const id = Number(m.classId);

@@ -17,7 +17,7 @@
 //     setApproved, sendUnblockRequest, alwaysBlocks and filterReport are defined there but called here (and vice versa:
 //     they use ws, rulesState, getConfig, BLOCKED_PAGE... from this file).
 //   - Extension pages talk to this worker with chrome.runtime.sendMessage: popup.js (status / join / chat),
-//     announce.js (reply), blocked.js (blocked / unblockRequest / canRequest), offscreen.js (battery / sounds),
+//     announce.js (reply), blocked.js (blocked / unblockRequest / canRequest), lock.js (unblockRequest), offscreen.js (battery / sounds),
 //     identify.js (writes typedEmail to storage), lock.js and timer.js (read chrome.storage.session).
 //   - The message vocabulary in both directions is listed in the header of server/src/index.ts; the version number
 //     of that conversation is PROTOCOL below and server/src/protocol.ts on the server.
@@ -1047,8 +1047,9 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
     else sendChat(text).then(sendResponse); // same path as "Message my teacher": waits for the server's answer (turned off, too many...)
     return true;
   }
-  // The blocked page asks to unblock its site, and whether it can.
-  else if (msg.type === "unblockRequest" && sender.id === chrome.runtime.id && (sender.url || "").startsWith(BLOCKED_PAGE)) {
+  // The blocked page asks to unblock its site, and whether it can. The lock screen's "Request to unlock site" form
+  // (lock.js) sends the same request for a site the student types.
+  else if (msg.type === "unblockRequest" && sender.id === chrome.runtime.id && ((sender.url || "").startsWith(BLOCKED_PAGE) || (sender.url || "").startsWith(LOCK_URL))) {
     sendUnblockRequest(String(msg.url), msg.reason).then(sendResponse);
     return true;
   }

@@ -1,6 +1,6 @@
 <!doctype html>
 <!-- Full-screen lock page. background.js opens it, keeps it focused and closes it on unlock; lock.js fills in
-     the teacher's message from chrome.storage.session "lock". -->
+     the teacher's message from chrome.storage.session "lock" and runs the "Request to unlock site" form. -->
 <html lang="en">
 <meta charset="utf-8">
 <title>Screen locked</title>
@@ -15,6 +15,21 @@
   #sub { font-size: 1.25rem; color: #CFC4E8; margin: 0; }
   #who { font-size: 1rem; color: #9C8FBD; margin-top: 2rem; }
   #schoollogo img { max-width: 14rem; max-height: 7rem; object-fit: contain; display: block; }
+  [hidden] { display: none !important; }
+  /* "Request to unlock site" (the form under the message). */
+  #reqbtn { margin-top: 1.5rem; background: transparent; color: #fff; border-color: #5E4A8C; }
+  #reqbtn:hover { border-color: #CFC4E8; }
+  #reqbox { width: 100%; max-width: 28rem; display: flex; flex-direction: column; gap: .6rem; text-align: left; margin-top: 1.25rem;
+            background: rgba(255, 255, 255, .06); border: 1px solid #3D2A66; border-radius: 14px; padding: 1.1rem 1.2rem; }
+  #reqbox label { color: #CFC4E8; font-size: .95rem; }
+  #reqbox input, #reqbox textarea { font: inherit; background: #241142; color: #fff; border: 1px solid #5E4A8C; border-radius: 8px; padding: .55rem .7rem; }
+  #reqbox textarea { resize: vertical; min-height: 4rem; }
+  #reqbox input::placeholder, #reqbox textarea::placeholder { color: #8E80B0; }
+  #reqbox .btns { display: flex; gap: .5rem; justify-content: flex-end; }
+  #reqbox .cancel { background: transparent; color: #CFC4E8; border-color: transparent; }
+  #reqstate { font-size: 1.05rem; font-weight: 600; max-width: 32rem; margin: 1rem 0 0; }
+  #reqstate.ok { color: #6EE7A0; }
+  #reqstate.no { color: #FF8AA0; }
 </style>
 <div class="center">
   <div id="schoollogo"></div>
@@ -23,6 +38,15 @@
   <p id="msg">Your screen is locked</p>
   <p id="sub" hidden>Your screen is locked</p>
   <p id="who"></p>
+  <button id="reqbtn">Request to unlock site</button>
+  <div id="reqbox" hidden>
+    <label for="reqsite">Which site do you need?</label>
+    <input id="reqsite" maxlength="300" placeholder="e.g. kidshealth.org" autocomplete="off" spellcheck="false">
+    <label for="reqreason">Why do you need it? (helps your teacher decide)</label>
+    <textarea id="reqreason" maxlength="300" placeholder="For my health project…"></textarea>
+    <div class="btns"><button id="reqcancel" class="cancel">Cancel</button><button id="reqsend" class="main">Send request</button></div>
+  </div>
+  <p id="reqstate" hidden></p>
 </div>
 <script src="branding.js"></script>
 <script src="lock.js"></script>

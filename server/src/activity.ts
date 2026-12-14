@@ -43,6 +43,7 @@ export type ActivityAction =
   | "focus-tab"
   | "end-class"
   | "unblock-allow"
+  | "unblock-forward"
   | "unblock-deny"
   | "blocked-site"
   | "class-create"
