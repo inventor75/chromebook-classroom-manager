@@ -418,7 +418,7 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
     if (!name) return "give the rule set a name";
     if (!mode) return "choose a mode";
     if (mode !== "open" && !sites.length) return "add at least one website";
-    if (mode === "open" && !options.oneTab && !options.mute) return "choose at least one option, or a site list";
+    if (mode === "open" && !options.oneTab && !options.mute && !options.noCopyPaste) return "choose at least one option, or a site list";
     return { name, mode, sites, options };
   };
   // Which students in this class are under a stricter web filter (no group names or reasons), so the teacher knows

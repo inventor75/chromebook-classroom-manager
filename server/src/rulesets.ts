@@ -13,10 +13,10 @@ import { db, normEmail } from "./db.js";
 import { getSetting, setSetting } from "./config.js";
 
 export type RuleMode = "allow" | "block" | "open"; // "open" = no website limits, only the options
-export interface RuleOptions { oneTab: boolean; mute: boolean }
+export interface RuleOptions { oneTab: boolean; mute: boolean; noCopyPaste: boolean }
 export interface RuleSet { id: number; name: string; mode: RuleMode; sites: string[]; options: RuleOptions; shared: boolean; owner: string | null }
 /** Only `true` turns an option on; anything else from the browser counts as off. */
-export const cleanOptions = (o: any): RuleOptions => ({ oneTab: o?.oneTab === true, mute: o?.mute === true });
+export const cleanOptions = (o: any): RuleOptions => ({ oneTab: o?.oneTab === true, mute: o?.mute === true, noCopyPaste: o?.noCopyPaste === true });
 
 /**
  * Tidies a list of sites. Each entry is a whole site ("youtube.com", which also covers its subdomains) or one part of a

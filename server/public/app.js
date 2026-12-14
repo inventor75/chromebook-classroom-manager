@@ -201,6 +201,7 @@ function connectWs() {
     else if (m.type === "chatOff") { chatOffClasses = new Set(m.classes); chatOffStudents = new Set(m.students); updateChatButtons(); }
     else if (m.type === "chatAwaiting") { chatUnread = new Set(m.emails); updateTiles(); }
     else if (m.type === "blocked") addAlert(m, true);
+    else if (m.type === "pasteTry") flashPasteTry(m.email);
     else if (m.type === "unblockRequests") setRequests(m.requests);
     else if (m.type === "unblockAnswered") onAnswered(m);
     else if (m.type === "unblockForwarded") { forwardAsks.delete(m.id); renderRequests(); }
@@ -437,6 +438,16 @@ function updateLockUi() {
     $("zlock").disabled = classLocked;
   }
 }
+// A student tried to copy or paste while their mode blocks it: their tile flashes once, briefly. Nothing else.
+function flashPasteTry(email) {
+  for (const t of document.querySelectorAll("#live .tile")) {
+    if (t.dataset.email !== email) continue;
+    t.classList.remove("pastetry");
+    void t.offsetWidth; // restart the animation if it is already flashing
+    t.classList.add("pastetry");
+    setTimeout(() => t.classList.remove("pastetry"), 1300);
+  }
+}
 let rulesById = {}, studentModes = {}; // studentModes: { email: { name, mode } } modes on groups / ticked students
 let idleBy = new Map(); // email -> "idle" | "locked" for students whose Chromebook is not in use
 // Shows which class mode is running for the watched class (from {type:"rulesState"}) and enables "Stop".
@@ -495,7 +506,7 @@ $("timerstart").onclick = () => {
   else if (pick === "mode") {
     const r = ruleSets.find((x) => String(x.id) === $("timermode").value);
     if (!r) return showErr(new Error("Pick which mode to start when the timer ends."));
-    extra.then = { name: r.name, mode: r.mode, sites: r.sites, oneTab: !!r.options.oneTab, mute: !!r.options.mute };
+    extra.then = { name: r.name, mode: r.mode, sites: r.sites, oneTab: !!r.options.oneTab, mute: !!r.options.mute, noCopyPaste: !!r.options.noCopyPaste };
   }
   cmd("timer", { seconds: Math.round(minutes * 60), label: $("timerlabel").value.trim(), ...extra });
 };
@@ -530,7 +541,7 @@ let ruleSets = [];
 // One line describing a mode, e.g. "Only allows 3 sites · one tab only".
 function modeSummary(r) {
   const base = r.mode === "allow" ? `Only allows ${plural(r.sites.length, "site")}` : r.mode === "block" ? `Blocks ${plural(r.sites.length, "site")}` : "No website limits";
-  return [base, r.options.oneTab && "one tab only", r.options.mute && "audio muted"].filter(Boolean).join(" · ");
+  return [base, r.options.oneTab && "one tab only", r.options.mute && "audio muted", r.options.noCopyPaste && "no copy and paste"].filter(Boolean).join(" · ");
 }
 // Loads the modes this teacher can use (their own and shared ones) into the live view's mode picker, keeping the
 // current choice (or keepId) selected.
@@ -551,7 +562,7 @@ $("rsapply").onclick = () => {
   if (!r) return;
   showErr();
   // With tiles ticked (or a group picked) the mode runs on just them; otherwise on the whole class.
-  wsSend({ type: "rules", classId: watching.id, ...(selected.size ? { students: [...selected] } : {}), name: r.name, mode: r.mode, sites: r.sites, oneTab: !!r.options.oneTab, mute: !!r.options.mute });
+  wsSend({ type: "rules", classId: watching.id, ...(selected.size ? { students: [...selected] } : {}), name: r.name, mode: r.mode, sites: r.sites, oneTab: !!r.options.oneTab, mute: !!r.options.mute, noCopyPaste: !!r.options.noCopyPaste });
   $("livestatus").textContent = `Starting “${r.name}” for ${scopeText()}.`;
   $("modebox").classList.add("hidden");
 };
@@ -1741,6 +1752,7 @@ function openModeEditor(r, copy) {
   modeSites = r ? [...r.sites] : [];
   renderModeChips();
   $("modeonetab").checked = !!(r && r.options.oneTab); $("modemute").checked = !!(r && r.options.mute);
+  $("modenocopy").checked = !!(r && r.options.noCopyPaste);
   $("modeshare").checked = !!(r && !copy && r.shared);
   $("modemsg").textContent = "";
   renderModes();
@@ -1872,7 +1884,7 @@ $("modeform").onsubmit = async (e) => {
   e.preventDefault();
   if ($("modesiteinput").value.trim()) addModeSites();
   const body = { name: $("modename").value, mode: modeKind(), sites: modeSites.join("\n"),
-    options: { oneTab: $("modeonetab").checked, mute: $("modemute").checked } };
+    options: { oneTab: $("modeonetab").checked, mute: $("modemute").checked, noCopyPaste: $("modenocopy").checked } };
   const shared = me.role === "admin" && $("modeshare").checked;
   try {
     if (modeEdit.id) await api("PUT", `/api/rule-sets/${modeEdit.id}`, { ...body, ...(me.role === "admin" ? { shared } : {}) });

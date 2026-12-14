@@ -50,7 +50,7 @@
 //
 // MESSAGES FROM A CHROMEBOOK (/ws/student, handled at the bottom of this file)
 //   frame, nav, idle, health, blocked, join, chat/reply, concerning, filterApplied, filterEvent, check,
-//   unblockRequest, visit, unlockAsk
+//   unblockRequest, visit, unlockAsk, pasteTry
 // MESSAGES TO A CHROMEBOOK
 //   hello, enrolled, monitor, lock, rules, history, concerning, classes, filter, checked, approved, timer, sound,
 //   openUrl, announce, closeTabs, mute, joinResult, chatResult, unblockResult, unblockDecision, unlockAskResult
@@ -177,6 +177,7 @@ interface Student {
   requestTimes: number[]; // recent unblock requests, to cap them
   approvedKey: string; // the sites a teacher opened for this student, as last sent
   visitTimes: number[]; // recent visit reports, to cap them per minute
+  pasteTryAt: number; // last "tried to paste" flash sent to teachers (onPasteTry)
   versionSavedAt: number; // when this connection last wrote its version and "last seen" time (extversions.ts)
 }
 
@@ -271,6 +272,7 @@ interface RulesInfo {
   sites: string[];
   oneTab: boolean; // close every other tab and window (test mode)
   mute: boolean; // keep audio muted
+  noCopyPaste: boolean; // block copy, cut, paste and drag-drop on web pages ("Essay" modes)
   name: string; // the mode's name ("Unit 3 test"), shown to students on the blocked page and in the pop-up; may be ""
   by: string;
   until: number;
@@ -448,13 +450,13 @@ function recomputeRules() {
       const r = rules.get(cid);
       if (r && (!info || r.until > info.until)) (info = r), (s.rulesClassId = cid);
     }
-    const key = info ? `${info.name}|${info.mode}|${info.until}|${info.oneTab}|${info.mute}|${info.sites.join(",")}` : "";
+    const key = info ? `${info.name}|${info.mode}|${info.until}|${info.oneTab}|${info.mute}|${info.noCopyPaste}|${info.sites.join(",")}` : "";
     if (key === s.rulesKey) continue;
     s.rulesKey = key;
     send(
       s.socket,
       info
-        ? { type: "rules", mode: info.mode, name: info.name, sites: info.sites, by: info.by, until: info.until, oneTab: info.oneTab, mute: info.mute }
+        ? { type: "rules", mode: info.mode, name: info.name, sites: info.sites, by: info.by, until: info.until, oneTab: info.oneTab, mute: info.mute, noCopyPaste: info.noCopyPaste }
         : { type: "rules", mode: "off" },
     );
   }
@@ -463,9 +465,9 @@ function recomputeRules() {
 /** Tells dashboards which of their classes have a mode running (so the live view shows it and offers "Stop"). */
 function sendRulesState(only?: [WebSocket, TeacherConn]) {
   for (const [socket, t] of only ? [only] : teachers) {
-    const out: Record<number, { mode: string; name: string; sites: string[]; oneTab: boolean; mute: boolean }> = {};
+    const out: Record<number, { mode: string; name: string; sites: string[]; oneTab: boolean; mute: boolean; noCopyPaste: boolean }> = {};
     for (const [id, r] of rules)
-      if (watchableStudents(t.user, id) !== null) out[id] = { mode: r.mode, name: r.name, sites: r.sites, oneTab: r.oneTab, mute: r.mute };
+      if (watchableStudents(t.user, id) !== null) out[id] = { mode: r.mode, name: r.name, sites: r.sites, oneTab: r.oneTab, mute: r.mute, noCopyPaste: r.noCopyPaste };
     // Modes on some students (groups): only for the class this dashboard has open. { email: { name, mode } }
     const some: Record<string, { name: string; mode: string }> = {};
     for (const [e, r] of studentRules) if (r.classId === t.watchClassId) some[e] = { name: r.name, mode: r.mode };
@@ -491,9 +493,9 @@ function setClassMode(t: TeacherConn, id: number, m: any, via = ""): string | nu
     const err = checkModeMessage(m);
     if (err) return err;
     const sites = m.mode === "open" ? [] : normSites(m.sites);
-    const oneTab = m.oneTab === true, mute = m.mute === true;
-    rules.set(id, { mode: m.mode, name: typeof m.name === "string" ? m.name.trim().slice(0, 60) : "", sites, oneTab, mute, by: t.user.name ?? t.user.email, until: Date.now() + RULES_MAX_MS });
-    const opts = [oneTab && "one tab only", mute && "muted", via].filter(Boolean).join(", ");
+    const oneTab = m.oneTab === true, mute = m.mute === true, noCopyPaste = m.noCopyPaste === true;
+    rules.set(id, { mode: m.mode, name: typeof m.name === "string" ? m.name.trim().slice(0, 60) : "", sites, oneTab, mute, noCopyPaste, by: t.user.name ?? t.user.email, until: Date.now() + RULES_MAX_MS });
+    const opts = [oneTab && "one tab only", mute && "muted", noCopyPaste && "no copy and paste", via].filter(Boolean).join(", ");
     logActivity({ actor: t.user.email, action: "rules", classId: id,
       target: m.mode === "allow" ? "only allow" : m.mode === "block" ? "block" : "no site limits",
       detail: [sites.join(", "), opts].filter(Boolean).join(" | ") });
@@ -519,10 +521,10 @@ function setStudentsMode(t: TeacherConn, id: number, emails: string[], m: any, v
     logActivity({ actor: t.user.email, action: "rules-off", classId: id, target: who, detail: via });
   } else {
     const sites = m.mode === "open" ? [] : normSites(m.sites);
-    const oneTab = m.oneTab === true, mute = m.mute === true;
-    const info = { mode: m.mode, name: typeof m.name === "string" ? m.name.trim().slice(0, 60) : "", sites, oneTab, mute, by: t.user.name ?? t.user.email, until: Date.now() + RULES_MAX_MS, classId: id };
+    const oneTab = m.oneTab === true, mute = m.mute === true, noCopyPaste = m.noCopyPaste === true;
+    const info = { mode: m.mode, name: typeof m.name === "string" ? m.name.trim().slice(0, 60) : "", sites, oneTab, mute, noCopyPaste, by: t.user.name ?? t.user.email, until: Date.now() + RULES_MAX_MS, classId: id };
     for (const e of emails) studentRules.set(e, info);
-    const opts = [oneTab && "one tab only", mute && "muted", via].filter(Boolean).join(", ");
+    const opts = [oneTab && "one tab only", mute && "muted", noCopyPaste && "no copy and paste", via].filter(Boolean).join(", ");
     logActivity({ actor: t.user.email, action: "rules", classId: id,
       target: `${m.mode === "allow" ? "only allow" : m.mode === "block" ? "block" : "no site limits"} for ${who}`,
       detail: [sites.join(", "), opts].filter(Boolean).join(" | ") });
@@ -565,9 +567,9 @@ function setLock(t: TeacherConn, classId: number, only: string[] | null, locked:
 function checkModeMessage(m: any): string | null {
   if (m.mode === "off") return null;
   if (m.mode !== "allow" && m.mode !== "block" && m.mode !== "open") return "unknown mode";
-  const oneTab = m.oneTab === true, mute = m.mute === true;
+  const oneTab = m.oneTab === true, mute = m.mute === true, noCopyPaste = m.noCopyPaste === true;
   if (m.mode !== "open" && !normSites(m.sites).length) return "add at least one website";
-  if (m.mode === "open" && !oneTab && !mute) return "choose at least one option, or a site list";
+  if (m.mode === "open" && !oneTab && !mute && !noCopyPaste) return "choose at least one option, or a site list";
   return null;
 }
 
@@ -1444,6 +1446,19 @@ function onBlocked(s: Student, rawUrl: unknown) {
 }
 
 /**
+ * {type:"pasteTry"}: the student tried to copy, cut, paste or drag while their mode blocks it. Their tile on the
+ * teacher's live view flashes for a moment; nothing is saved. At most one every 3 seconds per Chromebook.
+ */
+function onPasteTry(s: Student) {
+  if (!s.rulesKey || s.rulesKey === "?") return; // only while a mode is in force for this student
+  const now = Date.now();
+  if (now - s.pasteTryAt < 3000) return;
+  s.pasteTryAt = now;
+  const out = { type: "pasteTry", email: s.email, classId: s.rulesClassId };
+  for (const [ts, t] of teachers) if (t.watching.has(s.email) && visibilityFor(t.user)(s)) send(ts, out);
+}
+
+/**
  * A student typed a join code into the extension's popup. Adds them, or the Chromebook they're on, to the class,
  * answers the extension, and tells the class's teachers so their page updates.
  */
@@ -1700,6 +1715,7 @@ app.get("/ws/student", { websocket: true }, (socket, req) => {
     approvedKey: "",
     visitTimes: [],
     versionSavedAt: 0,
+    pasteTryAt: 0,
   };
   students.set(deviceId, student);
   saveExtVersion(student); // remembered after it goes offline (Settings -> Chromebooks)
@@ -1767,6 +1783,7 @@ app.get("/ws/student", { websocket: true }, (socket, req) => {
     if (m.type === "concerning") return onConcerning(student, m);
     if (m.type === "reply" || m.type === "chat") return onStudentChat(student, m);
     if (m.type === "unlockAsk") return onUnlockAsk(student, m);
+    if (m.type === "pasteTry") return onPasteTry(student);
     if (m.type === "chatHistory") return send(student.socket, { type: "chatHistory", id: m.id, msgs: studentChat(student.email) });
     if (m.type !== "frame" || student.monitor === "off") return; // ignore frames nobody asked for
     const image =

@@ -18,7 +18,8 @@
 //     they use ws, rulesState, getConfig, BLOCKED_PAGE... from this file).
 //   - Extension pages talk to this worker with chrome.runtime.sendMessage: popup.js (status / join / chat),
 //     announce.js (reply), blocked.js (blocked / unblockRequest / canRequest), lock.js (unlockAsk / chat), offscreen.js (battery / sounds),
-//     identify.js (writes typedEmail to storage), lock.js and timer.js (read chrome.storage.session).
+//     identify.js (writes typedEmail to storage), lock.js, timer.js and nocopy.js (read chrome.storage.session;
+//     nocopy.js also sends noCopyTry).
 //   - The message vocabulary in both directions is listed in the header of server/src/index.ts; the version number
 //     of that conversation is PROTOCOL below and server/src/protocol.ts on the server.
 //
@@ -484,7 +485,7 @@ async function setRules(msg) {
   if (msg.mode !== "allow" && msg.mode !== "block" && msg.mode !== "open") return clearRules();
   rulesState = {
     mode: msg.mode, sites: msg.sites ?? [], until: msg.until, by: msg.by, name: String(msg.name ?? "").slice(0, 60),
-    oneTab: msg.oneTab === true, mute: msg.mute === true,
+    oneTab: msg.oneTab === true, mute: msg.mute === true, noCopyPaste: msg.noCopyPaste === true, // nocopy.js reads this
   };
   await chrome.storage.session.set({ rules: rulesState });
   await (filterState ? installFilter() : installRules()); // the filter's exceptions depend on the class rules
@@ -512,6 +513,8 @@ function checkRulesExpiry() {
 chrome.storage.session.get("rules").then(({ rules }) => {
   if (rules) rulesState = rules; // session rules themselves survive worker restarts
 });
+
+let lastPasteTry = 0; // a paste try is reported to the server at most every 3 seconds (see "noCopyTry" below)
 
 // ---------- one tab only (a test mode option) ----------
 // While rulesState.oneTab is on: any other tab or window is closed the moment it opens, and the ones already open are
@@ -1070,6 +1073,19 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   else if (msg.type === "chat" && sender.id === chrome.runtime.id && (sender.url || "").startsWith(LOCK_URL)) {
     sendChat(msg.text).then(sendResponse);
     return true;
+  }
+  // nocopy.js: the student tried to copy, cut, paste or drag while the mode blocks it. Show the note in the tab's top
+  // frame, and for a paste or drop tell the server, which makes their tile flash on the teacher's live view.
+  else if (msg.type === "noCopyTry" && sender.id === chrome.runtime.id && sender.tab) {
+    // rulesState may not be loaded yet if this message is what woke the worker.
+    (rulesState ? Promise.resolve(rulesState) : chrome.storage.session.get("rules").then((x) => x.rules)).then((r) => {
+      if (!r?.noCopyPaste) return;
+      chrome.tabs.sendMessage(sender.tab.id, { type: "noCopyNote" }, { frameId: 0 }).catch(() => {});
+      if (msg.paste === true && Date.now() - lastPasteTry > 3000 && ws && ws.readyState === WebSocket.OPEN) {
+        lastPasteTry = Date.now();
+        ws.send(JSON.stringify({ type: "pasteTry" }));
+      }
+    });
   }
   // The blocked page asks to unblock its site, and whether it can.
   else if (msg.type === "unblockRequest" && sender.id === chrome.runtime.id && (sender.url || "").startsWith(BLOCKED_PAGE)) {
