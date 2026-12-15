@@ -140,3 +140,10 @@ export const saveChatLogDays = (v: unknown) => setSetting("chatlog.retentionDays
 export function pruneChatLog(now = Date.now()) {
   return Number(db.prepare("DELETE FROM chat_log WHERE at < ?").run(now - chatLogDays() * 86_400_000).changes);
 }
+
+/** Of the people who have a student's class open, the ones a student's message goes to: teachers first, admins only
+ *  when no teacher has it open (an admin looking in on a teacher's class shouldn't take that student's message). */
+export function chatRecipients<K, T extends { user: { role: string } }>(watchers: [K, T][]): [K, T][] {
+  const teachersOnly = watchers.filter(([, t]) => t.user.role !== "admin");
+  return teachersOnly.length ? teachersOnly : watchers;
+}

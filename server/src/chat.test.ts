@@ -10,7 +10,7 @@ import * as nodepath from "node:path";
 process.env.DB_PATH = ":memory:";
 process.env.MESSAGE_ARCHIVE_DIR = nodefs.mkdtempSync(nodepath.join(nodeos.tmpdir(), "arch0-")); // tests never write into the project folder
 await import("./db.js");
-const { addChat, allowStudentChat, awaitingReply, chatLogDays, cleanChatText, clearChat, getChat, lastChatClass, listChatLog, logChat, pruneChat, pruneChatLog, saveChatLogDays, studentChat } = await import("./chat.js");
+const { addChat, allowStudentChat, awaitingReply, chatLogDays, chatRecipients, cleanChatText, clearChat, getChat, lastChatClass, listChatLog, logChat, pruneChat, pruneChatLog, saveChatLogDays, studentChat } = await import("./chat.js");
 
 test("a thread keeps order and flags a student who is waiting for an answer", () => {
   addChat(1, "a@x", { from: "student", text: "help", by: "", at: 1 });
@@ -121,4 +121,12 @@ test("teachers can turn student chat off per class or per student", async () => 
   assert.equal(studentChatBlocked("a@x.org", [1, 2]), true);
   setChatOff("class", 1, false); setChatOff("student", "a@x.org", false);
   assert.deepEqual(chatOff(), { classes: [], students: [] });
+});
+
+test("a student's message goes to the class's teacher, not an admin looking in; an admin gets it only when no teacher has it open", () => {
+  const admin = { user: { role: "admin" } }, teacher = { user: { role: "teacher" } }, coteacher = { user: { role: "teacher" } };
+  assert.deepEqual(chatRecipients([["a", admin], ["t", teacher]]), [["t", teacher]]);
+  assert.deepEqual(chatRecipients([["t", teacher], ["a", admin], ["c", coteacher]]), [["t", teacher], ["c", coteacher]]);
+  assert.deepEqual(chatRecipients([["a", admin]]), [["a", admin]]); // no teacher running it: the admin gets it
+  assert.deepEqual(chatRecipients([]), []);
 });

@@ -92,7 +92,7 @@ import { checkHost, compileFor, logFilterEvent, pruneFilterEvents, recordSearch,
 import { startDirectoryScheduler } from "./directory.js";
 import { getConfig } from "./config.js";
 import { screenForExtension } from "./screen.js";
-import { addChat, allowStudentChat, awaitingReply, chatOff, cleanChatText, clearChat, getChat, lastChatClass, logChat, pruneChat, pruneChatLog, setChatOff, studentChat, studentChatBlocked, type ChatMsg } from "./chat.js";
+import { addChat, allowStudentChat, awaitingReply, chatOff, chatRecipients, cleanChatText, clearChat, getChat, lastChatClass, logChat, pruneChat, pruneChatLog, setChatOff, studentChat, studentChatBlocked, type ChatMsg } from "./chat.js";
 import { bootstrapLocalAdmin } from "./accounts.js";
 import { recordSeenStudent } from "./students.js";
 import { TOUCH_EVERY_MS, compareVersions, latestOf, listExtVersions, recordExtVersion } from "./extversions.js";
@@ -660,10 +660,12 @@ function onStudentChat(s: Student, m: any) {
   if (!classIdsFor(s).length) return answer({ ok: false, error: "You aren't in a class yet, so there is no teacher to send this to." });
   if (studentChatBlocked(s.email, classIdsFor(s))) return answer({ ok: false, error: "Your teacher has turned chat off for now." });
   if (!allowStudentChat(s.chatTimes)) return answer({ ok: false, error: "That's a lot of messages. Wait a minute and try again." });
-  // Which class conversation(s) this belongs to: the class each watching teacher has open. With nobody watching, the
+  // Who gets it: the teachers who have this student's class open. A teacher running the class comes first; an admin
+  // who has the class open (to look in on it) only gets it when no teacher has it open.
+  // Which class conversation(s) this belongs to: the class each of those has open. With nobody watching, the
   // class the student was last talking in, else one of their classes that is in session, else their first class.
   const mine = classIdsFor(s);
-  const watchers = [...teachers].filter(([, t]) => t.watching.has(s.email) && t.watchClassId !== null);
+  const watchers = chatRecipients([...teachers].filter(([, t]) => t.watching.has(s.email) && t.watchClassId !== null));
   let classes = [...new Set(watchers.map(([, t]) => t.watchClassId as number))];
   if (!classes.length) {
     const last = lastChatClass(s.email);
