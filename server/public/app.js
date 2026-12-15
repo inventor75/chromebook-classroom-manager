@@ -270,7 +270,7 @@ function renderRequests() {
     const b = (text, cls, answer) => { const x = el("button", { className: cls, textContent: text }); x.onclick = act(answer); return x; };
     items.push(el("div", { className: "req" },
       el("div", {}, el("span", { className: "who", title: r.email }, shortName(r.email)), " asks for ", el("span", { className: "site", title: r.url }, r.host)),
-      el("div", { className: "muted" }, `${r.className ? r.className + " · " : ""}${clock(r.at)}${r.blockedBy === "filter" ? " · blocked by the school filter" : " · blocked by your class mode"}`),
+      el("div", { className: "muted" }, `${r.className ? r.className + " · " : ""}${clock(r.at)}${r.blockedBy === "filter" ? " · blocked by the school filter" : r.modeBlocks ? " · blocked by your class mode" : " · not blocked by your class mode right now"}`),
       r.reason ? el("div", { className: "why" }, `"${r.reason}"`) : null,
       el("div", { className: "btns" }, b(`Yes, for ${shortName(r.email)}`, "solid small", "student"), b("Yes, whole class", "small", "class"), b("No", "quiet small", "no"), toAdmin(r))));
   }

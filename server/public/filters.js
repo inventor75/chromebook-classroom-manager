@@ -508,6 +508,7 @@ let onlineTimer = null;
 // Online block lists (server/src/online-lists.ts): big lists downloaded by the server from their makers. Each can be
 // switched on, then ticked like any other list in a policy. The status refreshes every 5 seconds while one is
 // downloading. The lookup box tells which switched-on lists contain a site.
+const mb = (b) => (b >= 1024 ** 3 ? `${(b / 1024 ** 3).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1024 ** 2))} MB`);
 async function loadOnline() {
   clearTimeout(onlineTimer);
   const r = await api("GET", "/api/filter/online");
@@ -528,9 +529,16 @@ async function loadOnline() {
     };
     const refresh = l.enabled && l.status !== "downloading" ? el("button", { className: "small", textContent: "Refresh now" }) : null;
     if (refresh) refresh.onclick = async () => { try { await api("POST", `/api/filter/online/${l.id}/refresh`); await loadOnline(); } catch (e) { showErr(e); } };
-    return el("tr", {}, el("td", {}, el("label", { className: "switch" }, sw)), el("td", {}, el("b", {}, l.name), el("div", { className: "muted" }, l.description)),
+    if (l.noRoom) { sw.disabled = true; sw.title = l.noRoom; }
+    const need = el("div", { className: "muted small" }, `Needs about ${mb(l.needs.disk)} of disk space` + (l.noRoom ? "" : "."),
+      l.noRoom ? el("span", { className: "err" }, ` · ${l.noRoom}`) : null);
+    return el("tr", {}, el("td", {}, el("label", { className: "switch" }, sw)), el("td", {}, el("b", {}, l.name), el("div", { className: "muted" }, l.description), need),
       el("td", {}, status(l)), el("td", { className: "actions" }, refresh));
   });
+  const room = r.room || {};
+  $("fonroom").textContent = room.diskFree == null ? "" :
+    `This server has ${mb(room.diskFree)} of disk space free` + (room.memoryFree == null ? "." : ` and ${mb(room.memoryFree)} of memory free.`) +
+    " A list can only be switched on if it leaves at least 1 GB of disk free.";
   $("fonlists").replaceChildren(el("table", { className: "list" }, el("thead", {}, el("tr", {}, ...["On", "List", "Status", ""].map((h) => el("th", {}, h)))), el("tbody", {}, ...rows)));
   const sources = new Map(r.lists.map((l) => [l.source, l]));
   $("foncredits").replaceChildren(el("p", { style: "margin:0 0 .4rem" }, "Each list is downloaded straight from its makers by this server and is only used to answer \"is this site blocked?\". Thanks to:"),

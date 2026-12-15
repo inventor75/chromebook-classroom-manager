@@ -64,7 +64,7 @@ import {
 } from "./filtering.js";
 import { FILTER_CATEGORIES } from "./filter-categories.js";
 import { adminCount, adminDecide, adminList, requestsBy, type UnblockRequest } from "./unblock.js";
-import { CATALOG, enabledOnline, isRefreshing, listOnline, listsContaining, onlineName, refreshList, setOnlineEnabled } from "./online-lists.js";
+import { CATALOG, enabledOnline, expectedSites, isRefreshing, listOnline, listsContaining, needs, onlineName, refreshList, roomFor, serverRoom, setOnlineEnabled } from "./online-lists.js";
 
 export interface FilterHooks {
   /** Something changed: send every connected Chromebook its (possibly new) rules. */
@@ -188,13 +188,28 @@ export function registerFilterRoutes(app: FastifyInstance, hooks: FilterHooks) {
   app.delete("/api/filter/lists/:id", pre, async (req, reply) => change(reply, () => deleteList(id(req), by(req))));
 
   // Online block lists (UT1, HaGeZi, StevenBlack): the catalog, switching one on or off, refreshing, looking a site up.
-  app.get("/api/filter/online", pre, async () => ({ lists: listOnline(), refreshing: isRefreshing() }));
+  app.get("/api/filter/online", pre, async () => {
+    const room = serverRoom();
+    // For each list: what it needs, and the reason it can't be switched on right now (null if it can).
+    const lists = listOnline().map((l) => {
+      const entry = CATALOG.find((c) => c.key === l.key)!;
+      const sites = expectedSites(l.id, entry);
+      return { ...l, needs: needs(sites), noRoom: l.enabled ? null : roomFor(sites, true) };
+    });
+    return { lists, refreshing: isRefreshing(), room };
+  });
   app.put("/api/filter/online", pre, async (req, reply) => {
     const b = req.body as any;
     const key = String(b?.key ?? "");
     const entry = CATALOG.find((c) => c.key === key);
     if (!entry) return reply.code(404).send({ error: "No such list." });
     const on = b?.enabled === true;
+    if (on) {
+      // A big list could fill the disk or the memory and stop the whole server: refuse it here, with the reason.
+      const known = listOnline().find((l) => l.key === key);
+      const noRoom = roomFor(expectedSites(known?.id ?? null, entry), true);
+      if (noRoom) return reply.code(507).send({ error: noRoom });
+    }
     // Switching a list on answers at once; the download runs in the background and pushes new rules when done.
     const listId = setOnlineEnabled(key, on);
     logFilterChange(by(req), on ? "online-on" : "online-off", entry.name, on ? "will download it now and refresh it every night" : "stopped using it");

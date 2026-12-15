@@ -92,6 +92,13 @@ student's policy changes or a list is refreshed.
 takes a few seconds and runs in small steps, so the server keeps answering Chromebooks meanwhile. If a download fails,
 the old copy stays in use and the error shows next to the list; it is tried again an hour later.
 
+**Room check.** A list that would fill the server could stop the whole app, not just the filter. So the server checks
+before a list is switched on, before each download, and again once the real size is known: it must leave at least
+1 GB of disk free (about 150 MB per million sites, and a refresh briefly keeps the old copy too), and have the memory
+to read the download (about 300 MB per million sites). The Online lists page shows the free disk and memory, what each
+list needs, and why a list can't be switched on. A refresh that doesn't fit keeps the old copy and shows the reason.
+HaGeZi lists are downloaded through the jsDelivr CDN, with GitHub as the backup address.
+
 Use **Is a site on a list?** on the same page to see which lists hold a site, and **Test a site** on the Students page
 to see what a particular student gets.
 

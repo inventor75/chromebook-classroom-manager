@@ -34,8 +34,11 @@
 //   - "Is this site on a list?": Filters -> Online lists -> lookup (GET /api/filter/online/lookup) uses
 //     listsContaining() below, the same lookup the Chromebooks' checks use.
 //   - Memory: a UT1 .tar.gz is unpacked in memory (up to 512 MB allowed by gunzipSync below).
+import fs from "node:fs";
+import os from "node:os";
 import { gunzipSync } from "node:zlib";
 import { db } from "./db.js";
+import { dataDir } from "./paths.js";
 
 export interface CatalogEntry {
   key: string; // stable id in the catalog, e.g. "ut1:adult"
@@ -43,7 +46,11 @@ export interface CatalogEntry {
   name: string;
   description: string;
   url: string;
+  /** A second address to try when the first one fails (HaGeZi: GitHub itself, behind the jsDelivr CDN). */
+  mirror?: string;
   format: "ut1-tar" | "domains" | "hosts";
+  /** About how many sites the list has, for the space check before the first download (rounded up on purpose). */
+  estSites: number;
 }
 export const SOURCES: Record<CatalogEntry["source"], { license: string; licenseUrl: string; home: string; credit: string }> = {
   UT1: { license: "CC BY-SA 4.0", licenseUrl: "https://creativecommons.org/licenses/by-sa/4.0/", home: "https://dsi.ut-capitole.fr/blacklists/",
@@ -55,43 +62,44 @@ export const SOURCES: Record<CatalogEntry["source"], { license: string; licenseU
 };
 
 // Helpers that build a catalog entry (its download URL and file format) for each source.
-const ut1 = (cat: string, name: string, description: string): CatalogEntry => ({
-  key: `ut1:${cat}`, source: "UT1", name, description, url: `https://dsi.ut-capitole.fr/blacklists/download/${cat}.tar.gz`, format: "ut1-tar",
+const ut1 = (cat: string, name: string, description: string, estSites: number): CatalogEntry => ({
+  key: `ut1:${cat}`, source: "UT1", name, description, url: `https://dsi.ut-capitole.fr/blacklists/download/${cat}.tar.gz`, format: "ut1-tar", estSites,
 });
-const hagezi = (file: string, name: string, description: string): CatalogEntry => ({
-  key: `hagezi:${file}`, source: "HaGeZi", name, description, url: `https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/${file}-onlydomains.txt`, format: "domains",
+const hagezi = (file: string, name: string, description: string, estSites: number): CatalogEntry => ({
+  key: `hagezi:${file}`, source: "HaGeZi", name, description, url: `https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/${file}-onlydomains.txt`,
+  mirror: `https://raw.githubusercontent.com/hagezi/dns-blocklists/main/wildcard/${file}-onlydomains.txt`, format: "domains", estSites,
 });
-const steven = (alt: string, name: string, description: string): CatalogEntry => ({
-  key: `stevenblack:${alt}`, source: "StevenBlack", name, description, url: `https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/${alt}/hosts`, format: "hosts",
+const steven = (alt: string, name: string, description: string, estSites: number): CatalogEntry => ({
+  key: `stevenblack:${alt}`, source: "StevenBlack", name, description, url: `https://raw.githubusercontent.com/StevenBlack/hosts/master/alternates/${alt}/hosts`, format: "hosts", estSites,
 });
 
 /** Every list a school can switch on. Add new ones at the end; keys must never change. */
 export const CATALOG: CatalogEntry[] = [
-  ut1("adult", "Adult (UT1)", "Pornography and other adult sites. Very large (about 2 million sites)."),
-  ut1("mixed_adult", "Mixed adult content (UT1)", "General sites with some adult content."),
-  ut1("dating", "Dating (UT1)", "Dating and meeting sites."),
-  ut1("gambling", "Gambling (UT1)", "Online betting and casinos."),
-  ut1("games", "Games (UT1)", "Online game sites."),
-  ut1("social_networks", "Social networks (UT1)", "Social media sites."),
-  ut1("chat", "Chat (UT1)", "Chat sites."),
-  ut1("audio-video", "Audio and video (UT1)", "Streaming video and music sites."),
-  ut1("drogue", "Drugs (UT1)", "Sites about buying or using drugs."),
-  ut1("agressif", "Hate and violence (UT1)", "Aggressive, racist or violent sites."),
-  ut1("hacking", "Hacking (UT1)", "Hacking tools and guides."),
-  ut1("warez", "Piracy (UT1)", "Pirated software, films and music."),
-  ut1("redirector", "Proxies and redirectors (UT1)", "Web proxies, anonymizers and translation tricks used to get around filters."),
-  ut1("vpn", "VPN services (UT1)", "VPN providers."),
-  ut1("cheater", "Exam cheating (UT1)", "Sites for cheating on tests and homework."),
-  ut1("malware", "Malware (UT1)", "Sites that spread malicious software."),
-  ut1("phishing", "Phishing (UT1)", "Sites that steal passwords and personal details."),
-  ut1("cryptojacking", "Cryptomining (UT1)", "Sites that mine cryptocurrency in the browser."),
-  hagezi("nsfw", "Adult (HaGeZi NSFW)", "Adult and NSFW sites (about 100,000 sites)."),
-  hagezi("gambling.medium", "Gambling (HaGeZi, medium)", "Gambling sites (about 110,000 sites)."),
-  hagezi("tif.medium", "Threats (HaGeZi, medium)", "Malware, phishing and scam sites (about 400,000 sites)."),
-  hagezi("doh-vpn-proxy-bypass", "Bypass tools (HaGeZi)", "DNS-over-HTTPS, VPN, Tor and proxy services (about 16,000 sites)."),
-  steven("porn-only", "Adult (StevenBlack)", "Adult sites."),
-  steven("gambling-only", "Gambling (StevenBlack)", "Gambling sites."),
-  steven("social-only", "Social media (StevenBlack)", "Social media sites."),
+  ut1("adult", "Adult (UT1)", "Pornography and other adult sites. Very large (about 2 million sites).", 2_500_000),
+  ut1("mixed_adult", "Mixed adult content (UT1)", "General sites with some adult content.", 20_000),
+  ut1("dating", "Dating (UT1)", "Dating and meeting sites.", 30_000),
+  ut1("gambling", "Gambling (UT1)", "Online betting and casinos.", 50_000),
+  ut1("games", "Games (UT1)", "Online game sites.", 100_000),
+  ut1("social_networks", "Social networks (UT1)", "Social media sites.", 20_000),
+  ut1("chat", "Chat (UT1)", "Chat sites.", 20_000),
+  ut1("audio-video", "Audio and video (UT1)", "Streaming video and music sites.", 50_000),
+  ut1("drogue", "Drugs (UT1)", "Sites about buying or using drugs.", 10_000),
+  ut1("agressif", "Hate and violence (UT1)", "Aggressive, racist or violent sites.", 10_000),
+  ut1("hacking", "Hacking (UT1)", "Hacking tools and guides.", 10_000),
+  ut1("warez", "Piracy (UT1)", "Pirated software, films and music.", 20_000),
+  ut1("redirector", "Proxies and redirectors (UT1)", "Web proxies, anonymizers and translation tricks used to get around filters.", 150_000),
+  ut1("vpn", "VPN services (UT1)", "VPN providers.", 20_000),
+  ut1("cheater", "Exam cheating (UT1)", "Sites for cheating on tests and homework.", 10_000),
+  ut1("malware", "Malware (UT1)", "Sites that spread malicious software.", 400_000),
+  ut1("phishing", "Phishing (UT1)", "Sites that steal passwords and personal details.", 300_000),
+  ut1("cryptojacking", "Cryptomining (UT1)", "Sites that mine cryptocurrency in the browser.", 30_000),
+  hagezi("nsfw", "Adult (HaGeZi NSFW)", "Adult and NSFW sites (about 100,000 sites).", 120_000),
+  hagezi("gambling.medium", "Gambling (HaGeZi, medium)", "Gambling sites (about 110,000 sites).", 130_000),
+  hagezi("tif.medium", "Threats (HaGeZi, medium)", "Malware, phishing and scam sites (about 400,000 sites).", 500_000),
+  hagezi("doh-vpn-proxy-bypass", "Bypass tools (HaGeZi)", "DNS-over-HTTPS, VPN, Tor and proxy services (about 16,000 sites).", 20_000),
+  steven("porn-only", "Adult (StevenBlack)", "Adult sites.", 150_000),
+  steven("gambling-only", "Gambling (StevenBlack)", "Gambling sites.", 20_000),
+  steven("social-only", "Social media (StevenBlack)", "Social media sites.", 10_000),
 ];
 
 // ---------- parsing ----------
@@ -150,9 +158,62 @@ export function parseDownload(entry: Pick<CatalogEntry, "format">, body: Buffer)
   return parseText(body.toString("utf8"));
 }
 
+// ---------- room on the server ----------
+// A big list can fill the disk or the memory, and that would stop the whole server, not just the filter. So before a
+// list is switched on, before it is downloaded, and again once its real size is known, the server checks it has room.
+// Sizes measured on the database (see deploy/FILTER.md): about 150 bytes of disk per site, and a refresh briefly keeps
+// the old copy too. Parsing a download needs memory for the file, the unpacked archive and the list of sites.
+export const DISK_PER_SITE = 150;
+export const MEMORY_PER_SITE = 300;
+export const DISK_RESERVE = 1024 ** 3; // always leave 1 GB free for backups, screenshots and the database growing
+export const MEMORY_RESERVE = 256 * 1024 ** 2;
+
+export interface Room { diskFree: number | null; memoryFree: number | null }
+/** Free disk space in the data folder and memory the server can still use (null when it can't be read). */
+export function serverRoom(): Room {
+  let diskFree: number | null = null;
+  try {
+    const st = fs.statfsSync(dataDir());
+    diskFree = Number(st.bavail) * Number(st.bsize);
+  } catch { /* unknown */ }
+  let memoryFree: number | null = os.freemem();
+  // In Docker with a memory limit, the limit counts, not the host's free memory.
+  const limit = typeof process.constrainedMemory === "function" ? process.constrainedMemory() : 0;
+  if (limit && limit < 2 ** 50) memoryFree = Math.min(memoryFree, Math.max(0, limit - process.memoryUsage().rss));
+  return { diskFree, memoryFree };
+}
+let roomOverride: (() => Room) | null = null;
+/** For tests: pretend the server has this much room (null goes back to the real numbers). */
+export function setRoomForTests(f: (() => Room) | null) { roomOverride = f; }
+
+const size = (b: number) => (b >= 1024 ** 3 ? `${(b / 1024 ** 3).toFixed(1)} GB` : `${Math.max(1, Math.round(b / 1024 ** 2))} MB`);
+/** Disk and memory a list of this many sites needs, as shown on the Online lists page. */
+export const needs = (sites: number) => ({ disk: sites * DISK_PER_SITE, memory: sites * MEMORY_PER_SITE });
+
+/**
+ * Is there room for a list of `sites` sites? Returns null if so, otherwise the reason, in words for the Filters page.
+ * `download` adds the memory check (the file is parsed in memory); the disk check always runs.
+ */
+export function roomFor(sites: number, download = true): string | null {
+  const room = (roomOverride ?? serverRoom)();
+  const n = needs(sites);
+  if (room.diskFree !== null && room.diskFree - n.disk < DISK_RESERVE)
+    return `Not enough disk space: this list needs about ${size(n.disk)} and the server has ${size(room.diskFree)} free ` +
+      `(1 GB is always kept free). Free up space or pick a smaller list.`;
+  if (download && room.memoryFree !== null && room.memoryFree - n.memory < MEMORY_RESERVE)
+    return `Not enough memory: downloading this list needs about ${size(n.memory)} and the server has ${size(room.memoryFree)} free. ` +
+      `Pick a smaller list, or give the server more memory.`;
+  return null;
+}
+/** How many sites to plan for: the last downloaded copy if there is one, else the catalog's estimate. */
+export function expectedSites(id: number | null, entry: CatalogEntry): number {
+  const r = id === null ? undefined : (db.prepare("SELECT count FROM online_lists WHERE id = ?").get(id) as { count: number } | undefined);
+  return Math.max(r?.count ?? 0, entry.estSites);
+}
+
 // ---------- the school's lists ----------
 export interface OnlineList {
-  id: number; key: string; name: string; description: string; source: string; license: string; licenseUrl: string; home: string;
+  id: number; key: string; name: string; description: string; estSites: number; source: string; license: string; licenseUrl: string; home: string;
   enabled: boolean; count: number; updatedAt: number | null; status: string; error: string;
 }
 interface Row { id: number; key: string; enabled: number; count: number; updated_at: number | null; status: string; error: string; gen: number }
@@ -167,7 +228,7 @@ export function listOnline(): (OnlineList | (Omit<OnlineList, "id"> & { id: null
     const r = have.get(c.key);
     const s = SOURCES[c.source];
     return {
-      id: r?.id ?? null, key: c.key, name: c.name, description: c.description, source: s.credit, license: s.license, licenseUrl: s.licenseUrl, home: s.home,
+      id: r?.id ?? null, key: c.key, name: c.name, description: c.description, estSites: c.estSites, source: s.credit, license: s.license, licenseUrl: s.licenseUrl, home: s.home,
       enabled: r?.enabled === 1, count: r?.count ?? 0, updatedAt: r?.updated_at ?? null, status: r?.status ?? "off", error: r?.error ?? "",
     };
   });
@@ -248,11 +309,26 @@ async function refreshOne(id: number, fetchImpl: typeof fetch): Promise<void> {
   if (!entry) return;
   db.prepare("UPDATE online_lists SET status = 'downloading' WHERE id = ?").run(id);
   try {
-    const res = await fetchImpl(entry.url, { headers: { "User-Agent": "classroom-manager-filter" }, signal: AbortSignal.timeout(10 * 60_000) });
-    if (!res.ok) throw new Error(`the list's site answered ${res.status}`);
-    const body = Buffer.from(await res.arrayBuffer());
+    // Before downloading: is there room for it (the last copy's size, or the catalog's estimate)?
+    const before = roomFor(expectedSites(id, entry), true);
+    if (before) throw new Error(before);
+    const get = async (url: string) => {
+      const res = await fetchImpl(url, { headers: { "User-Agent": "classroom-manager-filter" }, signal: AbortSignal.timeout(10 * 60_000) });
+      if (!res.ok) throw new Error(`the list's site answered ${res.status}`);
+      return Buffer.from(await res.arrayBuffer());
+    };
+    let body: Buffer;
+    try {
+      body = await get(entry.url);
+    } catch (e) {
+      if (!entry.mirror) throw e;
+      body = await get(entry.mirror); // e.g. the CDN is down or blocked: GitHub has the same file
+    }
     const domains = parseDownload(entry, body);
     if (domains.length < 5) throw new Error("the download had (almost) no sites in it");
+    // Now the real size is known: check the disk again before writing it (a refresh briefly holds two copies).
+    const after = roomFor(domains.length, false);
+    if (after) throw new Error(after);
     await storeDomains(id, domains);
   } catch (e) {
     db.prepare("UPDATE online_lists SET status = 'error', error = ? WHERE id = ?").run(String((e as Error).message ?? e).slice(0, 300), id);

@@ -36,6 +36,7 @@ async function useList(key: string, sites: string[]) {
 }
 
 beforeEach(() => {
+  o.setRoomForTests(() => ({ diskFree: 100 * 1024 ** 3, memoryFree: 16 * 1024 ** 3 })); // plenty, unless a test says otherwise
   db.exec(`DELETE FROM online_list_domains; DELETE FROM online_lists; DELETE FROM filter_policies WHERE scope != 'default';
            DELETE FROM filter_group_members; DELETE FROM filter_groups; DELETE FROM filter_students;`);
   f.savePolicy("default", "", { mode: "block", allow: [], block: [], categories: [] }, A);
@@ -113,4 +114,50 @@ test("a list refresh changes the student's filter version, so Chromebooks ask ag
   const v1 = f.explain(KID).policy.v;
   await o.refreshList(id, fakeFetch(["one.test", "two.test", "three.test", "four.test", "six.test"].join("\n")));
   assert.notEqual(f.explain(KID).policy.v, v1);
+});
+
+test("a list that would fill the disk or the memory is refused, with the reason, and the old copy stays", async () => {
+  const id = await useList("hagezi:nsfw", ["one.test", "two.test", "three.test", "four.test", "five.test"]);
+  // 1.01 GB free: the 1 GB reserve leaves about 10 MB, less than the ~17 MB the 120,000-site estimate needs.
+  o.setRoomForTests(() => ({ diskFree: 1.01 * 1024 ** 3, memoryFree: 16 * 1024 ** 3 }));
+  assert.match(o.roomFor(120_000) ?? "", /Not enough disk space/);
+  await o.refreshList(id, fakeFetch(["six.test", "seven.test", "eight.test", "nine.test", "ten.test"].join("\n")));
+  let row = o.listOnline().find((l) => l.key === "hagezi:nsfw")!;
+  assert.equal(row.status, "error");
+  assert.match(row.error, /Not enough disk space/);
+  assert.equal(o.listsContaining("one.test", [id]).length, 1, "the old copy is still used");
+  // Memory: plenty of disk, almost no memory.
+  o.setRoomForTests(() => ({ diskFree: 100 * 1024 ** 3, memoryFree: 100 * 1024 ** 2 }));
+  assert.match(o.roomFor(2_500_000, true) ?? "", /Not enough memory/);
+  assert.equal(o.roomFor(2_500_000, false), null, "after the download only the disk counts");
+  // Unknown numbers (can't read them) never block.
+  o.setRoomForTests(() => ({ diskFree: null, memoryFree: null }));
+  assert.equal(o.roomFor(10_000_000), null);
+  row = o.listOnline().find((l) => l.key === "hagezi:nsfw")!;
+  assert.equal(row.estSites, 120_000);
+});
+
+test("the real file size is checked again after the download, before anything is written", async () => {
+  const id = o.setOnlineEnabled("hagezi:doh-vpn-proxy-bypass", true);
+  // Room for the 20,000-site estimate, not for the 2 million sites the download turns out to have.
+  o.setRoomForTests(() => ({ diskFree: 1024 ** 3 + 50 * 1024 ** 2, memoryFree: 16 * 1024 ** 3 }));
+  const big = Array.from({ length: 400_000 }, (_, i) => `s${i}.test`).join("\n");
+  await o.refreshList(id, fakeFetch(big));
+  const row = o.listOnline().find((l) => l.key === "hagezi:doh-vpn-proxy-bypass")!;
+  assert.equal(row.status, "error");
+  assert.match(row.error, /Not enough disk space/);
+  assert.equal(row.count, 0);
+});
+
+test("HaGeZi falls back to GitHub when the CDN fails", async () => {
+  const id = o.setOnlineEnabled("hagezi:nsfw", true);
+  const asked: string[] = [];
+  const f = (async (url: string) => {
+    asked.push(url);
+    return url.includes("jsdelivr") ? new Response("down", { status: 503 }) : new Response(["a.test", "b.test", "c.test", "d.test", "e.test"].join("\n"));
+  }) as unknown as typeof fetch;
+  await o.refreshList(id, f);
+  assert.equal(asked.length, 2);
+  assert.match(asked[1], /raw\.githubusercontent\.com\/hagezi/);
+  assert.equal(o.listOnline().find((l) => l.key === "hagezi:nsfw")!.count, 5);
 });

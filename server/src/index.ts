@@ -88,7 +88,7 @@ import { registerRoutes } from "./routes.js";
 import { registerFilterRoutes } from "./filter-routes.js";
 import { startOnlineListScheduler } from "./online-lists.js";
 import * as unblock from "./unblock.js";
-import { checkHost, compileFor, logFilterEvent, pruneFilterEvents, recordSearch, recordVisit, EVENT_KINDS, type EventKind } from "./filtering.js";
+import { checkHost, compileFor, entryCovers, logFilterEvent, pruneFilterEvents, recordSearch, recordVisit, EVENT_KINDS, type EventKind } from "./filtering.js";
 import { startDirectoryScheduler } from "./directory.js";
 import { getConfig } from "./config.js";
 import { screenForExtension } from "./screen.js";
@@ -473,6 +473,7 @@ function sendRulesState(only?: [WebSocket, TeacherConn]) {
     for (const [e, r] of studentRules) if (r.classId === t.watchClassId) some[e] = { name: r.name, mode: r.mode };
     send(socket, { type: "rulesState", rules: out, students: some });
   }
+  if (!only) sendUnblockQueues(); // the "blocked by your class mode" label on open requests follows the mode
 }
 
 /**
@@ -1291,8 +1292,24 @@ function sendUnblockQueues(only?: [WebSocket, TeacherConn]) {
   const running = [...new Set([...runningSessions(), ...rules.keys()])];
   for (const [socket, t] of only ? [only] : teachers) {
     const mine = running.filter((cid) => watchableStudents(t.user, cid) !== null);
-    send(socket, { type: "unblockRequests", requests: unblock.teacherQueue(mine) });
+    const requests = unblock.teacherQueue(mine).map((r) => ({ ...r, modeBlocks: r.blockedBy === "class" ? modeBlocks(r.email, r.classId, r.url) : false }));
+    send(socket, { type: "unblockRequests", requests });
   }
+}
+/**
+ * Does the class mode a student is under right now block this address? (Only for the teacher's label: a request the
+ * school filter didn't cause is stored as blocked_by "class", but the mode may have changed or never blocked it.)
+ * Same rules as the extension: "allow" blocks what isn't listed, "block" blocks what is, "open" blocks nothing.
+ */
+function modeBlocks(email: string, classId: number | null, url: string): boolean {
+  if (classId === null) return false;
+  const own = studentRules.get(email);
+  const info = own && own.classId === classId ? own : rules.get(classId);
+  if (!info || info.mode === "open") return false;
+  let u: URL;
+  try { u = new URL(url); } catch { return false; }
+  const listed = info.sites.some((e) => entryCovers(e, u));
+  return info.mode === "allow" ? !listed : listed;
 }
 /** Requests whose class has ended move on to the admins (or lapse); teachers' lists and students' sites update. */
 function endedRequests() {
