@@ -104,6 +104,7 @@ import { startBackupScheduler } from "./backup.js";
 import { normSites } from "./rulesets.js";
 import { checkDeviceKey, deviceKeysOn, enrollDevice, enrollmentOpen, looksLikeDeviceKey, verifyGoogleToken, verifyMode } from "./security.js";
 import { endSession, pruneSessions, readHistory, recordNav, runningSessions, sessionRunning, touchSession } from "./history.js";
+import { pruneBatches, startAiScheduler } from "./ai-check.js";
 import { concerningSettings, logConcerning, pruneConcerning, rulesForExtension, startSourceScheduler } from "./concerning.js";
 import { describeStudents, logActivity, startActivityPruning } from "./activity.js";
 import { pruneScreenshots, saveScreenshot } from "./screenshots.js";
@@ -646,7 +647,7 @@ setInterval(() => {
   for (const [e, x] of timers) if (x.endsAt < Date.now() - 60_000) { timers.delete(e); gone = true; }
   if (gone) sendTimerStates();
 }, 60_000).unref();
-setInterval(() => { try { pruneConcerning(); pruneChatLog(); pruneScreenshots(); } catch { /* not important */ } }, 6 * 3600_000).unref();
+setInterval(() => { try { pruneConcerning(); pruneBatches(); pruneChatLog(); pruneScreenshots(); } catch { /* not important */ } }, 6 * 3600_000).unref();
 
 // ---------- Messages, timers and class names (student side) ----------
 
@@ -1214,6 +1215,7 @@ setInterval(recomputeFilters, 60_000).unref();
 startOnlineListScheduler(recomputeFilters);
 // Imported safety-alert word lists: downloaded again every night.
 startSourceScheduler(() => sendConcerningRules());
+startAiScheduler(() => app.log.info("AI check flagged searches (see Settings -> Safety alerts)"));
 
 /** This server's own host name (from PUBLIC_URL), so a check never reports the server itself as blocked. */
 const serverHostName = () => {

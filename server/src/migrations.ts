@@ -17,6 +17,7 @@
 //   v14 screenshots (screenshots.ts, teacher-taken pictures of a student's screen, with who/when/why)
 //   v15 extension_reports (extversions.ts)         v16 classes.copied_from (routes.ts, class sent to a sub)
 //   v17 class_groups (groups.ts, groups of students inside a class)
+//   v18 concerning_ai_batches (ai-check.ts, what the AI check of student searches sent and got back)
 //
 // Note on comments inside old migrations: they describe the database as it was when that migration shipped. For
 // example v2 says a local username never contains "@"; today local accounts use an email address as the username
@@ -561,6 +562,28 @@ CREATE TABLE class_groups (
   students  TEXT NOT NULL DEFAULT '[]'
 );
 CREATE INDEX idx_class_groups_class ON class_groups (class_id, position);
+`);
+    },
+  },
+  {
+    version: 18,
+    name: "AI check of student searches: a record of each batch sent",
+    // ai-check.ts sends recorded searches (names removed) to an AI checker every 15 minutes. Each batch is kept so an
+    // admin can see exactly what text left the server: sent = JSON list of the strings sent, in order.
+    up: (db) => {
+      db.exec(`
+CREATE TABLE concerning_ai_batches (
+  id        INTEGER PRIMARY KEY AUTOINCREMENT,
+  at        INTEGER NOT NULL,
+  provider  TEXT NOT NULL,
+  kind      TEXT NOT NULL DEFAULT 'batch',
+  searches  INTEGER NOT NULL DEFAULT 0,
+  sent      TEXT NOT NULL DEFAULT '[]',
+  flagged   INTEGER NOT NULL DEFAULT 0,
+  ms        INTEGER NOT NULL DEFAULT 0,
+  error     TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX idx_ai_batches_at ON concerning_ai_batches (at);
 `);
     },
   },

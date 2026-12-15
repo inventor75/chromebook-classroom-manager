@@ -76,6 +76,7 @@ import { chatLogDays, listChatLog, saveChatLogDays } from "./chat.js";
 import { archiveInfo, archivePath } from "./archive.js";
 import { deleteScreenshot, getScreenshot, listScreenshots, saveScreenshotDays, screenshotDays, screenshotFile, setScreenshotNote } from "./screenshots.js";
 import { SCREEN_PRESETS, saveScreenSettings, screenSettings } from "./screen.js";
+import { aiSettingsForPage, listBatches, runAiCheck, saveAiSettings, tryAiCheck } from "./ai-check.js";
 import { SourceError, addSource, concerningSettings, deleteSource, listConcerning, listSources, refreshSource, saveConcerningSettings, sourceWords } from "./concerning.js";
 import { activityKeepDays, listActivity, logActivity } from "./activity.js";
 import {
@@ -939,6 +940,24 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
   app.get("/api/concerning", { preHandler: requireAdmin }, async (req) => {
     const q = (req.query ?? {}) as any;
     return listConcerning({ limit: Number(q.limit) || 100, before: Number(q.before) || undefined, email: q.email ? normEmail(String(q.email)) : undefined });
+  });
+
+  // The AI check of recorded searches (ai-check.ts): settings (the API key is write-only), run now, try one search,
+  // and the record of every batch sent, so an admin can see exactly what text left the server.
+  app.get("/api/settings/concerning/ai", { preHandler: requireAdmin }, async () => aiSettingsForPage());
+  app.put("/api/settings/concerning/ai", { preHandler: requireAdmin }, async (req) => {
+    const r = saveAiSettings(req.body ?? {});
+    logActivity({ actor: req.user!.email, action: "settings", target: "Safety alerts AI check", detail: `${r.provider}, cutoff ${r.threshold}` });
+    return r;
+  });
+  app.get("/api/settings/concerning/ai/batches", { preHandler: requireAdmin }, async (req) => listBatches(Number((req.query as any)?.limit) || 50));
+  app.post("/api/settings/concerning/ai/run", { preHandler: requireAdmin }, async () => runAiCheck());
+  app.post("/api/settings/concerning/ai/try", { preHandler: requireAdmin }, async (req, reply) => {
+    try {
+      return await tryAiCheck(String((req.body as any)?.text ?? ""));
+    } catch (e) {
+      return reply.code(400).send({ error: (e as Error).message });
+    }
   });
 
   // Imported word lists for the safety alerts (from a web address, refreshed nightly, or pasted / uploaded once).

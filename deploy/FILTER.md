@@ -55,6 +55,24 @@ block other extensions, turn off DNS-over-HTTPS (if you also run a DNS filter), 
   Check your school's privacy policy first.
 - **Change log**: every change on the Filters page, one year.
 
+## AI check of searches (safety alerts)
+
+Settings → Safety alerts → **AI check of searches** adds a second check on top of the word lists. It needs **Record
+student searches** on. Every 15 minutes (adjustable) during the school hours set there, the server sends the searches
+recorded since the last check to an AI checker and turns any that score at or above the cutoff into a safety alert
+(marked "AI check" in the log). Nothing is blocked, and teachers see nothing from it.
+
+- **What is sent:** only the search words. No name, email, class, Chromebook or time. Email addresses, web
+  addresses, @handles and runs of 5 or more digits inside a search are replaced first, and each different search is
+  sent once. The server matches the answers back to students itself.
+- **What was sent** lists every batch word for word (kept 30 days, like the searches), so an admin can check it.
+- **Checker:** OpenAI's moderation endpoint (free; OpenAI's data controls page lists it as not used for training and
+  not retained). It needs an OpenAI API key, which is stored on the server and never shown again; the
+  `OPENAI_API_KEY` environment variable wins if set. Other checkers can be added in `server/src/ai-check.ts`.
+- **Before switching it on:** sending students' searches to an outside service usually needs your district's data
+  privacy agreement with that company. Use **Try it** to see the scores for a few searches and set the cutoff.
+- Set the school's **time zone** there too: a Docker server runs in UTC unless TZ is set.
+
 ## Site lists
 
 Built-in lists are short starters of well-known sites (bypass tools, games, social media, video, music, shopping, AI

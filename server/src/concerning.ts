@@ -208,7 +208,7 @@ export interface ConcerningHit { email: string; classId: number | null; category
 /** Stores one match (table concerning_log). Called from index.ts onConcerning, after its repeat and rate checks. */
 export function logConcerning(h: ConcerningHit, now = Date.now()) {
   db.prepare("INSERT INTO concerning_log (at, email, class_id, category, term, source, url, title) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-    .run(now, h.email, h.classId, h.category.slice(0, 40), h.term.slice(0, 60), h.source === "title" ? "title" : "search", h.url.slice(0, 500), h.title.slice(0, 200));
+    .run(now, h.email, h.classId, h.category.slice(0, 40), h.term.slice(0, 60), h.source === "title" || h.source === "ai" ? h.source : "search", h.url.slice(0, 500), h.title.slice(0, 200));
 }
 
 /** Newest first, paged with `before` (a time), optionally for one student. */
