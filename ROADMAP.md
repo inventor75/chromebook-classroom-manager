@@ -133,6 +133,8 @@ Docker:
 - [ ] Unblock requests: a teacher's yes as a permanent addition to a mode; email or push alerts for the admin queue.
 - [x] Safety alerts: imported word lists (asked for 2026-12-08, extension 0.16.0). Admins add lists from a web
       address (downloaded again nightly) or a pasted/uploaded file, each under a list heading; up to 5,000 words a heading.
+- [x] Safety alerts: AI check of recorded searches every 15 minutes (2026-12-15, admin only, off until an API key is
+      added; uses an online moderation API).
 - [ ] Safety alerts: a local AI that reads searches for meaning instead of exact words (future; needs stronger hardware).
 - [x] Timed focus sessions (2026-12-10): the class timer's "When it ends" can start a mode ("Start a mode…" opens a
       list of modes), turn the mode off, or lock screens (2026-12-11), for the whole class or one group. Saved website
@@ -150,6 +152,14 @@ Docker:
       teacher" chats from the lock screen while student chat is on. Site unblock requests stay on the block page
       ("Request to unblock site"), where a teacher can now also "Send to admin" without answering; only admins
       open a site for the whole school.
+- [x] Essay mode (2026-12-14, extension 0.21.0): a class mode can "Block copy and paste". The student sees a short
+      note, and a paste try flashes their tile on the teacher's live view for about a second (nothing is logged).
+- [x] Student chat routing (2026-12-15): a student's message goes to the teacher running the class; an admin looking
+      in gets it only when no teacher has the class open.
+- [x] Student chat off (2026-12-15, extension 0.22.0): with chat on, students send as many messages as they like.
+      With chat off they can't start one; a one-on-one message from the teacher allows exactly one reply. Class and
+      group messages don't open a reply. Enforced on the server, and the lock screen follows the same rule.
+- [x] Live view tiles show the student first and never the Chromebook serial number (2026-12-15).
 - [x] UI refresh: new dashboard (classes, live view, modes, users, settings, light/dark) and student pages
       (extension 0.11.0), per docs/UI-REDESIGN.md. Student replies to messages: front end only, back end to do.
 - [x] Logo and icons (red box icon), and a school logo admins upload (2026-12-10).
