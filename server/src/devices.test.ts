@@ -77,7 +77,8 @@ test("expired and unknown codes are refused", () => {
 });
 
 test("labels, renaming, and who may manage a Chromebook", () => {
-  assert.equal(d.getDevice("dev-1")!.label, "Serial 5CD123");
+  assert.equal(d.getDevice("dev-1")!.label, "Chromebook dev-1"); // never the serial number
+  assert.equal("serial" in d.getDevice("dev-1")!, false);
   d.recordDevice("dev-2", { assetId: "CART-A-07", email: "kid2@school.test" }, now);
   assert.equal(d.getDevice("dev-2")!.label, "CART-A-07");
   assert.ok(d.canManageDevice(t1, "dev-1"));

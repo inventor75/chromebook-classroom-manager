@@ -1013,13 +1013,16 @@ function buildGrid() {
     const email = seatEmail(dv.id);
     if (email && !shown.has(email)) {
       shown.add(email);
-      tiles.push(tile(email, `${dv.label} · ${shortName(email)}`, `${dv.label}\n${email}`));
+      // The student first; the seat only when someone named it (never the serial number).
+      const seat = seatName(dv);
+      tiles.push(tile(email, seat ? `${shortName(email)} · ${seat}` : shortName(email), seat ? `${email}\n${seat}` : email));
     } else if (!email) {
       tiles.push(tile("", dv.label, dv.lastEmail ? `Last used by ${dv.lastEmail}` : dv.label));
     }
   }
   for (const email of watching.students) if (!shown.has(email)) tiles.push(tile(email, shortName(email), email));
-  tiles.sort((a, b) => byText(a.dataset.title, b.dataset.title));
+  // Students by name, then the room's empty Chromebooks.
+  tiles.sort((a, b) => (!a.dataset.email - !b.dataset.email) || byText(a.dataset.title, b.dataset.title));
   // Color each tile by its group (border in the grid, left edge in "Not active").
   groupOf = new Map();
   for (const g of watching.groups || []) for (const e of g.students) groupOf.set(e, g);
@@ -1035,6 +1038,8 @@ function buildGrid() {
   for (const [, f] of frames) if (all.has(f.email)) { const t = tileFor(f.email); if (t && t.querySelector("img").hidden) paintTile(f); }
   updateScopeUi();
 }
+// A Chromebook's seat name for the live view: a teacher's name, asset ID or location. "" when it has none.
+function seatName(dv) { return dv.name || dv.assetId || dv.location || ""; }
 function tileFor(email) { return tiles.find((t) => t.dataset.email === email); }
 
 // Why a student is in "Not active", or "" when they are active.
@@ -1566,7 +1571,7 @@ function deviceChips(c) {
   const box = el("div", { className: "chips" });
   for (const dv of devices) {
     const who = hwOnline.get(dv.id);
-    const info = [dv.assetId && `Asset ID ${dv.assetId}`, dv.serial && `Serial ${dv.serial}`, dv.location && `Location ${dv.location}`,
+    const info = [dv.assetId && `Asset ID ${dv.assetId}`, dv.location && `Location ${dv.location}`,
       who ? `In use by ${who}` : dv.lastEmail && `Last used by ${dv.lastEmail}`].filter(Boolean).join("\n");
     const rename = el("button", { textContent: "✎", title: "Rename (for example the seat or cart number)", onclick: async () => {
       const name = prompt("Name for this Chromebook (for example \"Seat 12\" or \"Cart A-07\"). Leave empty to use what Google Admin knows.", dv.name || "");
@@ -1578,7 +1583,7 @@ function deviceChips(c) {
       try { await api("DELETE", `/api/classes/${c.id}/devices/${encodeURIComponent(dv.id)}`); editing.node = null; await loadClasses(); } catch (e) { showErr(e); }
     }});
     box.append(el("span", { className: "chip", title: info },
-      el("span", { className: "dot" + (who ? " on" : "") }), `${dv.label}${who ? " · " + shortName(who) : ""}`, rename, remove));
+      el("span", { className: "dot" + (who ? " on" : "") }), who ? `${shortName(who)} · ${dv.label}` : dv.label, rename, remove));
   }
   return box;
 }

@@ -23,8 +23,7 @@ export type JoinKind = "students" | "devices";
 export interface DeviceInfo {
   id: string;
   name: string | null; // given by a teacher
-  label: string; // what to show: the name, else what Google Admin knows (asset ID, location, serial)
-  serial: string;
+  label: string; // what to show: the name, else what Google Admin knows (asset ID, location), else a short ID
   assetId: string;
   location: string;
   lastEmail: string;
@@ -49,18 +48,17 @@ interface DeviceRow {
   last_seen: number;
 }
 
-/** Database row -> what the dashboard shows. The label prefers a teacher's name, then what Google Admin knows. */
+/**
+ * Database row -> what the dashboard shows. The label prefers a teacher's name, then what Google Admin knows.
+ * The serial number is still recorded (for a later admin device page) but never sent to the dashboard: nothing
+ * is based on it, and teachers know a Chromebook by who is on it.
+ */
 function toInfo(r: DeviceRow): DeviceInfo {
-  const label =
-    r.name ||
-    r.asset_id ||
-    r.location ||
-    (r.serial ? `Serial ${r.serial}` : `Chromebook ${r.device_id.replace(/^local-/, "").slice(0, 8)}`);
+  const label = r.name || r.asset_id || r.location || `Chromebook ${r.device_id.replace(/^local-/, "").slice(0, 8)}`;
   return {
     id: r.device_id,
     name: r.name,
     label,
-    serial: r.serial ?? "",
     assetId: r.asset_id ?? "",
     location: r.location ?? "",
     lastEmail: r.last_email ?? "",
