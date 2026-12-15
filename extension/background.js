@@ -276,6 +276,9 @@ function handleCommand(msg) {
   else if (msg.type === "chatMsg") addChatMsg(msg.msg);
   else if (msg.type === "chatHistory") setChatHistory(msg.msgs);
   else if (msg.type === "chatReset") requestChatHistory();
+  // May the student write to a teacher now? {allowed, once}: once = chat is off and a teacher's message is waiting for
+  // its one reply. Kept in chrome.storage.session "chatState" for popup.js / announce.js / lock.js (via chatview.js).
+  else if (msg.type === "chatState") chrome.storage.session.set({ chatState: { allowed: msg.allowed !== false, once: msg.once === true } }).catch(() => {});
 }
 
 // ---------- the student's conversation with their teacher(s) ----------

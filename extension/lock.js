@@ -7,8 +7,8 @@
 // main line. A locked student can:
 //   - "Request to unlock": the student's tile on the teacher's live view glows until the teacher unlocks them or
 //     clears it (a teacher may simply have forgotten). Sent as {type:"unlockAsk"} through background.js.
-//   - "Message my teacher": the same chat as the toolbar popup, shown only while the teacher allows student chat
-//     (lock.chat, sent by the server with the lock).
+//   - "Message my teacher": the same chat as the toolbar popup, shown only while the student may write: chat on, or
+//     chat off with a teacher's message waiting for its one reply (lock.chat, sent by the server with the lock).
 const $ = (id) => document.getElementById(id);
 
 function render(lock) {
@@ -16,10 +16,14 @@ function render(lock) {
   $("msg").textContent = msg || "Your screen is locked";
   $("sub").hidden = !msg || /\blocked\b/i.test(msg);
   $("who").textContent = [lock?.by, lock?.className].filter(Boolean).join(" · ");
+  // chat (from the server): student chat is on, or it's off and the teacher's message is waiting for its one reply.
+  // Off: no button; a chat box that is open stays open (so the reply just sent shows) but loses its send box.
   const chat = lock?.chat !== false;
   $("chatbtn").hidden = !chat;
-  if (!chat) $("chatbox").hidden = true;
+  $("chatform").hidden = !chat;
 }
+// The note under the box: "chat turned off..." / "you can send one reply".
+onChatState((st) => showChatNote($("chatnote"), st));
 chrome.storage.session.get("lock").then(({ lock }) => render(lock));
 chrome.storage.onChanged.addListener((c, area) => area === "session" && c.lock && render(c.lock.newValue));
 

@@ -99,11 +99,64 @@ export function setChatOff(scope: "class" | "student", key: number | string, off
   if (!off && i >= 0) list.splice(i, 1);
   setSetting("chat.off", JSON.stringify(c));
 }
-/** True when this student may not write to teachers: switched off for them, or for every class they are in. */
-export function studentChatBlocked(email: string, classIds: number[], c: ChatOff = chatOff()): boolean {
-  if (c.students.includes(email)) return true;
-  return classIds.length > 0 && classIds.every((id) => c.classes.includes(id));
+
+// ---- "one reply" while chat is off ----
+// With student chat off (for the class, or for that student) a student can't start a message. When a teacher (or an
+// admin) sends that student a one-to-one message, the student may send exactly ONE reply in that class; the reply uses
+// it up, and the next teacher message gives one again (two teacher messages in a row still give just one). A
+// class-wide or group announcement does NOT give replies (it would unlock the whole class at once). Turning chat on or
+// off for the class/student, or the class ending, clears them. Kept in the settings table ("chat.replyOk", a list of
+// "classId|email") so a server restart doesn't take an answer away from a student who was just asked something.
+const REPLY_KEY = "chat.replyOk";
+const replyKey = (classId: ClassKey, email: string) => `${classId ?? "-"}|${email}`;
+export function replyAllowances(): Set<string> {
+  try {
+    const v = JSON.parse(getSetting(REPLY_KEY) ?? "[]");
+    return new Set(Array.isArray(v) ? v.filter((x: unknown) => typeof x === "string") : []);
+  } catch { return new Set(); }
 }
+function saveReplies(r: Set<string>) { setSetting(REPLY_KEY, JSON.stringify([...r].slice(-5000))); }
+/** A teacher wrote to this student one-to-one in this class: they may answer once, even with chat off. */
+export function grantReply(classId: ClassKey, email: string) {
+  const r = replyAllowances();
+  if (r.has(replyKey(classId, email))) return;
+  r.add(replyKey(classId, email));
+  saveReplies(r);
+}
+/** The student sent their one reply in this class. */
+export function useReply(classId: ClassKey, email: string) {
+  const r = replyAllowances();
+  if (r.delete(replyKey(classId, email))) saveReplies(r);
+}
+/** Forgets the waiting replies of a class (chat switched on/off for it, or the class ended) or of one student. */
+export function clearReplies(scope: "class" | "student", key: number | string) {
+  const r = replyAllowances();
+  let changed = false;
+  for (const k of r) {
+    const i = k.indexOf("|");
+    const hit = scope === "class" ? k.slice(0, i) === String(key) : k.slice(i + 1) === key;
+    if (hit) { r.delete(k); changed = true; }
+  }
+  if (changed) saveReplies(r);
+}
+
+/** Whether chat is switched off for this student's messages to this class (for them, or for the class). */
+export const chatIsOff = (classId: ClassKey, email: string, c: ChatOff = chatOff()) =>
+  c.students.includes(email) || (classId !== null && c.classes.includes(classId));
+
+/**
+ * Of the classes a student's message would go to, which may take it: `open` (chat on: any number of messages) and
+ * `once` (chat off, but a teacher's message there is waiting for its one reply). A class in neither is closed.
+ */
+export function chatPermission(classIds: ClassKey[], email: string, c: ChatOff = chatOff(), r: Set<string> = replyAllowances()) {
+  const open: ClassKey[] = [], once: ClassKey[] = [];
+  for (const id of classIds) {
+    if (!chatIsOff(id, email, c)) open.push(id);
+    else if (r.has(replyKey(id, email))) once.push(id);
+  }
+  return { open, once, allowed: open.length + once.length > 0 };
+}
+export const CHAT_OFF_ERROR = "Your teacher has chat turned off. You can reply once when your teacher messages you.";
 
 // ---- the admin-only message log ----
 export interface ChatLogEntry { id: number; at: number; student: string; teacher: string; sender: "student" | "teacher"; classId: number | null; className: string | null; text: string }

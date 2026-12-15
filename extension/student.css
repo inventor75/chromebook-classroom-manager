@@ -31,3 +31,6 @@ input:focus, button:focus-visible { outline: 2px solid var(--accent); outline-of
 .chatlog .bub small { display: block; font-size: .7rem; opacity: .75; margin-top: .1rem; }
 .chatlog .bub.me { align-self: flex-end; background: var(--accent); color: #fff; border-bottom-right-radius: 3px; }
 .chatlog .bub.teacher { align-self: flex-start; background: #fff; border: 1px solid var(--line); border-bottom-left-radius: 3px; }
+
+/* The hidden attribute always hides, even on elements given display:flex above (chat send boxes, rows). */
+[hidden] { display: none !important; }

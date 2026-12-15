@@ -30,6 +30,7 @@
     #chattext { flex: 1; min-width: 0; box-sizing: border-box; font: inherit; font-size: .9rem; padding: .45rem .55rem; border: 1px solid var(--line); border-radius: 6px; resize: none; min-height: 2.5rem; }
     #chatresult { margin: .4rem 0 0; font-size: .86rem; }
     #chatresult:empty { display: none; }
+    .chatnote { margin: .4rem 0 0; font-size: .86rem; color: #5b4a00; background: #fff6d6; border: 1px solid #f0dc8c; border-radius: 6px; padding: .4rem .55rem; }
     #chatresult.ok { color: #1e6b31; }
     footer { line-height: 1.35; }
     footer { padding: .5rem 1rem .7rem; font-size: .78rem; }
@@ -56,6 +57,7 @@
       <button class="main" id="chatsend">Send</button>
     </form>
     <p id="chatresult"></p>
+    <p id="chatnote" class="chatnote" hidden></p>
   </section>
   <footer class="muted"><span>Your school's admins and teachers can see and record what you do on this Chromebook at any time.</span> <span id="ver"></span></footer>
   <script src="chatview.js"></script>

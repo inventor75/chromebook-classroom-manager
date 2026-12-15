@@ -92,7 +92,7 @@ import { checkHost, compileFor, entryCovers, logFilterEvent, pruneFilterEvents, 
 import { startDirectoryScheduler } from "./directory.js";
 import { getConfig } from "./config.js";
 import { screenForExtension } from "./screen.js";
-import { addChat, allowStudentChat, awaitingReply, chatOff, chatRecipients, cleanChatText, clearChat, getChat, lastChatClass, logChat, pruneChat, pruneChatLog, setChatOff, studentChat, studentChatBlocked, type ChatMsg } from "./chat.js";
+import { addChat, allowStudentChat, awaitingReply, chatOff, chatRecipients, cleanChatText, clearChat, getChat, lastChatClass, logChat, pruneChat, pruneChatLog, setChatOff, studentChat, chatPermission, grantReply, useReply, clearReplies, replyAllowances, CHAT_OFF_ERROR, type ChatMsg } from "./chat.js";
 import { bootstrapLocalAdmin } from "./accounts.js";
 import { recordSeenStudent } from "./students.js";
 import { TOUCH_EVERY_MS, compareVersions, latestOf, listExtVersions, recordExtVersion } from "./extversions.js";
@@ -163,6 +163,7 @@ interface Student {
   historyKey: string; // whether this student's extension was last told to record history ("?" = not told yet)
   concernSeen: Map<string, number>; // term -> last time it was reported (stops repeats)
   chatTimes: number[]; // when this student last wrote to a teacher (rate limit)
+  chatKey: string; // the last {type:"chatState"} sent (only sent again when it changes)
   // The last picture this Chromebook sent while zoomed in on ("full" mode). Kept in memory only, so a teacher's
   // Screenshot button saves exactly what the Chromebook sent, not anything the dashboard could change.
   lastFull?: { image: string; url: string; title: string; at: number };
@@ -359,6 +360,7 @@ function recomputeMonitoring() {
       send(s.socket, { type: "monitor", mode, ...frameSettings() });
     }
   }
+  pushChatStates(); // who has the class open decides where a message goes, and so whether chat is on for it
 }
 
 /** Re-read the watched class from the DB (roster edits, deletes, ownership changes). */
@@ -383,7 +385,7 @@ function refreshWatch(t: TeacherConn) {
  */
 function recomputeLocks() {
   let asksChanged = false;
-  const off = chatOff();
+  const off = chatOff(), replies = replyAllowances();
   for (const s of students.values()) {
     if (!locks.size && !studentLocks.size && !s.lockKey) continue;
     let info: LockInfo | null = studentLocks.get(s.email) ?? null;
@@ -392,8 +394,9 @@ function recomputeLocks() {
       if (l && (!info || l.until > info.until)) info = l;
     }
     if (!info && unlockAsks.delete(s.email)) asksChanged = true; // unlocked: the request is answered
-    // chat: whether the lock screen offers "Message my teacher" (the teacher can turn student chat off).
-    const chat = info ? !studentChatBlocked(s.email, classIdsFor(s), off) : false;
+    // chat: whether the lock screen offers "Message my teacher": chat is on, or it's off but a teacher's message is
+    // waiting for its one reply (the same rule as everywhere else, see chatPlan).
+    const chat = info ? chatPlan(s, off, replies).perm.allowed : false;
     const key = info ? `${info.until}|${info.message}|${chat}` : "";
     if (key === s.lockKey) continue;
     s.lockKey = key;
@@ -640,7 +643,8 @@ setInterval(() => {
   const watched = [...teachers.values()].flatMap((t) => (t.watchClassId === null ? [] : [t.watchClassId]));
   const ended = pruneSessions(watched);
   if (ended.length) recomputeHistory();
-  for (const id of ended) clearChat(id); // a class that went idle takes its conversations with it
+  for (const id of ended) { clearChat(id); clearReplies("class", id); } // a class that went idle takes its conversations with it
+  if (ended.length) pushChatStates();
   endedRequests();
   pruneChat();
   let gone = false;
@@ -659,20 +663,15 @@ function onStudentChat(s: Student, m: any) {
   const answer = (r: object) => { if (m.id !== undefined) send(s.socket, { type: "chatResult", id: m.id, ...r }); };
   const text = cleanChatText(m.text, 300);
   if (!text) return answer({ ok: false, error: "Type a message first." });
-  if (!classIdsFor(s).length) return answer({ ok: false, error: "You aren't in a class yet, so there is no teacher to send this to." });
-  if (studentChatBlocked(s.email, classIdsFor(s))) return answer({ ok: false, error: "Your teacher has turned chat off for now." });
+  const plan = chatPlan(s);
+  if (!plan.mine.length) return answer({ ok: false, error: "You aren't in a class yet, so there is no teacher to send this to." });
+  // Chat off: no new messages, only the one reply to a teacher's message (chatPermission in chat.ts).
+  if (!plan.perm.allowed) { pushChatStates(); return answer({ ok: false, error: CHAT_OFF_ERROR, chatOff: true }); }
   if (!allowStudentChat(s.chatTimes)) return answer({ ok: false, error: "That's a lot of messages. Wait a minute and try again." });
-  // Who gets it: the teachers who have this student's class open. A teacher running the class comes first; an admin
-  // who has the class open (to look in on it) only gets it when no teacher has it open.
-  // Which class conversation(s) this belongs to: the class each of those has open. With nobody watching, the
-  // class the student was last talking in, else one of their classes that is in session, else their first class.
-  const mine = classIdsFor(s);
-  const watchers = chatRecipients([...teachers].filter(([, t]) => t.watching.has(s.email) && t.watchClassId !== null));
-  let classes = [...new Set(watchers.map(([, t]) => t.watchClassId as number))];
-  if (!classes.length) {
-    const last = lastChatClass(s.email);
-    classes = [last !== undefined && last !== null && mine.includes(last) ? last : (mine.find((id) => sessionRunning(id)) ?? mine[0])];
-  }
+  const classes = [...plan.perm.open, ...plan.perm.once];
+  for (const id of plan.perm.once) useReply(id, s.email); // that was their one reply there
+  // Only the teachers of a class that takes it get it (a co-watched class with chat off and no reply waiting doesn't).
+  const watchers = plan.watchers.filter(([, t]) => classes.includes(t.watchClassId));
   const msg: ChatMsg = { from: "student", text, by: "", at: Date.now() };
   for (const id of classes) addChat(id, s.email, msg);
   const seenBy = new Set<string>(); // the teachers who had this student's class open and so received it
@@ -680,6 +679,44 @@ function onStudentChat(s: Student, m: any) {
   logChat({ student: s.email, teacher: [...seenBy].join(", "), sender: "student", classId: classes[0] ?? null, text });
   pushStudentChat(s.email, msg);
   answer({ ok: true, delivered: watchers.length > 0 });
+  if (plan.perm.once.length) { pushChatStates(); recomputeLocks(); } // the reply is used up: locked again
+}
+
+/**
+ * Where a message from this student would go right now, and whether it may. Who gets it: the teachers who have this
+ * student's class open; a teacher running the class comes first, and an admin who has it open (to look in on it) only
+ * gets it when no teacher has it open. Which class conversation(s) it belongs to: the class each of those has open.
+ * With nobody watching, the class the student was last talking in, else one of their classes that is in session,
+ * else their first class. perm: which of those classes take it (chat on, or off with a teacher's message waiting for
+ * its one reply).
+ */
+function chatPlan(s: Student, off = chatOff(), replies = replyAllowances()) {
+  const mine = classIdsFor(s);
+  const watchers = chatRecipients([...teachers].filter(([, t]) => t.watching.has(s.email) && t.watchClassId !== null));
+  let classes: number[] = [...new Set(watchers.map(([, t]) => t.watchClassId as number))];
+  if (!classes.length && mine.length) {
+    const last = lastChatClass(s.email);
+    classes = [last !== undefined && last !== null && mine.includes(last) ? last : (mine.find((id) => sessionRunning(id)) ?? mine[0])];
+  }
+  return { mine, watchers, classes, perm: chatPermission(classes, s.email, off, replies) };
+}
+
+/**
+ * Tells each Chromebook whether its student may write to a teacher now: {type:"chatState", allowed, once}. once = chat
+ * is off and this is their one reply. The pop-up, message window and lock screen hide the send box when not allowed.
+ * Only sent when it changes. Not in a class yet counts as allowed (the server explains when they try).
+ */
+function pushChatStates() {
+  const off = chatOff(), replies = replyAllowances();
+  for (const s of students.values()) {
+    const p = chatPlan(s, off, replies);
+    const allowed = !p.mine.length || p.perm.allowed;
+    const once = allowed && p.mine.length > 0 && !p.perm.open.length;
+    const key = `${allowed}|${once}`;
+    if (key === s.chatKey) continue;
+    s.chatKey = key;
+    send(s.socket, { type: "chatState", allowed, once });
+  }
 }
 
 /** Shows a new chat message on every Chromebook this student is signed in to (the pop-up and message window draw it
@@ -910,6 +947,11 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
     if (!r.count) return send(socket, { type: "error", error: r.old ? "That Chromebook's extension needs to update before it can get messages." : "That student is offline." });
     const msg = addChat(t.watchClassId, email, { from: "teacher", text, by, at: Date.now() });
     logChat({ student: email, teacher: t.user.email, sender: "teacher", classId: t.watchClassId, text });
+    // With student chat off, a one-to-one message lets the student answer once (they don't stack). Announcements to
+    // the class or a group don't.
+    grantReply(t.watchClassId, email);
+    pushChatStates();
+    recomputeLocks();
     // Only teachers looking at this same class see it (a co-teacher, or this teacher in another tab).
     for (const [ts, tt] of teachers) if (tt.watching.has(email) && tt.watchClassId === t.watchClassId) send(ts, { type: "chat", email, msg });
     pushStudentChat(email, msg);
@@ -921,15 +963,18 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
       const id = Number(m.classId);
       if (classMembers(t.user, id) === null) return send(socket, { type: "error", error: "no access to that class" });
       setChatOff("class", id, off);
+      clearReplies("class", id); // switching it either way starts fresh
       logActivity({ actor: t.user.email, action: "announce", classId: id, target: "Student chat", detail: off ? "chat turned off for the class" : "chat turned on for the class" });
     } else if (m.scope === "student") {
       const email = typeof m.email === "string" ? normEmail(m.email) : "";
       if (!t.watching.has(email)) return send(socket, { type: "error", error: "that student isn't in the class you're watching" });
       setChatOff("student", email, off);
+      clearReplies("student", email);
       logActivity({ actor: t.user.email, action: "announce", classId: t.watchClassId ?? undefined, target: email, detail: off ? "chat turned off for this student" : "chat turned on for this student" });
     } else return;
     for (const [ts, tt] of teachers) sendChatOff(ts, tt);
-    recomputeLocks(); // a lock screen shows "Message my teacher" only while chat is on
+    pushChatStates(); // the pop-up / message window show or hide their send box
+    recomputeLocks(); // a lock screen shows "Message my teacher" only while chat is allowed
   } else if (m.type === "screenshot") {
     // Saves the zoomed student's current screen with a record of who took it (screenshots.ts). Only the student this
     // dashboard is zoomed in on, so the picture is the sharp one. The teacher's page downloads the copy sent back.
@@ -1074,6 +1119,8 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
     endSession(id); // forget this class's browsing history
     forgetFrames(classMembers(t.user, id) ?? []); // and its students' last screen pictures
     clearChat(id); // and its chats
+    clearReplies("class", id); // and any one reply a student still had
+    pushChatStates();
     resetStudentChats(classMembers(t.user, id) ?? []);
     const ended = new Set(classMembers(t.user, id) ?? []);
     for (const e of ended) timers.delete(e);
@@ -1725,6 +1772,7 @@ app.get("/ws/student", { websocket: true }, (socket, req) => {
     historyKey: "?",
     concernSeen: new Map(),
     chatTimes: [],
+    chatKey: "",
     lowBattery: false,
     filterKey: "?",
     filterV: "",

@@ -17,12 +17,14 @@
   .row.end { justify-content: space-between; }
   #sent { color: #b00020; font-size: .9rem; }
   button.quick { padding: .35rem .8rem; font-size: .9rem; }
+  .chatnote { margin: 0; font-size: .9rem; color: #5b4a00; background: #fff6d6; border: 1px solid #f0dc8c; border-radius: 6px; padding: .4rem .6rem; }
 </style>
 <div class="titlebar"><span id="title">Message from your teacher</span></div>
 <main>
   <div id="log" class="chatlog" aria-live="polite"></div>
   <p id="meta" class="muted"></p>
-  <div class="row">
+  <p id="chatnote" class="chatnote" hidden></p>
+  <div class="row" id="quickrow">
     <button class="quick" data-reply="Got it">Got it</button>
     <button class="quick" data-reply="I need help">I need help</button>
   </div>

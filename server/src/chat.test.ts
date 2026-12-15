@@ -112,15 +112,50 @@ test("every message is also appended to a permanent text file that nothing delet
 });
 
 test("teachers can turn student chat off per class or per student", async () => {
-  const { chatOff, setChatOff, studentChatBlocked } = await import("./chat.js");
-  assert.equal(studentChatBlocked("a@x.org", [1]), false);
+  const { chatOff, setChatOff, chatPermission } = await import("./chat.js");
+  assert.equal(chatPermission([1], "a@x.org").allowed, true);
   setChatOff("class", 1, true);
-  assert.equal(studentChatBlocked("a@x.org", [1]), true);
-  assert.equal(studentChatBlocked("a@x.org", [1, 2]), false); // still in a class where chat is on
+  assert.equal(chatPermission([1], "a@x.org").allowed, false);
+  // Being in another class where chat is on doesn't open the class where it's off (the bug: it used to).
+  assert.deepEqual(chatPermission([1, 2], "a@x.org").open, [2]);
+  assert.equal(chatPermission([1], "a@x.org").allowed, false);
   setChatOff("student", "a@x.org", true);
-  assert.equal(studentChatBlocked("a@x.org", [1, 2]), true);
+  assert.equal(chatPermission([2], "a@x.org").allowed, false); // off for this student: every class
+  assert.equal(chatPermission([2], "b@x.org").allowed, true); // another student in class 2
   setChatOff("class", 1, false); setChatOff("student", "a@x.org", false);
   assert.deepEqual(chatOff(), { classes: [], students: [] });
+});
+
+test("chat off: one reply per teacher message, not stacking; chat on: unlimited", async () => {
+  const { setChatOff, chatPermission, grantReply, useReply, clearReplies, replyAllowances } = await import("./chat.js");
+  const can = () => chatPermission([7], "r@x.org");
+  // on: any number
+  for (let i = 0; i < 5; i++) assert.deepEqual(can(), { open: [7], once: [], allowed: true });
+  setChatOff("class", 7, true);
+  assert.equal(can().allowed, false); // can't start a message
+  grantReply(7, "r@x.org");
+  assert.deepEqual(can(), { open: [], once: [7], allowed: true }); // the teacher wrote: one reply
+  assert.equal(chatPermission([8], "r@x.org").allowed, true); // (class 8 is on anyway)
+  assert.equal(chatPermission([7], "other@x.org").allowed, false); // only that student
+  useReply(7, "r@x.org");
+  assert.equal(can().allowed, false); // second reply refused
+  grantReply(7, "r@x.org"); grantReply(7, "r@x.org"); // two teacher messages in a row...
+  useReply(7, "r@x.org");
+  assert.equal(can().allowed, false); // ...still just one reply
+  grantReply(7, "r@x.org");
+  assert.ok(replyAllowances().has("7|r@x.org")); // kept in the settings table
+  clearReplies("class", 7); // chat switched on/off or the class ended
+  assert.equal(can().allowed, false);
+  grantReply(7, "r@x.org"); grantReply(70, "r@x.org");
+  clearReplies("student", "r@x.org");
+  assert.equal(replyAllowances().size, 0);
+  // off for the student (not the class): a teacher message still gives one reply
+  setChatOff("class", 7, false); setChatOff("student", "r@x.org", true);
+  assert.equal(can().allowed, false);
+  grantReply(7, "r@x.org");
+  assert.deepEqual(can().once, [7]);
+  setChatOff("student", "r@x.org", false); clearReplies("student", "r@x.org");
+  assert.equal(can().allowed, true);
 });
 
 test("a student's message goes to the class's teacher, not an admin looking in; an admin gets it only when no teacher has it open", () => {

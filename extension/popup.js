@@ -79,4 +79,10 @@ $("chatform").onsubmit = async (e) => {
   }
 };
 showChat($("chatlog"), ""); // hidden while empty (popup.html CSS)
+// Chat off: no send box (the server refuses anyway), just a note; one reply after the teacher writes.
+onChatState((st) => {
+  $("chatform").hidden = !st.allowed;
+  showChatNote($("chatnote"), st);
+  if (!st.allowed && $("chatresult").className !== "err") $("chatresult").textContent = "";
+});
 $("chattext").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); $("chatform").requestSubmit(); } });

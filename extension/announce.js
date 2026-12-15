@@ -39,3 +39,9 @@ chrome.storage.onChanged.addListener((c, area) => area === "session" && c.announ
 for (const b of document.querySelectorAll("button.quick")) b.onclick = () => reply(b.dataset.reply);
 $("replyform").onsubmit = (e) => { e.preventDefault(); reply($("replytext").value); };
 $("ok").onclick = () => window.close();
+// Chat off: the reply buttons and box only show while the student may answer (one reply after a teacher's message).
+onChatState((st) => {
+  $("quickrow").hidden = !st.allowed;
+  $("replyform").hidden = !st.allowed;
+  showChatNote($("chatnote"), st);
+});
