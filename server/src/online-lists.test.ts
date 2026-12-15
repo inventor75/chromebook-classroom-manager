@@ -118,9 +118,9 @@ test("a list refresh changes the student's filter version, so Chromebooks ask ag
 
 test("a list that would fill the disk or the memory is refused, with the reason, and the old copy stays", async () => {
   const id = await useList("hagezi:nsfw", ["one.test", "two.test", "three.test", "four.test", "five.test"]);
-  // 1.01 GB free: the 1 GB reserve leaves about 10 MB, less than the ~17 MB the 120,000-site estimate needs.
+  // 1.01 GB free: the 1 GB reserve leaves about 10 MB, less than the ~18 MB the 125,000-site estimate needs.
   o.setRoomForTests(() => ({ diskFree: 1.01 * 1024 ** 3, memoryFree: 16 * 1024 ** 3 }));
-  assert.match(o.roomFor(120_000) ?? "", /Not enough disk space/);
+  assert.match(o.roomFor(125_000) ?? "", /Not enough disk space/);
   await o.refreshList(id, fakeFetch(["six.test", "seven.test", "eight.test", "nine.test", "ten.test"].join("\n")));
   let row = o.listOnline().find((l) => l.key === "hagezi:nsfw")!;
   assert.equal(row.status, "error");
@@ -134,12 +134,12 @@ test("a list that would fill the disk or the memory is refused, with the reason,
   o.setRoomForTests(() => ({ diskFree: null, memoryFree: null }));
   assert.equal(o.roomFor(10_000_000), null);
   row = o.listOnline().find((l) => l.key === "hagezi:nsfw")!;
-  assert.equal(row.estSites, 120_000);
+  assert.equal(row.estSites, 125_000);
 });
 
 test("the real file size is checked again after the download, before anything is written", async () => {
   const id = o.setOnlineEnabled("hagezi:doh-vpn-proxy-bypass", true);
-  // Room for the 20,000-site estimate, not for the 2 million sites the download turns out to have.
+  // Room for the 19,000-site estimate, not for the 2 million sites the download turns out to have.
   o.setRoomForTests(() => ({ diskFree: 1024 ** 3 + 50 * 1024 ** 2, memoryFree: 16 * 1024 ** 3 }));
   const big = Array.from({ length: 400_000 }, (_, i) => `s${i}.test`).join("\n");
   await o.refreshList(id, fakeFetch(big));

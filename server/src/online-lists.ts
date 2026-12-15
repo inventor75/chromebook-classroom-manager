@@ -62,8 +62,9 @@ export const SOURCES: Record<CatalogEntry["source"], { license: string; licenseU
 };
 
 // Helpers that build a catalog entry (its download URL and file format) for each source.
-const ut1 = (cat: string, name: string, description: string, estSites: number): CatalogEntry => ({
-  key: `ut1:${cat}`, source: "UT1", name, description, url: `https://dsi.ut-capitole.fr/blacklists/download/${cat}.tar.gz`, format: "ut1-tar", estSites,
+// `file` is UT1's own name for the category when it differs from our key (keys never change: schools store them).
+const ut1 = (cat: string, name: string, description: string, estSites: number, file = cat): CatalogEntry => ({
+  key: `ut1:${cat}`, source: "UT1", name, description, url: `https://dsi.ut-capitole.fr/blacklists/download/${file}.tar.gz`, format: "ut1-tar", estSites,
 });
 const hagezi = (file: string, name: string, description: string, estSites: number): CatalogEntry => ({
   key: `hagezi:${file}`, source: "HaGeZi", name, description, url: `https://cdn.jsdelivr.net/gh/hagezi/dns-blocklists@latest/wildcard/${file}-onlydomains.txt`,
@@ -75,32 +76,35 @@ const steven = (alt: string, name: string, description: string, estSites: number
 
 /** Every list a school can switch on. Add new ones at the end; keys must never change. */
 export const CATALOG: CatalogEntry[] = [
-  ut1("adult", "Adult (UT1)", "Pornography and other adult sites. Very large (about 2 million sites).", 2_500_000),
-  ut1("mixed_adult", "Mixed adult content (UT1)", "General sites with some adult content.", 20_000),
-  ut1("dating", "Dating (UT1)", "Dating and meeting sites.", 30_000),
-  ut1("gambling", "Gambling (UT1)", "Online betting and casinos.", 50_000),
-  ut1("games", "Games (UT1)", "Online game sites.", 100_000),
-  ut1("social_networks", "Social networks (UT1)", "Social media sites.", 20_000),
-  ut1("chat", "Chat (UT1)", "Chat sites.", 20_000),
-  ut1("audio-video", "Audio and video (UT1)", "Streaming video and music sites.", 50_000),
-  ut1("drogue", "Drugs (UT1)", "Sites about buying or using drugs.", 10_000),
-  ut1("agressif", "Hate and violence (UT1)", "Aggressive, racist or violent sites.", 10_000),
-  ut1("hacking", "Hacking (UT1)", "Hacking tools and guides.", 10_000),
-  ut1("warez", "Piracy (UT1)", "Pirated software, films and music.", 20_000),
-  ut1("redirector", "Proxies and redirectors (UT1)", "Web proxies, anonymizers and translation tricks used to get around filters.", 150_000),
-  ut1("vpn", "VPN services (UT1)", "VPN providers.", 20_000),
-  ut1("cheater", "Exam cheating (UT1)", "Sites for cheating on tests and homework.", 10_000),
-  ut1("malware", "Malware (UT1)", "Sites that spread malicious software.", 400_000),
-  ut1("phishing", "Phishing (UT1)", "Sites that steal passwords and personal details.", 300_000),
-  ut1("cryptojacking", "Cryptomining (UT1)", "Sites that mine cryptocurrency in the browser.", 30_000),
-  hagezi("nsfw", "Adult (HaGeZi NSFW)", "Adult and NSFW sites (about 100,000 sites).", 120_000),
-  hagezi("gambling.medium", "Gambling (HaGeZi, medium)", "Gambling sites (about 110,000 sites).", 130_000),
-  hagezi("tif.medium", "Threats (HaGeZi, medium)", "Malware, phishing and scam sites (about 400,000 sites).", 500_000),
-  hagezi("doh-vpn-proxy-bypass", "Bypass tools (HaGeZi)", "DNS-over-HTTPS, VPN, Tor and proxy services (about 16,000 sites).", 20_000),
-  steven("porn-only", "Adult (StevenBlack)", "Adult sites.", 150_000),
-  steven("gambling-only", "Gambling (StevenBlack)", "Gambling sites.", 20_000),
-  steven("social-only", "Social media (StevenBlack)", "Social media sites.", 10_000),
+  ut1("adult", "Adult (UT1)", "Pornography and other adult sites. Very large (about 4.6 million sites).", 5_500_000),
+  ut1("mixed_adult", "Mixed adult content (UT1)", "General sites with some adult content.", 200),
+  ut1("dating", "Dating (UT1)", "Dating and meeting sites.", 13_000),
+  ut1("gambling", "Gambling (UT1)", "Online betting and casinos.", 115_000),
+  ut1("games", "Games (UT1)", "Online game sites.", 41_000),
+  ut1("social_networks", "Social networks (UT1)", "Social media sites.", 1_000),
+  ut1("chat", "Chat (UT1)", "Chat sites.", 250),
+  ut1("audio-video", "Audio and video (UT1)", "Streaming video and music sites.", 4_500),
+  ut1("drogue", "Drugs (UT1)", "Sites about buying or using drugs.", 550),
+  ut1("agressif", "Hate and violence (UT1)", "Aggressive, racist or violent sites.", 350),
+  ut1("hacking", "Hacking (UT1)", "Hacking tools and guides.", 250),
+  ut1("warez", "Piracy (UT1)", "Pirated software, films and music.", 2_000),
+  ut1("redirector", "Proxies and redirectors (UT1)", "Web proxies, anonymizers and translation tricks used to get around filters.", 135_000),
+  ut1("vpn", "VPN services (UT1)", "VPN providers.", 7_500),
+  ut1("cheater", "Exam cheating (UT1)", "Sites for cheating on tests and homework. Small (about 50 sites).", 100, "tricheur"),
+  ut1("malware", "Malware (UT1)", "Sites that spread malicious software, and phishing sites.", 300_000),
+  ut1("phishing", "Phishing (UT1)", "Sites that steal passwords and personal details. UT1 now ships phishing inside the Malware list, so this holds the same sites: one of the two is enough.", 300_000),
+  ut1("cryptojacking", "Cryptomining (UT1)", "Sites that mine cryptocurrency in the browser.", 14_000),
+  hagezi("nsfw", "Adult (HaGeZi NSFW)", "Adult and NSFW sites (about 100,000 sites).", 125_000),
+  hagezi("gambling.medium", "Gambling (HaGeZi, medium)", "Gambling sites (about 120,000 sites).", 145_000),
+  hagezi("tif.medium", "Threats (HaGeZi, medium)", "Malware, phishing and scam sites (about 290,000 sites).", 350_000),
+  hagezi("doh-vpn-proxy-bypass", "Bypass tools (HaGeZi)", "DNS-over-HTTPS, VPN, Tor and proxy services (about 15,000 sites).", 19_000),
+  steven("porn-only", "Adult (StevenBlack)", "Adult sites.", 80_000),
+  steven("gambling-only", "Gambling (StevenBlack)", "Gambling sites.", 6_500),
+  steven("social-only", "Social media (StevenBlack)", "Social media sites.", 4_500),
 ];
+
+// estSites: the real counts measured on 2026-12-15, plus about 20% headroom. They size the room check before a list's
+// first download (after that the last real count is used).
 
 // ---------- parsing ----------
 // Turns a downloaded file into a clean list of unique domains. Tested in online-lists.test.ts.

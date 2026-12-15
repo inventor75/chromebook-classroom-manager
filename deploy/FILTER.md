@@ -75,20 +75,21 @@ A teacher's allowed sites still open anything on a list, unless the list is in A
 
 | Source | Lists | License |
 |---|---|---|
-| [UT1 blacklists](https://dsi.ut-capitole.fr/blacklists/), Université Toulouse Capitole | adult, mixed adult, dating, gambling, games, social networks, chat, audio/video, drugs, hate/violence, hacking, piracy, proxies/redirectors, VPN, exam cheating, malware, phishing, cryptomining | CC BY-SA 4.0 |
+| [UT1 blacklists](https://dsi.ut-capitole.fr/blacklists/), Université Toulouse Capitole | adult, mixed adult, dating, gambling, games, social networks, chat, audio/video, drugs, hate/violence, hacking, piracy, proxies/redirectors, VPN, exam cheating, malware, phishing (UT1 now ships phishing inside malware, so the two hold the same sites), cryptomining | CC BY-SA 4.0 |
 | [HaGeZi DNS blocklists](https://github.com/hagezi/dns-blocklists) | NSFW, gambling, threat intelligence, DoH/VPN/proxy bypass | GPL-3.0 |
 | [StevenBlack hosts](https://github.com/StevenBlack/hosts) | porn, gambling, social (category extensions) | MIT (built from sources with their own licenses) |
 
 The lists are not copied into this repository or sent anywhere: each school's server downloads them for its own use
 and only answers "is this site blocked?" for its Chromebooks. The Filters page shows the credits and licenses.
 
-**How Chromebooks use them.** The lists are far too big for Chrome's rule limits (UT1's adult list alone has about 2
+**How Chromebooks use them.** The lists are far too big for Chrome's rule limits (UT1's adult list alone has about 4.6
 million sites), so they stay on the server. The first time a student opens a site, the extension asks the server and
 remembers a "blocked" answer as a Chrome rule of the right strength, which keeps working offline. The very first visit
 to a listed site can show for a moment before the tab moves to the block page. Learned answers start over when the
 student's policy changes or a list is refreshed.
 
-**Server size.** Storage is about 150 MB per million sites (UT1 adult: about 300 MB). A refresh of a million-site list
+**Server size.** Storage is about 150 MB per million sites (UT1 adult: about 4.6 million sites, about 700 MB of disk and about 1.2 GB of memory while it
+downloads). A refresh of a million-site list
 takes a few seconds and runs in small steps, so the server keeps answering Chromebooks meanwhile. If a download fails,
 the old copy stays in use and the error shows next to the list; it is tried again an hour later.
 
