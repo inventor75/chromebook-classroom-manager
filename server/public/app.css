@@ -413,6 +413,7 @@ p.subcopy { margin: 0 0 .5rem; }
 .ghead .gcount { color: var(--muted); font-size: .85rem; }
 .ghead .gstat { font-size: .78rem; font-weight: 600; border-radius: 99px; padding: .05rem .55rem; background: var(--gc); color: #fff; }
 .ghead .gstat[hidden] { display: none; }
+#zsoundrow[hidden] { display: none; }
 .ghead .sp { flex: 1; }
 .ggrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: .8rem; }
 #grid.noshots .ggrid { grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }

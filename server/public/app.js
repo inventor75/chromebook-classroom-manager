@@ -1392,6 +1392,9 @@ $("zoom").onclick = (e) => { if (e.target === $("zoom")) closeZoom(); };
 $("zlock").onclick = () => just("lock", { locked: !isLocked(zoomEmail), message: $("lockmsg").value });
 $("zmute").onclick = () => { const m = $("zmute").textContent === "Mute"; just("mute", { muted: m }); $("zmute").textContent = m ? "Unmute" : "Mute"; };
 $("zmsgbtn").onclick = () => { const text = $("zmsg").value.trim(); if (!text) return; wsSend({ type: "chat", classId: watching.id, email: zoomEmail, text }); $("zmsg").value = ""; };
+// Play sound is hidden for now until it is fixed. Set this to true to show it again.
+const SHOW_PLAY_SOUND = false;
+$("zsoundrow").hidden = !SHOW_PLAY_SOUND;
 $("zsoundbtn").onclick = () => just("sound", { name: $("zsound").value });
 $("zsoundstop").onclick = () => just("sound", { stop: true });
 $("zmsg").addEventListener("keydown", (e) => { if (e.key === "Enter") $("zmsgbtn").click(); });
