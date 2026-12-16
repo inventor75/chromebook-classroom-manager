@@ -46,7 +46,7 @@ export interface User {
   email: string;
   name: string | null;
   /** "filter" = filter admin: reaches only the Filters page. */
-  role: "teacher" | "admin" | "filter";
+  role: "teacher" | "admin" | "filter" | "counselor";
   /** True while the account must choose a new password before it can do anything else. */
   mustChange?: boolean;
 }

@@ -108,6 +108,7 @@ import { checkDeviceKey, deviceKeysOn, enrollDevice, enrollmentOpen, looksLikeDe
 import { endSession, pruneSessions, readHistory, recordNav, runningSessions, sessionRunning, touchSession } from "./history.js";
 import { pruneBatches, startAiScheduler } from "./ai-check.js";
 import { claim, claimedBy, claimOf, freeFor, pruneClaims, release } from "./claims.js";
+import { pruneReviews } from "./counselor.js";
 import { concerningSettings, logConcerning, pruneConcerning, rulesForExtension, startSourceScheduler } from "./concerning.js";
 import { describeStudents, logActivity, startActivityPruning } from "./activity.js";
 import { pruneScreenshots, saveScreenshot } from "./screenshots.js";
@@ -716,7 +717,7 @@ setInterval(() => {
   for (const [e, x] of timers) if (x.endsAt < Date.now() - 60_000) { timers.delete(e); gone = true; }
   if (gone) sendTimerStates();
 }, 60_000).unref();
-setInterval(() => { try { pruneConcerning(); pruneBatches(); pruneChatLog(); pruneScreenshots(); } catch { /* not important */ } }, 6 * 3600_000).unref();
+setInterval(() => { try { pruneConcerning(); pruneReviews(); pruneBatches(); pruneChatLog(); pruneScreenshots(); } catch { /* not important */ } }, 6 * 3600_000).unref();
 
 // ---------- Messages, timers and class names (student side) ----------
 
@@ -2130,8 +2131,8 @@ app.get("/ws/teacher", { websocket: true }, (socket, req) => {
     socket.close(4401, "unauthorized");
     return;
   }
-  if (user.role === "filter") {
-    socket.close(4403, "filter admins have no live view"); // their account only reaches the Filters page
+  if (user.role !== "teacher" && user.role !== "admin") {
+    socket.close(4403, "no live view for this account"); // filter admins and counselors only reach their own page
     return;
   }
   const t: TeacherConn = { user, token: token!, watchClassId: null, watching: new Set(), focus: null, watchOnly: watchOnlyFor(user) };

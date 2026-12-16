@@ -615,4 +615,34 @@ CREATE INDEX idx_online_hits_hits ON online_hits (hits DESC);
       db.exec("ALTER TABLE users ADD COLUMN watch_only INTEGER NOT NULL DEFAULT 1;");
     },
   },
+  {
+    version: 21,
+    name: "Counselor role and handled alerts",
+    // A fourth account role ("counselor") that only reaches the Alerts page (counselor.ts): concerning searches and
+    // page titles, AI-check flags, and blocked tries on sensitive block lists. Same table rebuild as version 10.
+    // alert_reviews: an alert someone marked handled. kind 'concern' points at concerning_log.id, 'blocked' at
+    //   filter_events.id. One row per alert; marking it again replaces the note.
+    up: (db) => {
+      const row = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'users'").get() as { sql: string };
+      const check = /CHECK\s*\(\s*role\s+IN\s*\([^)]*\)\s*\)/i;
+      if (!check.test(row.sql)) throw new Error("users table has an unexpected shape");
+      const createNew = row.sql
+        .replace(check, "CHECK (role IN ('teacher','admin','filter','counselor'))")
+        .replace(/^CREATE TABLE\s+(IF NOT EXISTS\s+)?("?users"?)/i, "CREATE TABLE users_new");
+      const indexes = (db.prepare("SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'users' AND sql IS NOT NULL").all() as { sql: string }[]).map((r) => r.sql);
+      db.exec(createNew);
+      db.exec("INSERT INTO users_new SELECT * FROM users; DROP TABLE users; ALTER TABLE users_new RENAME TO users;");
+      for (const sql of indexes) db.exec(sql);
+      db.exec(`
+CREATE TABLE alert_reviews (
+  kind    TEXT NOT NULL CHECK (kind IN ('concern', 'blocked')),
+  ref_id  INTEGER NOT NULL,
+  by      TEXT NOT NULL,
+  at      INTEGER NOT NULL,
+  note    TEXT NOT NULL DEFAULT '',
+  PRIMARY KEY (kind, ref_id)
+);
+`);
+    },
+  },
 ];

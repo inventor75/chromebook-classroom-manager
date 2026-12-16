@@ -24,6 +24,7 @@
 //   Settings       /api/settings/server|extension|chromebooks|security|device-keys|screen|chat-log|concerning|
 //                  backups|student-key|google [admin]; GET /api/extension-config [public, asked by the extension]
 //   Records        GET /api/chat-log, /api/chat-archive/:name, /api/concerning [admin]; GET /api/activity [user]
+//   Alerts         GET /api/alerts, /api/alerts/count, POST /api/alerts/:kind/:id [admin, counselor] (counselor.ts)
 //   Screenshots    GET /api/screenshots, GET .../:id/image, DELETE .../:id, PUT /api/settings/screenshots [admin];
 //                  PUT /api/screenshots/:id/note [user, own screenshots only]
 //
@@ -54,12 +55,13 @@ import {
   devLoginEnabled,
   googleClientId,
   requireAdmin,
+  requireCounselor,
   requireUser,
   requireUserEvenIfMustChange,
   setSessionCookie,
   verifyGoogleCredential,
 } from "./auth.js";
-import { AccountError, adminCount, adminSetPassword, attemptLocalLogin, changeOwnPassword, createLocalAccount } from "./accounts.js";
+import { AccountError, adminCount, cleanRole, adminSetPassword, attemptLocalLogin, changeOwnPassword, createLocalAccount } from "./accounts.js";
 import { getConfig, getSetting, setConfig, setSetting } from "./config.js";
 import { listGroups, searchStudents } from "./students.js";
 import { restrictedAmong } from "./filtering.js";
@@ -77,6 +79,7 @@ import { archiveInfo, archivePath } from "./archive.js";
 import { deleteScreenshot, getScreenshot, listScreenshots, saveScreenshotDays, screenshotDays, screenshotFile, setScreenshotNote } from "./screenshots.js";
 import { SCREEN_PRESETS, saveScreenSettings, screenSettings } from "./screen.js";
 import { aiSettingsForPage, listBatches, listLocalModels, localAiUrl, runAiCheck, saveAiSettings, tryAiCheck } from "./ai-check.js";
+import { listBlockedAlerts, listConcernAlerts, openConcernCount, setHandled } from "./counselor.js";
 import { SourceError, addSource, concerningSettings, deleteSource, listConcerning, listSources, refreshSource, saveConcerningSettings, sourceWords } from "./concerning.js";
 import { activityKeepDays, listActivity, logActivity } from "./activity.js";
 import {
@@ -688,7 +691,7 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
         mustChange: b.mustChange === true,
         googleEmail: b.googleEmail,
       });
-      logActivity({ actor: req.user!.email, action: "user-create", target: id, detail: b.role === "admin" || b.role === "filter" ? b.role : "teacher" });
+      logActivity({ actor: req.user!.email, action: "user-create", target: id, detail: cleanRole(b.role) });
       return { ok: true, id };
     } catch (e) {
       return accountFailure(e, reply);
@@ -719,7 +722,7 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
 
     let role = row.role;
     if (b.role !== undefined) {
-      role = b.role === "admin" ? "admin" : b.role === "filter" ? "filter" : "teacher";
+      role = cleanRole(b.role);
       if (role !== "admin" && row.role === "admin" && adminCount() <= 1)
         return reply.code(400).send({ error: "There must be at least one admin." });
       if (role !== "admin" && id === req.user!.email)
@@ -940,6 +943,25 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
   app.get("/api/concerning", { preHandler: requireAdmin }, async (req) => {
     const q = (req.query ?? {}) as any;
     return listConcerning({ limit: Number(q.limit) || 100, before: Number(q.before) || undefined, email: q.email ? normEmail(String(q.email)) : undefined });
+  });
+
+  // ---- the Alerts page (counselor.ts): counselors and admins. Read-only, except marking an alert handled. ----
+  app.get("/api/alerts", { preHandler: requireCounselor }, async (req) => {
+    const q = (req.query ?? {}) as any;
+    const o = { before: Number(q.before) || undefined, email: q.email ? normEmail(String(q.email)) : undefined, open: q.show !== "all" };
+    return q.kind === "blocked" ? listBlockedAlerts(o) : listConcernAlerts(o);
+  });
+  app.get("/api/alerts/count", { preHandler: requireCounselor }, async () => ({ concern: openConcernCount() }));
+  app.post("/api/alerts/:kind/:id", { preHandler: requireCounselor }, async (req, reply) => {
+    const p = req.params as any;
+    const b = (req.body ?? {}) as any;
+    const kind = p.kind === "blocked" ? "blocked" : p.kind === "concern" ? "concern" : null;
+    const id = Number(p.id);
+    if (!kind || !Number.isInteger(id)) return reply.code(400).send({ error: "Unknown alert." });
+    const handled = b.handled !== false;
+    if (!setHandled(kind, id, handled, req.user!.email, b.note)) return reply.code(404).send({ error: "That alert is no longer kept." });
+    logActivity({ actor: req.user!.email, action: "alert-handled", target: `${kind === "blocked" ? "Blocked site" : "Concerning search"} #${id}`, detail: handled ? "handled" : "not handled" });
+    return { ok: true };
   });
 
   // The AI check of recorded searches (ai-check.ts): settings (the API key is write-only), run now, try one search,

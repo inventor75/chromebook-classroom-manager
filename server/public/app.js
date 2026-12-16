@@ -2004,8 +2004,9 @@ function renderUsers() {
   const q = $("usearch").value.trim().toLowerCase();
   const admins = allUsers.filter((u) => u.role === "admin").length;
   const filters = allUsers.filter((u) => u.role === "filter").length;
-  $("usercount").textContent = `${plural(allUsers.length, "account")}: ${plural(admins, "admin")}, ${plural(allUsers.length - admins - filters, "teacher")}` +
-    (filters ? `, ${plural(filters, "filter admin")}` : "");
+  const counselors = allUsers.filter((u) => u.role === "counselor").length;
+  $("usercount").textContent = `${plural(allUsers.length, "account")}: ${plural(admins, "admin")}, ${plural(allUsers.length - admins - filters - counselors, "teacher")}` +
+    (filters ? `, ${plural(filters, "filter admin")}` : "") + (counselors ? `, ${plural(counselors, "counselor")}` : "");
   const list = allUsers.filter((u) => (!ufilter || u.role === ufilter) &&
     (!q || `${u.name || ""} ${u.email} ${u.username || ""} ${u.googleEmail || ""}`.toLowerCase().includes(q)));
   $("ushown").textContent = list.length === allUsers.length ? "" : `showing ${list.length}`;
@@ -2040,9 +2041,9 @@ function userRows(u, admins) {
         const g = prompt("Google email for this account (leave empty to unlink):", u.googleEmail || "");
         if (g !== null) await api("PATCH", `/api/users/${enc}`, { googleEmail: g });
       }) }),
-      ...(mine || lastAdmin ? [] : ["teacher", "admin", "filter"].filter((r) => r !== u.role).map((r) =>
-        el("button", { className: "small", textContent: { teacher: "Make teacher", admin: "Make admin", filter: "Make filter admin" }[r],
-          title: r === "filter" ? "Filter admins only see the Filters page" : "",
+      ...(mine || lastAdmin ? [] : ["teacher", "admin", "filter", "counselor"].filter((r) => r !== u.role).map((r) =>
+        el("button", { className: "small", textContent: { teacher: "Make teacher", admin: "Make admin", filter: "Make filter admin", counselor: "Make counselor" }[r],
+          title: r === "filter" ? "Filter admins only see the Filters page" : r === "counselor" ? "Counselors only see the Alerts page" : "",
           onclick: act(() => api("PATCH", `/api/users/${enc}`, { role: r })) }))),
       mine || lastAdmin ? null : el("button", { className: "small quiet", textContent: "Remove account", onclick: act(async () => {
         if (confirm(`Remove the account ${u.username || u.email}?`)) await api("DELETE", `/api/users/${enc}`);
@@ -2676,10 +2677,10 @@ $("bknow").onclick = async () => {
 const ACT_KINDS = {
   class: "lock,unlock,mute,unmute,rules,rules-off,ruleset-save,ruleset-delete,ruleset-share,open-url,announce,close-tabs,focus-tab,end-class,lock-in,lock-in-release,screenshot",
   blocked: "blocked-site",
-  admin: "class-create,class-edit,class-delete,join-code,joined,device-remove,device-rename,user-create,user-remove,user-role,user-password,user-google,settings,screenshot-view,screenshot-delete,watch-only",
+  admin: "class-create,class-edit,class-delete,join-code,joined,device-remove,device-rename,user-create,user-remove,user-role,user-password,user-google,settings,screenshot-view,screenshot-delete,watch-only,alert-handled",
 };
 const ACT_WORDS = {
-  lock: "Locked screens", unlock: "Unlocked screens", rules: "Started a mode", "rules-off": "Stopped a mode", mute: "Muted audio", unmute: "Unmuted audio", "ruleset-save": "Saved a mode", "ruleset-delete": "Deleted a mode", "ruleset-share": "Shared a mode", "class-share": "Sent a class to a sub", "focus-tab": "Sent back to a tab", "watch-only": "Switched watch only",
+  lock: "Locked screens", unlock: "Unlocked screens", rules: "Started a mode", "rules-off": "Stopped a mode", mute: "Muted audio", unmute: "Unmuted audio", "ruleset-save": "Saved a mode", "ruleset-delete": "Deleted a mode", "ruleset-share": "Shared a mode", "class-share": "Sent a class to a sub", "focus-tab": "Sent back to a tab", "watch-only": "Switched watch only", "alert-handled": "Marked an alert",
   "open-url": "Opened a page", announce: "Sent a message", sound: "Played a sound", timer: "Started a timer", "close-tabs": "Closed tabs", "end-class": "Ended class", "lock-in": "Locked in Chromebooks", "lock-in-release": "Let go of Chromebooks",
   "blocked-site": "Tried a blocked site", "unblock-allow": "Allowed a requested site", "unblock-deny": "Declined a requested site", "unblock-forward": "Sent a requested site to the admins", "class-create": "Created a class", "class-edit": "Changed a class", "class-groups": "Changed groups",
   "class-delete": "Deleted a class", "join-code": "Put up a join code", joined: "Joined with a code",
@@ -2896,7 +2897,8 @@ function showView(v) {
   $("userspanel").classList.toggle("hidden", v !== "users");
   $("adminpanel").classList.toggle("hidden", v !== "settings");
   $("filterspanel").classList.toggle("hidden", v !== "filters");
-  for (const [id, name] of [["classesbtn", "classes"], ["modesbtn", "modes"], ["usersbtn", "users"], ["settingsbtn", "settings"], ["filtersbtn", "filters"]]) $(id).classList.toggle("on", v === name);
+  $("alertspanel").classList.toggle("hidden", v !== "alerts");
+  for (const [id, name] of [["classesbtn", "classes"], ["modesbtn", "modes"], ["usersbtn", "users"], ["settingsbtn", "settings"], ["filtersbtn", "filters"], ["alertsbtn", "alerts"]]) $(id).classList.toggle("on", v === name);
   // Screens are only captured while the live view is actually on screen.
   if (watching && screensOn) {
     if (v !== "classes") closeZoom(false);
@@ -2908,6 +2910,7 @@ function showView(v) {
   if (v === "users") loadUsers().catch(showErr);
   if (v === "settings") { loadSettingsDots().catch(() => {}); showSection(section, true); }
   if (v === "filters") loadFilters().catch(showErr); // filters.js
+  if (v === "alerts") loadAlerts().catch(showErr);
   window.scrollTo(0, 0);
   remember();
 }
@@ -2916,6 +2919,7 @@ $("modesbtn").onclick = () => showView("modes");
 $("usersbtn").onclick = () => showView("users");
 $("settingsbtn").onclick = () => showView("settings");
 $("filtersbtn").onclick = () => showView("filters");
+$("alertsbtn").onclick = () => showView("alerts");
 
 // ---------- the browser's Back and Forward buttons ----------
 // Every screen is in this one page, so without help the browser sees a single page: Back would leave the site (often
@@ -2924,7 +2928,7 @@ $("filtersbtn").onclick = () => showView("filters");
 // (applyRoute). The addresses:
 //   #classes                 the class list
 //   #class/<id>              the live view of a class      #class/<id>/<email>   ...with one student zoomed in
-//   #modes  #users           those pages
+//   #modes  #users  #alerts  those pages
 //   #settings/<section>      a Settings section (ids in SECTIONS)
 //   #filters/<section>       a Filters sub-page (ids in FSECTIONS, filters.js)
 // A reload or a bookmark opens the same screen again. Shared mode links (#mode=...) are handled by openModeLink.
@@ -2932,6 +2936,7 @@ let routeReady = false; // false until boot has opened the first screen; nothing
 let routing = false; // true while Back/Forward reopens a screen, so that doesn't add new entries
 function currentRoute() {
   if (me && me.role === "filter") return `#filters/${fsection}`;
+  if (me && me.role === "counselor") return "#alerts";
   if (view === "classes") return watching ? `#class/${watching.id}` + (zoomEmail ? "/" + encodeURIComponent(zoomEmail) : "") : "#classes";
   if (view === "settings") return `#settings/${section}`;
   if (view === "filters") return `#filters/${fsection}`;
@@ -2951,6 +2956,11 @@ function applyRoute(hash) {
     // Pop-ups that aren't part of the address close on Back.
     if (codeView) closeCodeView();
     if (!$("shotview").classList.contains("hidden")) $("shotvclose").click();
+    if (me.role === "counselor" || kind === "alerts") {
+      if (me.role !== "admin" && me.role !== "counselor") return applyRoute("#classes");
+      if (view !== "alerts") showView("alerts");
+      return;
+    }
     if (me.role === "filter" || kind === "filters") {
       if (me.role !== "admin" && me.role !== "filter") return applyRoute("#classes");
       const fs = FSECTIONS.includes(a) ? a : fsection;
@@ -3015,6 +3025,71 @@ function showHistory(m) {
   $("historybox").classList.remove("hidden");
 }
 
+// ---------- Alerts (admins and counselors; server/src/counselor.ts) ----------
+// Two lists: concerning searches and page titles (word lists and the AI check), and blocked tries on sensitive sites.
+// Each row can be marked handled with a short note; handled rows are hidden unless "Show handled ones too" is on.
+let alKind = "concern", alNext = null;
+const AL_HELP = {
+  concern: "Searches and page titles that matched a concerning-content word list, and searches the AI check flagged. Nothing was blocked because of these.",
+  blocked: "Blocked tries on sites from the adult, dating, gambling, drugs or hate and violence block lists (when the school has them switched on), and blocked addresses that contain a concerning word. Ordinary blocks are left out.",
+};
+const alWhen = (t) => new Date(t).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+async function loadAlertCount() {
+  try {
+    const c = await api("GET", "/api/alerts/count");
+    $("alertcount").textContent = c.concern > 99 ? "99+" : String(c.concern);
+    $("alertcount").classList.toggle("hidden", !c.concern);
+    $("alertcount").title = "Concerning searches in the last 7 days not marked handled yet";
+  } catch { /* not important */ }
+}
+function alertRow(r) {
+  const handled = !!r.review;
+  const mark = el("button", { className: "small" + (handled ? " quiet" : ""), textContent: handled ? "Not handled" : "Mark handled", onclick: async () => {
+    let note = "";
+    if (!handled) {
+      note = prompt("Mark handled. Add a short note if you like (who you talked to, what happens next):", "");
+      if (note === null) return;
+    }
+    try { await api("POST", `/api/alerts/${alKind}/${r.id}`, { handled: !handled, note }); showErr(); loadAlerts(); loadAlertCount(); }
+    catch (e) { showErr(e); }
+  } });
+  const done = handled ? el("div", { className: "muted", textContent: `Handled by ${r.review.by}, ${alWhen(r.review.at)}${r.review.note ? ": " + r.review.note : ""}` }) : null;
+  if (alKind === "concern") {
+    const what = r.source === "ai" ? `AI check (${r.term.replace(/^AI /, "")})` : r.source === "title" ? `Page title: “${r.term}”` : `Search: “${r.term}”`;
+    return el("tr", { className: handled ? "handled" : "" },
+      el("td", {}, alWhen(r.at)), el("td", {}, r.email, r.className ? el("div", { className: "muted", textContent: r.className }) : null),
+      el("td", {}, r.category), el("td", {}, what),
+      el("td", { title: r.url }, (r.title || r.url || "").slice(0, 90), r.url && r.title ? el("div", { className: "muted", textContent: r.url.replace(/^https?:\/\//, "").slice(0, 70) }) : null),
+      el("td", {}, mark, done));
+  }
+  const why = r.why === "list" ? `On a ${r.category} block list (${r.match})` : `Address has “${r.match}” (${r.category})`;
+  return el("tr", { className: handled ? "handled" : "" },
+    el("td", {}, alWhen(r.at)), el("td", {}, r.email), el("td", {}, r.category), el("td", {}, why),
+    el("td", { title: r.url }, (r.url || r.host).replace(/^https?:\/\//, "").slice(0, 90)), el("td", {}, mark, done));
+}
+async function loadAlerts(more = false) {
+  for (const [id, k] of [["altabconcern", "concern"], ["altabblocked", "blocked"]]) $(id).classList.toggle("on", alKind === k);
+  $("alhelp").textContent = AL_HELP[alKind];
+  $("alhead").replaceChildren(el("tr", {}, ...(alKind === "concern" ? ["When", "Student", "List", "Matched", "Page", ""] : ["When", "Student", "Kind", "Why it's flagged", "Site", ""]).map((h) => el("th", {}, h))));
+  const q = new URLSearchParams({ kind: alKind, show: $("alshowall").checked ? "all" : "open" });
+  const email = $("alemail").value.trim();
+  if (email) q.set("email", email);
+  if (more && alNext) q.set("before", alNext);
+  const res = await api("GET", "/api/alerts?" + q);
+  alNext = res.next;
+  const rows = res.rows.map(alertRow);
+  if (more) $("allist").append(...rows);
+  else $("allist").replaceChildren(...(rows.length ? rows : [el("tr", {}, el("td", { colSpan: 6, className: "muted" }, $("alshowall").checked ? "Nothing has been flagged." : "Nothing waiting. Turn on “Show handled ones too” to see older alerts."))]));
+  $("almore").classList.toggle("hidden", !alNext);
+  $("alnote").textContent = alKind === "blocked" && alNext && !res.rows.length ? "Nothing flagged in this stretch; Show older looks further back." : "";
+}
+$("altabconcern").onclick = () => { alKind = "concern"; loadAlerts().catch(showErr); };
+$("altabblocked").onclick = () => { alKind = "blocked"; loadAlerts().catch(showErr); };
+$("alshowall").onchange = () => loadAlerts().catch(showErr);
+$("alrefresh").onclick = () => { loadAlerts().catch(showErr); loadAlertCount(); };
+$("alemail").onkeydown = (e) => { if (e.key === "Enter") loadAlerts().catch(showErr); };
+$("almore").onclick = () => loadAlerts(true).catch(showErr);
+
 // ---------- boot ----------
 // Order on page load: first-run setup if the server has no admin yet -> sign-in if there is no session -> forced
 // password change -> the app (buttons shown by role; a filter admin goes straight to the Filters page; everyone else
@@ -3027,11 +3102,21 @@ async function start() {
   $("pwbox").classList.add("hidden");
   $("app").classList.remove("hidden");
   api("GET", "/api/config").then((cfg) => applyLogo(cfg.logoVersion)).catch(() => {});
-  $("who").textContent = `${me.name || me.email}${me.role === "admin" ? " (admin)" : me.role === "filter" ? " (filter admin)" : ""}`;
+  $("who").textContent = `${me.name || me.email}${me.role === "admin" ? " (admin)" : me.role === "filter" ? " (filter admin)" : me.role === "counselor" ? " (counselor)" : ""}`;
   const admin = me.role === "admin";
   $("usersbtn").classList.toggle("hidden", !admin);
   $("settingsbtn").classList.toggle("hidden", !admin);
   $("filtersbtn").classList.toggle("hidden", !admin && me.role !== "filter");
+  $("alertsbtn").classList.toggle("hidden", !admin && me.role !== "counselor");
+  if (admin || me.role === "counselor") loadAlertCount();
+  if (me.role === "counselor") {
+    // A counselor's account only reaches the Alerts page: no classes, live view, modes, users, settings or filters.
+    $("classesbtn").classList.add("hidden");
+    $("modesbtn").classList.add("hidden");
+    api("GET", "/api/config").then((cfg) => { if (cfg.defaultLook) { localStorage.setItem("schoolLook", cfg.defaultLook); applyLook(); } }).catch(() => {});
+    showView("alerts");
+    return startRouting();
+  }
   if (me.role === "filter") {
     // A filter admin's account only reaches the Filters page: no classes, live view, modes, users or settings.
     $("classesbtn").classList.add("hidden");

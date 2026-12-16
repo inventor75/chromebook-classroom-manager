@@ -13,7 +13,7 @@
 //   requireFilterAdmin           admin or filter admin (the Filters page API)
 //   requireAdmin                 admin only
 //
-// Roles: "teacher", "admin", "filter" (filter admin). See the User type in db.ts.
+// Roles: "teacher", "admin", "filter" (filter admin), "counselor" (Alerts page only). See the User type in db.ts.
 //
 // Debugging sign-in problems:
 //   - 401 "not logged in": no cookie or an expired/deleted session (sessions are deleted when an admin resets the
@@ -156,13 +156,21 @@ export async function requireSignedIn(req: FastifyRequest, reply: FastifyReply) 
 }
 
 /**
- * A teacher or admin. Filter admins are turned away: their account only reaches the Filters page (see
- * requireFilterAdmin), never classes, screens or students' pages.
+ * A teacher or admin. Filter admins and counselors are turned away: their accounts only reach the Filters page (see
+ * requireFilterAdmin) or the Alerts page (requireCounselor), never classes, screens or students' pages.
  */
 export async function requireUser(req: FastifyRequest, reply: FastifyReply) {
   await requireSignedIn(req, reply);
   if (reply.sent) return;
   if (req.user!.role === "filter") return reply.code(403).send({ error: "Your account can only use the Filters page.", code: "filter_only" });
+  if (req.user!.role !== "teacher" && req.user!.role !== "admin") return reply.code(403).send({ error: "Your account can only use the Alerts page.", code: "counselor_only" });
+}
+
+/** An admin or a counselor: the Alerts page (counselor.ts). */
+export async function requireCounselor(req: FastifyRequest, reply: FastifyReply) {
+  await requireSignedIn(req, reply);
+  if (reply.sent) return;
+  if (req.user!.role !== "admin" && req.user!.role !== "counselor") return reply.code(403).send({ error: "Only admins and counselors can see alerts." });
 }
 
 /** An admin or a filter admin: the Filters page and its API. */

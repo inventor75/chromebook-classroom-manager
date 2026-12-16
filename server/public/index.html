@@ -17,7 +17,7 @@
   <title>Classroom Manager</title>
   <script src="/theme.js?v=8"></script>
   <link rel="icon" id="favicon" href="/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/app.css?v=20">
+  <link rel="stylesheet" href="/app.css?v=21">
 </head>
 <body>
   <!-- ===== Screen 1: sign-in ===== -->
@@ -130,6 +130,7 @@
         <button id="usersbtn" class="hidden">Users</button>
         <button id="settingsbtn" class="hidden">Settings</button>
         <button id="filtersbtn" class="hidden">Filters</button>
+        <button id="alertsbtn" class="hidden">Alerts <span id="alertcount" class="tag hidden"></span></button>
       </nav>
       <div class="hright">
         <div class="look" id="look" title="Look: match the computer, light or dark">
@@ -293,7 +294,7 @@
               <input id="nname" placeholder="Name" size="20" required>
               <input id="nuser" type="email" placeholder="Email (their sign-in name)" size="26" required>
               <input id="npass" type="text" placeholder="Password (8+ characters)" size="20" autocomplete="off" required>
-              <select id="nrole"><option value="teacher">Teacher</option><option value="admin">Admin</option><option value="filter">Filter admin (Filters page only)</option></select>
+              <select id="nrole"><option value="teacher">Teacher</option><option value="admin">Admin</option><option value="filter">Filter admin (Filters page only)</option><option value="counselor">Counselor (Alerts page only)</option></select>
             </div>
             <div class="row" style="margin:0"><label class="switch"><input id="nforce" type="checkbox" checked> Must change it at first sign-in</label>
               <span style="flex:1"></span><button type="button" class="quiet adduserclose">Cancel</button><button class="primary">Create account</button></div>
@@ -311,6 +312,7 @@
             <button type="button" data-f="admin" class="small">Admins</button>
             <button type="button" data-f="teacher" class="small">Teachers only</button>
             <button type="button" data-f="filter" class="small">Filter admins</button>
+            <button type="button" data-f="counselor" class="small">Counselors</button>
           </div>
           <span id="ushown" class="muted"></span>
         </div>
@@ -832,6 +834,23 @@
           </div>
         </div>
       </section>
+
+      <!-- ===== Alerts (admins and counselors): concerning searches and flagged blocked sites. Server: counselor.ts. ===== -->
+      <section id="alertspanel" class="hidden">
+        <div class="pagehead"><h1>Alerts</h1><span class="sp"></span>
+          <label class="switch"><input type="checkbox" id="alshowall"> Show handled ones too</label></div>
+        <div class="tabsbar">
+          <button type="button" id="altabconcern" class="on">Concerning searches</button>
+          <button type="button" id="altabblocked">Flagged blocked sites</button>
+        </div>
+        <p id="alhelp" class="muted"></p>
+        <div class="row" style="margin:.5rem 0">
+          <input id="alemail" type="search" placeholder="One student's email (optional)" size="30">
+          <button id="alrefresh" type="button" class="small">Refresh</button>
+        </div>
+        <div class="scrollbox"><table class="list"><thead id="alhead"></thead><tbody id="allist"></tbody></table></div>
+        <div class="row" style="margin-top:.5rem"><button id="almore" type="button" class="small hidden">Show older</button><span id="alnote" class="muted"></span></div>
+      </section>
       <p id="msg"></p>
     </main>
   </div>
@@ -907,7 +926,7 @@
     <div id="reqbody"></div>
   </aside>
   <div id="toasts" aria-live="polite"></div>
-  <script src="/app.js?v=40"></script>
+  <script src="/app.js?v=41"></script>
   <script src="/filters.js?v=5"></script>
 </body>
 </html>

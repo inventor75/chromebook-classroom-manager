@@ -445,3 +445,4 @@ body.lookonly #unlockin, body.lookonly #endclass, body.lookonly #groupsopen, bod
 body.lookonly #zlock, body.lookonly #zmute, body.lookonly #zchaton, body.lookonly #zurlin, body.lookonly #zopenbtn,
 body.lookonly #zsoundrow, body.lookonly #zmsg, body.lookonly #zmsgbtn, body.lookonly #zclosetabs, body.lookonly #ztabs button,
 body.lookonly #reqdock { display: none !important; }
+.list tr.handled td { opacity: .6; }

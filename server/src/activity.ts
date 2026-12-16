@@ -45,6 +45,7 @@ export type ActivityAction =
   | "lock-in"
   | "lock-in-release"
   | "watch-only"
+  | "alert-handled"
   | "unblock-allow"
   | "unblock-forward"
   | "unblock-deny"

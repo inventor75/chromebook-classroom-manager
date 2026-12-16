@@ -80,6 +80,14 @@ export function rulesForExtension() {
   return { enabled: true, titles: s.includeTitles, lists: [...merged].slice(0, MAX_LISTS).map(([cat, words]) => ({ cat, words: [...words] })) };
 }
 
+/** Every word or phrase in use (Settings lists + imported lists), with its heading, whether or not the checks are on. */
+export function allConcerningWords(): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const [cat, words] of Object.entries(concerningSettings().terms)) for (const w of words) out.set(w, cat);
+  for (const src of sourceTerms()) for (const w of src.terms) if (!out.has(w)) out.set(w, src.category);
+  return out;
+}
+
 // ---------- imported word lists ----------
 // An admin can add word lists from elsewhere: a web address the server downloads again every night, or a list pasted
 // or uploaded once. Each one adds its words to a list heading. Format: one word or phrase per line; "#" starts a
