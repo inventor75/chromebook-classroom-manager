@@ -76,7 +76,7 @@ import { chatLogDays, listChatLog, saveChatLogDays } from "./chat.js";
 import { archiveInfo, archivePath } from "./archive.js";
 import { deleteScreenshot, getScreenshot, listScreenshots, saveScreenshotDays, screenshotDays, screenshotFile, setScreenshotNote } from "./screenshots.js";
 import { SCREEN_PRESETS, saveScreenSettings, screenSettings } from "./screen.js";
-import { aiSettingsForPage, listBatches, runAiCheck, saveAiSettings, tryAiCheck } from "./ai-check.js";
+import { aiSettingsForPage, listBatches, listLocalModels, localAiUrl, runAiCheck, saveAiSettings, tryAiCheck } from "./ai-check.js";
 import { SourceError, addSource, concerningSettings, deleteSource, listConcerning, listSources, refreshSource, saveConcerningSettings, sourceWords } from "./concerning.js";
 import { activityKeepDays, listActivity, logActivity } from "./activity.js";
 import {
@@ -947,8 +947,16 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
   app.get("/api/settings/concerning/ai", { preHandler: requireAdmin }, async () => aiSettingsForPage());
   app.put("/api/settings/concerning/ai", { preHandler: requireAdmin }, async (req) => {
     const r = saveAiSettings(req.body ?? {});
-    logActivity({ actor: req.user!.email, action: "settings", target: "Safety alerts AI check", detail: `${r.provider}, cutoff ${r.threshold}` });
+    logActivity({ actor: req.user!.email, action: "settings", target: "Safety alerts AI check", detail: `${r.provider}${r.provider === "local" ? ` ${r.localModel} at ${localAiUrl(r)}` : ""}, cutoff ${r.threshold}` });
     return r;
+  });
+  // The local AI's model list, from the address on the form (not saved yet), to check it can be reached.
+  app.post("/api/settings/concerning/ai/local-models", { preHandler: requireAdmin }, async (req, reply) => {
+    try {
+      return await listLocalModels(req.body ?? {});
+    } catch (e) {
+      return reply.code(400).send({ error: (e as Error).message });
+    }
   });
   app.get("/api/settings/concerning/ai/batches", { preHandler: requireAdmin }, async (req) => listBatches(Number((req.query as any)?.limit) || 50));
   app.post("/api/settings/concerning/ai/run", { preHandler: requireAdmin }, async () => runAiCheck());
