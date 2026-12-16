@@ -1,3 +1,5 @@
+> Hidden in the dashboard for now; not finished. The server code is still here.
+
 # Verified student sign-in (optional)
 
 By default the extension reports which student is signed in, and the server believes it. Anyone who has the student key

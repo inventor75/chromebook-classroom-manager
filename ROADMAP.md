@@ -216,6 +216,8 @@ alongside it, so filtering starts OFF and an admin switches it on.
 - [ ] Fully local mode: only the extension hosted online, everything else on the school's own server; Chromebooks
       use the local server first and fall back to the tunnel, to save bandwidth.
 - [ ] Off-campus mode for schools that send Chromebooks home (see Phase 9).
+- [ ] Verified Google sign-in: back end built, hidden in the dashboard until we get Google to issue tokens
+      (Dec 14 test: "Google gave no token"). Turn it back on with SHOW_VERIFIED_SIGNIN in server/public/app.js.
 - [ ] Keep future features in smaller pull requests than PR 2 (filter, online lists, unblock requests, Check a site
       and safety-list imports landed together).
 

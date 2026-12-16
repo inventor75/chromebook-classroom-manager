@@ -81,7 +81,8 @@
         <h2>4. Student security (optional)</h2>
         <p class="muted">Everything here is optional. Skip it and the system still works; you can turn any of it on later under Settings.</p>
         <div class="stack">
-          <label class="field">Verified Google sign-in <span class="muted">Proves each student really is that account.</span>
+          <!-- Verified sign-in: hidden until it works; back end kept. Remove 'hidden' (here, on #wclient, and in the Security section) to bring it back. -->
+          <label class="field hidden">Verified Google sign-in <span class="muted">Proves each student really is that account.</span>
             <select id="wverify"><option value="off">Skip for now</option><option value="warn">Set up: check and mark (recommended first)</option><option value="required">Set up: turn away unverified students</option></select></label>
           <input id="wclient" class="hidden" placeholder="Google client ID (…apps.googleusercontent.com)">
           <label class="switch"><input type="checkbox" id="wdevkeys"> Give each Chromebook its own key</label>
@@ -460,8 +461,9 @@
             <!-- Security -->
             <div id="sec-security" class="setsec hidden">
               <h2>Security</h2>
-              <p class="muted">Two optional ways to make sure a Chromebook and student are who they say. Both are off by default. Steps for the Google part are in <code>deploy/VERIFIED-SIGNIN.md</code>.</p>
-              <div class="part">
+              <p class="muted">An optional way to make sure each Chromebook is the one it says it is. Off by default.</p>
+              <!-- Verified sign-in: hidden until it works; back end kept. Remove 'hidden' to bring it back (and set SHOW_VERIFIED_SIGNIN = true in app.js). -->
+              <div class="part hidden">
                 <h3>Verified Google sign-in</h3>
                 <p class="muted"><b>Warn</b> checks and marks students but lets everyone in. <b>Required</b> turns away students who can't be verified. Use Warn first and check the Chromebooks table.</p>
                 <details>
@@ -992,7 +994,7 @@
     <div id="reqbody"></div>
   </aside>
   <div id="toasts" aria-live="polite"></div>
-  <script src="/app.js?v=43"></script>
+  <script src="/app.js?v=44"></script>
   <script src="/filters.js?v=5"></script>
 </body>
 </html>

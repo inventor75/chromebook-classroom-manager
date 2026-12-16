@@ -1415,6 +1415,11 @@ $("zoom").onclick = (e) => { if (e.target === $("zoom")) closeZoom(); };
 $("zlock").onclick = () => just("lock", { locked: !isLocked(zoomEmail), message: $("lockmsg").value });
 $("zmute").onclick = () => { const m = $("zmute").textContent === "Mute"; just("mute", { muted: m }); $("zmute").textContent = m ? "Unmute" : "Mute"; };
 $("zmsgbtn").onclick = () => { const text = $("zmsg").value.trim(); if (!text) return; wsSend({ type: "chat", classId: watching.id, email: zoomEmail, text }); $("zmsg").value = ""; };
+// Verified Google sign-in is hidden for now: it didn't work in the Dec 14 test ("Google gave no token"). The server
+// code (security.ts, /api/settings/security, the extension's getGoogleToken) is all still there. While this is false
+// the dashboard never shows it, and saving Security or the setup wizard sets verifyMode to "off" so it can't stay on
+// unseen. To bring it back: set this to true and remove the "hidden" classes marked in index.html.
+const SHOW_VERIFIED_SIGNIN = false;
 // Play sound is hidden for now until it is fixed. Set this to true to show it again.
 const SHOW_PLAY_SOUND = false;
 $("zsoundrow").hidden = !SHOW_PLAY_SOUND;
@@ -2134,7 +2139,7 @@ async function loadSettingsDots() {
   if (x) setDot("extsection", x.studentsSeen > 0);
   if (g) { setDot("sec-google", g.clientId); setupState("sec-google", g.clientId); }
   if (d) { setDot("sec-directory", d.configured); setupState("sec-directory", d.configured); }
-  if (sec) setDot("sec-security", sec.verifyMode !== "off" || sec.deviceKeys);
+  if (sec) setDot("sec-security", (SHOW_VERIFIED_SIGNIN && sec.verifyMode !== "off") || sec.deviceKeys);
   if (c) { setDot("sec-concerning", c.enabled); setupState("sec-concerning", c.enabled); }
   if (b) setDot("sec-backups", b.enabled);
 }
@@ -2260,21 +2265,22 @@ function renderHealth() {
   const mins = (s) => (s >= 3600 ? Math.round(s / 360) / 10 + " h" : Math.max(1, Math.round(s / 60)) + " min");
   const ago = (t) => { const s = (Date.now() - t) / 1000; return s < 86400 ? mins(s) + " ago" : new Date(t).toLocaleDateString(); };
   const t = el("table", { className: "hlth" },
-    el("tr", {}, ...["Student", "Extension", "Last seen", "Sign-in", "Status", "Battery", "Hardware", "Recent errors"].map((h) => el("th", {}, h))));
+    el("tr", {}, ...["Student", "Extension", "Last seen", ...(SHOW_VERIFIED_SIGNIN ? ["Sign-in"] : []), "Status", "Battery", "Hardware", "Recent errors"].map((h) => el("th", {}, h))));
+  const signin = (r) => (SHOW_VERIFIED_SIGNIN ? [el("td", {}, r.online ? (r.verified ? "verified" : "—") : "")] : []);
   for (const r of rows) {
     const h = r.health;
     const ver = el("td", { className: r.behind ? "bad" : "" }, r.version, r.behind ? el("span", { className: "tag", style: "margin-left:.4rem" }, "behind") : "");
     const seen = el("td", {}, r.online ? "online " + mins((Date.now() - r.connectedAt) / 1000) : ago(r.lastSeen));
     seen.title = new Date(r.online ? r.connectedAt : r.lastSeen).toLocaleString();
     if (!r.online) {
-      t.append(el("tr", { className: "offline" }, el("td", {}, r.email), ver, seen, el("td", {}, ""), el("td", { className: "muted" }, "offline"), el("td", {}, ""), el("td", {}, ""), el("td", {}, "")));
+      t.append(el("tr", { className: "offline" }, el("td", {}, r.email), ver, seen, ...signin(r), el("td", { className: "muted" }, "offline"), el("td", {}, ""), el("td", {}, ""), el("td", {}, "")));
       continue;
     }
     const bits = !h ? ["(no report yet)"] : [r.idle === "active" ? "active" : r.idle, h.locked && "locked", h.rules && "rules: " + h.rules, h.oneTab && "one tab", h.muted && "muted"].filter(Boolean);
     const errs = h && h.errors.length ? h.errors.map((e) => `${clock(e.at)} ${e.what}`).join(" • ") : "";
     const b = h && h.battery ? `${Math.round(h.battery.level * 100)}%${h.battery.charging ? " ⚡" : ""}` : "";
     const hardware = h ? [h.model, h.cpu && `${h.cpu.cores} cores`, h.mem && `${gb(h.mem.free)} / ${gb(h.mem.total)} memory free`, h.storage && `${gb(h.storage.free)} / ${gb(h.storage.total)} storage free`].filter(Boolean).join(", ") : "";
-    t.append(el("tr", {}, el("td", {}, r.email), ver, seen, el("td", {}, r.verified ? "verified" : "—"),
+    t.append(el("tr", {}, el("td", {}, r.email), ver, seen, ...signin(r),
       el("td", {}, bits.join(", ")), el("td", { className: h && h.battery && !h.battery.charging && h.battery.level <= 0.2 ? "bad" : "" }, b), el("td", {}, hardware),
       el("td", { className: errs ? "bad" : "" }, errs || "none")));
   }
@@ -2415,16 +2421,17 @@ async function loadSecurity() {
   $("secredirect").textContent = s.extensionId ? `https://${s.extensionId}.chromiumapp.org/` : "(set the server address first, then reload this page)";
   $("secmode").value = s.verifyMode; $("secclient").value = s.verifyClientId;
   $("devkeys").checked = s.deviceKeys; $("devenroll").checked = s.enrollmentOpen;
-  setDot("sec-security", s.verifyMode !== "off" || s.deviceKeys);
+  setDot("sec-security", (SHOW_VERIFIED_SIGNIN && s.verifyMode !== "off") || s.deviceKeys);
   await loadDeviceKeys();
   dirty = false;
 }
 $("secform").onsubmit = (e) => { e.preventDefault(); $("secsave").click(); };
 $("secsave").onclick = async () => {
   try {
-    await api("PUT", "/api/settings/security", { verifyMode: $("secmode").value, verifyClientId: $("secclient").value });
+    // Hidden: save only the mode, as off, and keep the client ID that is stored so it is still there later.
+    await api("PUT", "/api/settings/security", SHOW_VERIFIED_SIGNIN ? { verifyMode: $("secmode").value, verifyClientId: $("secclient").value } : { verifyMode: "off" });
     await api("PUT", "/api/settings/security", { deviceKeys: $("devkeys").checked, enrollmentOpen: $("devenroll").checked });
-    setDot("sec-security", $("secmode").value !== "off" || $("devkeys").checked);
+    setDot("sec-security", (SHOW_VERIFIED_SIGNIN && $("secmode").value !== "off") || $("devkeys").checked);
     await loadDeviceKeys();
     saved("secmsg");
   } catch (err) { failed("secmsg", err); }
@@ -2917,7 +2924,7 @@ $("snext").onclick = async () => {
   }
   if (setupStep === 3) return gotoStep(4);
   if (setupStep === 4) {
-    if ($("wverify").value !== "off" && !/^[\w-]+\.apps\.googleusercontent\.com$/.test($("wclient").value.trim()))
+    if (SHOW_VERIFIED_SIGNIN && $("wverify").value !== "off" && !/^[\w-]+\.apps\.googleusercontent\.com$/.test($("wclient").value.trim()))
       return err("Enter the Google client ID (it ends in .apps.googleusercontent.com), or choose Skip for now.");
     return gotoStep(5);
   }
@@ -2928,7 +2935,7 @@ $("snext").onclick = async () => {
       code: $("scode").value,
       admin: { email: $("aemail").value, name: $("aname").value, password: $("apass").value },
       publicUrl: $("wurl").value, schoolName: $("wschool").value, teachers,
-      security: { verifyMode: $("wverify").value, verifyClientId: $("wclient").value.trim(), deviceKeys: $("wdevkeys").checked, concerning: $("wconcern").checked },
+      security: { verifyMode: SHOW_VERIFIED_SIGNIN ? $("wverify").value : "off", verifyClientId: SHOW_VERIFIED_SIGNIN ? $("wclient").value.trim() : "", deviceKeys: $("wdevkeys").checked, concerning: $("wconcern").checked },
     });
     $("setupwrap").classList.add("hidden");
     start();
