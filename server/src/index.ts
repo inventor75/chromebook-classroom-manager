@@ -50,10 +50,10 @@
 //
 // MESSAGES FROM A CHROMEBOOK (/ws/student, handled at the bottom of this file)
 //   frame, nav, idle, health, blocked, join, chat/reply, concerning, filterApplied, filterEvent, check,
-//   unblockRequest, visit, unlockAsk, pasteTry
+//   unblockRequest, visit, unlockAsk, pasteTry, aiPrompt
 // MESSAGES TO A CHROMEBOOK
 //   hello, enrolled, monitor, lock, rules, history, concerning, classes, filter, checked, approved, timer, sound,
-//   openUrl, announce, closeTabs, mute, joinResult, chatResult, unblockResult, unblockDecision, unlockAskResult
+//   openUrl, announce, closeTabs, mute, joinResult, chatResult, unblockResult, unblockDecision, unlockAskResult, aiPrompts
 //
 // DEBUGGING
 //   - GET /health returns { ok, students: <connected Chromebooks> } (silent in the log, Docker polls it).
@@ -110,6 +110,7 @@ import { pruneBatches, startAiScheduler } from "./ai-check.js";
 import { claim, claimedBy, claimOf, freeFor, pruneClaims, release } from "./claims.js";
 import { pruneReviews } from "./counselor.js";
 import { concerningSettings, logConcerning, pruneConcerning, rulesForExtension, startSourceScheduler } from "./concerning.js";
+import { promptSettings, prunePrompts, savePrompt, wordListsChanged } from "./prompts.js";
 import { describeStudents, logActivity, startActivityPruning } from "./activity.js";
 import { pruneScreenshots, saveScreenshot } from "./screenshots.js";
 import { forgetFrames, lastFramesFor, pruneFrames, rememberFrame } from "./lastframes.js";
@@ -186,6 +187,8 @@ interface Student {
   approvedKey: string; // the sites a teacher opened for this student, as last sent
   visitTimes: number[]; // recent visit reports, to cap them per minute
   pasteTryAt: number; // last "tried to paste" flash sent to teachers (onPasteTry)
+  promptTimes: number[]; // when this Chromebook's last AI chatbot prompts arrived (onAiPrompt rate limit)
+  lastPrompt: string; // the last prompt text, so the same one twice in a row is kept once
   versionSavedAt: number; // when this connection last wrote its version and "last seen" time (extversions.ts)
 }
 
@@ -657,6 +660,14 @@ function recomputeHistory() {
 function openSession(classId: number) {
   if (touchSession(classId)) recomputeHistory();
 }
+/**
+ * Tell Chromebooks whether to send what students type to AI chatbots (prompts.ts; off by default). Extensions older
+ * than 0.23.0 don't know the message and ignore it.
+ */
+function sendPromptState(only?: Student) {
+  const msg = { type: "aiPrompts", on: promptSettings().enabled };
+  for (const s of only ? [only] : students.values()) send(s.socket, msg);
+}
 /** Push the concerning-content word lists (or "off") to every connected extension. */
 function sendConcerningRules(only?: Student) {
   const msg = { type: "concerning", ...rulesForExtension() };
@@ -718,6 +729,9 @@ setInterval(() => {
   if (gone) sendTimerStates();
 }, 60_000).unref();
 setInterval(() => { try { pruneConcerning(); pruneReviews(); pruneBatches(); pruneChatLog(); pruneScreenshots(); } catch { /* not important */ } }, 6 * 3600_000).unref();
+// Unflagged AI chatbot prompts go after their few days (prompts.ts); checked hourly so they don't stay much longer.
+setInterval(() => { try { prunePrompts(); } catch { /* not important */ } }, 3600_000).unref();
+try { prunePrompts(); } catch { /* not important */ }
 
 // ---------- Messages, timers and class names (student side) ----------
 
@@ -1304,6 +1318,24 @@ function onConcerning(s: Student, m: any) {
   for (const [ts, t] of teachers) if (t.watching.has(s.email)) send(ts, { type: "flag", email: s.email, at: now });
 }
 
+/**
+ * A student sent a message to an AI chatbot (extension/aiprompts.js, only while prompts are on). Stored and checked
+ * against the word lists (prompts.ts); the AI check looks at it later. Only admins and counselors ever see a flagged
+ * one, on the Alerts page. Teachers get nothing, not even a red mark. At most 30 in 10 minutes per Chromebook.
+ */
+function onAiPrompt(s: Student, m: any) {
+  if (!promptSettings().enabled) return;
+  const now = Date.now();
+  s.promptTimes = s.promptTimes.filter((t) => now - t < 10 * 60_000);
+  if (s.promptTimes.length >= 30) return;
+  const text = String(m.text ?? "");
+  if (text === s.lastPrompt) return;
+  s.lastPrompt = text;
+  s.promptTimes.push(now);
+  const ids = classIdsFor(s);
+  savePrompt({ email: s.email, classId: ids.find(sessionRunning) ?? ids[0] ?? null, site: m.site, text }, now);
+}
+
 /** Clamps an untrusted number into 0..max (anything odd becomes 0). */
 const num = (x: unknown, max: number) => Math.max(0, Math.min(max, Math.round(Number(x) || 0)));
 /** Turns an extension's raw health report into a safe, size-limited Health object (never trust the Chromebook's JSON). */
@@ -1854,7 +1886,9 @@ registerRoutes(app, onRosterChange, {
   // Close one Chromebook's connection (a device key was revoked or removed).
   dropDevice: (deviceId: string, code: number, reason: string) => students.get(deviceId)?.socket.close(code, reason),
   // The concerning-content settings changed: give every extension the new word lists.
-  concerningChanged: () => sendConcerningRules(),
+  concerningChanged: () => { wordListsChanged(); sendConcerningRules(); },
+  // AI chatbot prompts were switched on or off (prompts.ts): tell every Chromebook.
+  promptsChanged: () => sendPromptState(),
   // New picture settings: tell every Chromebook that is being watched right now, so it takes effect straight away.
   screenChanged: () => { for (const st of students.values()) if (st.monitor !== "off") send(st.socket, { type: "monitor", mode: st.monitor, ...frameSettings() }); },
   // How many connected Chromebooks run each extension version (shown on the Settings page).
@@ -1956,12 +1990,15 @@ app.get("/ws/student", { websocket: true }, (socket, req) => {
     visitTimes: [],
     versionSavedAt: 0,
     pasteTryAt: 0,
+    promptTimes: [],
+    lastPrompt: "",
   };
   students.set(deviceId, student);
   saveExtVersion(student); // remembered after it goes offline (Settings -> Chromebooks)
   send(socket, { type: "hello", protocol: SERVER_PROTOCOL }); // lets a newer extension adapt to an older server
   if (enrolledKey) send(socket, { type: "enrolled", key: enrolledKey }); // this Chromebook's own key from now on
   sendConcerningRules(student);
+  sendPromptState(student);
   recomputeHistory();
   if (hw) for (const t of teachers.values()) refreshWatch(t); // on a classroom's Chromebook: now part of that class
   broadcastPresence();
@@ -2021,6 +2058,7 @@ app.get("/ws/student", { websocket: true }, (socket, req) => {
       return;
     }
     if (m.type === "concerning") return onConcerning(student, m);
+    if (m.type === "aiPrompt") return onAiPrompt(student, m);
     if (m.type === "reply" || m.type === "chat") return onStudentChat(student, m);
     if (m.type === "unlockAsk") return onUnlockAsk(student, m);
     if (m.type === "pasteTry") return onPasteTry(student);

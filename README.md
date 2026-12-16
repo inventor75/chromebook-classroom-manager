@@ -85,6 +85,9 @@ in the US), and tell students and families. By design:
 - The web filter's optional records (school-wide site counts with no names, and student searches) are off until an
   admin switches them on, and are pruned automatically.
 - A teacher can only watch, lock, or restrict their own classes.
+- Checking what students send to AI chatbots (Safety alerts → AI chatbot prompts) is off until an admin turns it on,
+  and a school must tell students and parents before it does. Only flagged messages are kept past a few days, and only
+  admins and counselors can read them. See [deploy/AI-PROMPTS.md](deploy/AI-PROMPTS.md).
 
 ### Extension permissions
 

@@ -2490,9 +2490,28 @@ async function loadConcerningSettings() {
   setDot("sec-concerning", c.enabled); setupState("sec-concerning", c.enabled);
   $("cscats").replaceChildren(...Object.keys(c.terms).map((k) => el("option", { value: k })));
   await loadConcernSources();
+  await loadPrompts();
   await loadAiCheck();
   dirty = false;
 }
+// ---- AI chatbot prompts (server/src/prompts.ts; off by default, needs a student/parent disclosure first) ----
+async function loadPrompts() {
+  const p = await api("GET", "/api/settings/prompts");
+  $("pron").checked = p.enabled; $("prdays").value = p.keepDays; $("prver").textContent = p.extensionVersion;
+  $("prsites").textContent = `Sites: ${p.sites.join(", ")}.`;
+  $("prcount").textContent = p.enabled || p.lastWeek ? `Last 7 days: ${p.lastWeek} message${p.lastWeek === 1 ? "" : "s"} kept, ${p.flaggedLastWeek} flagged.` : "";
+}
+$("prsave").onclick = async () => {
+  const on = $("pron").checked;
+  try {
+    const was = (await api("GET", "/api/settings/prompts")).enabled;
+    if (on && !was && !confirm("Have students and parents been told that messages sent to AI chatbots on school Chromebooks are read and checked for safety?\n\nOnly turn this on if they have.")) return;
+    if (!on && was && !confirm("Turn it off? Messages that weren't flagged are deleted now. Flagged ones stay on the Alerts page.")) return;
+    await api("PUT", "/api/settings/prompts", { enabled: on, keepDays: Number($("prdays").value) || 7 });
+    await loadPrompts();
+    saved("prmsg", on ? "Saved. Chromebooks with extension 0.23.0 or later start within moments." : "Saved.");
+  } catch (err) { failed("prmsg", err); }
+};
 // ---- AI check of searches (server/src/ai-check.ts) ----
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 async function loadAiCheck() {
@@ -2525,7 +2544,7 @@ async function loadAiBatches() {
     show.onclick = () => { text.classList.toggle("hidden"); show.textContent = text.classList.contains("hidden") ? "Show text" : "Hide text"; };
     return [el("tr", {},
       el("td", {}, new Date(b.at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) + (b.kind === "try" ? " (try)" : "")),
-      el("td", {}, String(b.searches)), el("td", {}, `${b.sent.length} different`),
+      el("td", {}, b.kind === "prompts" ? `${b.searches} chatbot` : String(b.searches)), el("td", {}, b.kind === "prompts" ? "text not kept" : `${b.sent.length} different`),
       el("td", {}, b.error ? el("span", { className: "err" }, `Failed: ${b.error}`) : String(b.flagged)),
       el("td", { className: "actions" }, show)), text];
   }) : [el("tr", {}, el("td", { colSpan: 5 }, "Nothing has been sent yet."))]));
@@ -2646,7 +2665,7 @@ $("conlog").onclick = async () => {
     const rows = await api("GET", "/api/concerning?limit=200");
     $("conlist").replaceChildren(...(rows.length ? rows.map((r) => el("tr", {},
       el("td", {}, new Date(r.at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })),
-      el("td", {}, r.email), el("td", {}, r.className || ""), el("td", {}, r.category), el("td", {}, r.source === "ai" ? `${r.term} (AI check)` : `${r.term} (${r.source})`),
+      el("td", {}, r.email), el("td", {}, r.className || ""), el("td", {}, r.category), el("td", {}, r.source === "ai" ? `${r.term} (AI check)` : r.source === "prompt" ? `${r.term} (AI chatbot prompt)` : `${r.term} (${r.source})`),
       el("td", { title: r.url }, (r.title || r.url).slice(0, 70)))) : [el("tr", {}, el("td", { colSpan: 6 }, "Nothing has been flagged."))]));
   } catch (e) { showErr(e); }
 };
@@ -3030,7 +3049,7 @@ function showHistory(m) {
 // Each row can be marked handled with a short note; handled rows are hidden unless "Show handled ones too" is on.
 let alKind = "concern", alNext = null;
 const AL_HELP = {
-  concern: "Searches and page titles that matched a concerning-content word list, and searches the AI check flagged. Nothing was blocked because of these.",
+  concern: "Searches and page titles that matched a concerning-content word list, searches the AI check flagged, and (if the school turned it on) messages students sent to AI chatbots that were flagged. Nothing was blocked because of these.",
   blocked: "Blocked tries on sites from the adult, dating, gambling, drugs or hate and violence block lists (when the school has them switched on), and blocked addresses that contain a concerning word. Ordinary blocks are left out.",
 };
 const alWhen = (t) => new Date(t).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -3055,11 +3074,24 @@ function alertRow(r) {
   } });
   const done = handled ? el("div", { className: "muted", textContent: `Handled by ${r.review.by}, ${alWhen(r.review.at)}${r.review.note ? ": " + r.review.note : ""}` }) : null;
   if (alKind === "concern") {
-    const what = r.source === "ai" ? `AI check (${r.term.replace(/^AI /, "")})` : r.source === "title" ? `Page title: “${r.term}”` : `Search: “${r.term}”`;
+    const what = r.source === "prompt"
+      ? (r.term.startsWith("AI ") ? `AI chatbot message, AI check (${r.term.replace(/^AI /, "")})` : `AI chatbot message: “${r.term}”`)
+      : r.source === "ai" ? `AI check (${r.term.replace(/^AI /, "")})` : r.source === "title" ? `Page title: “${r.term}”` : `Search: “${r.term}”`;
+    // A chatbot message: the site, then the start of the message; "Show all" opens the whole of it.
+    const page = r.source === "prompt"
+      ? el("td", {}, el("div", { className: "muted", textContent: r.url.replace(/^https?:\/\//, "") }),
+        (() => {
+          const full = r.prompt || r.title || "";
+          const box = el("div", { style: "white-space:pre-wrap", textContent: full.length > 160 ? full.slice(0, 160) + "…" : full });
+          if (full.length <= 160) return box;
+          const more = el("button", { className: "small quiet", textContent: "Show all" });
+          more.onclick = () => { const open = more.textContent === "Show all"; box.textContent = open ? full : full.slice(0, 160) + "…"; more.textContent = open ? "Show less" : "Show all"; };
+          return el("div", {}, box, more);
+        })())
+      : el("td", { title: r.url }, (r.title || r.url || "").slice(0, 90), r.url && r.title ? el("div", { className: "muted", textContent: r.url.replace(/^https?:\/\//, "").slice(0, 70) }) : null);
     return el("tr", { className: handled ? "handled" : "" },
       el("td", {}, alWhen(r.at)), el("td", {}, r.email, r.className ? el("div", { className: "muted", textContent: r.className }) : null),
-      el("td", {}, r.category), el("td", {}, what),
-      el("td", { title: r.url }, (r.title || r.url || "").slice(0, 90), r.url && r.title ? el("div", { className: "muted", textContent: r.url.replace(/^https?:\/\//, "").slice(0, 70) }) : null),
+      el("td", {}, r.category), el("td", {}, what), page,
       el("td", {}, mark, done));
   }
   const why = r.why === "list" ? `On a ${r.category} block list (${r.match})` : `Address has “${r.match}” (${r.category})`;

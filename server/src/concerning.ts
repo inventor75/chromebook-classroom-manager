@@ -12,7 +12,8 @@
 //
 // The extension matches what a student SEARCHES for (and, if the admin allows it, page titles) against the word lists
 // below and reports only a match: which list, which word, the page address and title. It never reads page text or what
-// a student types. A match does NOT block anything. The class teacher's screen only lights up red with a generic
+// a student types (the one exception, off by default, is what a student sends to an AI chatbot: prompts.ts). A match
+// does NOT block anything. The class teacher's screen only lights up red with a generic
 // "concerning content" mark; the details (words, address, title) go to the admin-only log kept here.
 import { db } from "./db.js";
 import { getSetting, setSetting } from "./config.js";
@@ -210,13 +211,16 @@ export function startSourceScheduler(onChange: () => void) {
   }, 10 * 60_000).unref();
 }
 
-export interface ConcerningHit { email: string; classId: number | null; category: string; term: string; source: string; url: string; title: string }
+export interface ConcerningHit { email: string; classId: number | null; category: string; term: string; source: string; url: string; title: string; promptId?: number | null }
 
 // ---------- the admin-only log ----------
 /** Stores one match (table concerning_log). Called from index.ts onConcerning, after its repeat and rate checks. */
 export function logConcerning(h: ConcerningHit, now = Date.now()) {
-  db.prepare("INSERT INTO concerning_log (at, email, class_id, category, term, source, url, title) VALUES (?, ?, ?, ?, ?, ?, ?, ?)")
-    .run(now, h.email, h.classId, h.category.slice(0, 40), h.term.slice(0, 60), h.source === "title" || h.source === "ai" ? h.source : "search", h.url.slice(0, 500), h.title.slice(0, 200));
+  // source: "search", "title", "ai" (the AI check of a search) or "prompt" (an AI chatbot prompt, prompts.ts; its
+  // whole text is in ai_prompts, prompt_id).
+  db.prepare("INSERT INTO concerning_log (at, email, class_id, category, term, source, url, title, prompt_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)")
+    .run(now, h.email, h.classId, h.category.slice(0, 40), h.term.slice(0, 60), ["title", "ai", "prompt"].includes(h.source) ? h.source : "search",
+      h.url.slice(0, 500), h.title.slice(0, 200), h.promptId ?? null);
 }
 
 /** Newest first, paged with `before` (a time), optionally for one student. */
@@ -224,8 +228,9 @@ export function listConcerning(opts: { limit?: number; before?: number; email?: 
   const limit = Math.max(1, Math.min(500, opts.limit ?? 100));
   const rows = db
     .prepare(
-      `SELECT c.id, c.at, c.email, c.class_id AS classId, cl.name AS className, c.category, c.term, c.source, c.url, c.title
-       FROM concerning_log c LEFT JOIN classes cl ON cl.id = c.class_id
+      `SELECT c.id, c.at, c.email, c.class_id AS classId, cl.name AS className, c.category, c.term, c.source, c.url, c.title,
+              p.text AS prompt
+       FROM concerning_log c LEFT JOIN classes cl ON cl.id = c.class_id LEFT JOIN ai_prompts p ON p.id = c.prompt_id
        WHERE (? IS NULL OR c.at < ?) AND (? IS NULL OR c.email = ?)
        ORDER BY c.at DESC LIMIT ?`,
     )

@@ -19,14 +19,14 @@
 //   - Extension pages talk to this worker with chrome.runtime.sendMessage: popup.js (status / join / chat),
 //     announce.js (reply), blocked.js (blocked / unblockRequest / canRequest), lock.js (unlockAsk / chat), offscreen.js (battery / sounds),
 //     identify.js (writes typedEmail to storage), lock.js, timer.js and nocopy.js (read chrome.storage.session;
-//     nocopy.js also sends noCopyTry).
+//     nocopy.js also sends noCopyTry), aiprompts.js (reads "aiPrompts" from session storage, sends aiPrompt).
 //   - The message vocabulary in both directions is listed in the header of server/src/index.ts; the version number
 //     of that conversation is PROTOCOL below and server/src/protocol.ts on the server.
 //
 // MAP OF THIS FILE (search for the "----------" markers)
 //   config + sign-in token + device ID + hardware IDs -> connect() -> handleCommand() (server -> extension messages)
 //   join a class / chat   website rules (class modes)   one tab only   mute   idle   class history
-//   concerning content (safety alerts)   offscreen helper   class timer   sounds   hardware status   health
+//   concerning content (safety alerts)   AI chatbot prompts   offscreen helper   class timer   sounds   hardware status   health
 //   teacher message popup   close tabs   push a URL   screen lock   screen capture   messages from extension pages
 //   keepalive alarm   importScripts(filter.js, unblock.js)
 //
@@ -239,11 +239,13 @@ function handleCommand(msg) {
     reportFilterApplied();
     flushFilterOutbox();
     flushChecks();
+    flushPrompts();
     requestChatHistory();
   }
   else if (msg.type === "enrolled") chrome.storage.local.set({ deviceKey: String(msg.key).slice(0, 80) }); // this Chromebook's own key
   else if (msg.type === "history") setHistory(msg.on === true);
   else if (msg.type === "concerning") setConcerning(msg);
+  else if (msg.type === "aiPrompts") setAiPrompts(msg.on === true);
   else if (msg.type === "monitor") {
     // The server says how often to send pictures and how big/sharp they are (admin: Settings → Screen pictures).
     // Whatever arrives is held inside sane limits here too; anything missing keeps the built-in default.
@@ -630,7 +632,7 @@ function reportPage(tab) {
 // ---------- concerning content ----------
 // The server sends word lists (admins edit them). We look at what the student SEARCHES for (the search words in the
 // address) and, if the admin allows, page titles, and report only a match. Nothing is blocked, and page text and
-// typing are never looked at.
+// typing are never looked at (the one exception is "AI chatbot prompts" below, off unless the school turns it on).
 let concern = { enabled: false, titles: false, lists: [] };
 chrome.storage.session.get("concern").then(({ concern: v }) => { if (v) concern = v; });
 const normText = (t) => " " + String(t || "").toLowerCase().replace(/[^\p{L}\p{N}']+/gu, " ").trim() + " ";
@@ -671,6 +673,41 @@ function checkConcerning(tab) {
       return; // one report per page is enough
     }
   }
+}
+
+// ---------- AI chatbot prompts ----------
+// Off unless the school turned it on (server/src/prompts.ts; the school must tell students and parents first). Then
+// aiprompts.js, which runs only on AI chat sites, hands over each message the student SENDS to a chatbot (not
+// keystrokes, not the chatbot's answer), and it goes to the server for the safety-alert checks. Messages sent while
+// the server can't be reached wait in session storage (at most 20) and go when it is back.
+let aiPromptsOn = false;
+chrome.storage.session.get("aiPrompts").then(({ aiPrompts }) => { aiPromptsOn = aiPrompts === true; });
+function setAiPrompts(on) {
+  aiPromptsOn = on;
+  chrome.storage.session.set({ aiPrompts: on }); // aiprompts.js reads this
+  if (!on) chrome.storage.session.remove("promptOutbox");
+}
+// Must match the matches of aiprompts.js in manifest.json and AI_SITES in server/src/prompts.ts.
+const AI_HOSTS = ["chatgpt.com", "chat.openai.com", "claude.ai", "gemini.google.com", "aistudio.google.com", "copilot.microsoft.com",
+  "perplexity.ai", "character.ai", "poe.com", "chat.deepseek.com", "grok.com", "meta.ai", "chat.mistral.ai", "huggingface.co", "pi.ai",
+  "you.com", "chat.qwen.ai"];
+const aiHostOf = (url) => {
+  try {
+    const h = new URL(url).hostname;
+    return AI_HOSTS.some((d) => h === d || h.endsWith("." + d)) ? h : "";
+  } catch { return ""; }
+};
+async function sendPrompt(site, text) {
+  const m = { type: "aiPrompt", site, text: String(text).slice(0, 4000) };
+  if (ws && ws.readyState === WebSocket.OPEN) return ws.send(JSON.stringify(m));
+  const { promptOutbox = [] } = await chrome.storage.session.get("promptOutbox");
+  chrome.storage.session.set({ promptOutbox: [...promptOutbox, m].slice(-20) });
+}
+async function flushPrompts() {
+  const { promptOutbox = [] } = await chrome.storage.session.get("promptOutbox");
+  if (!promptOutbox.length || !ws || ws.readyState !== WebSocket.OPEN) return;
+  await chrome.storage.session.remove("promptOutbox");
+  for (const m of promptOutbox) ws.send(JSON.stringify(m));
 }
 
 // One place sees every page change, for both of the above.
@@ -1042,7 +1079,7 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         const hw = await getHardware(cfg);
         sendResponse({ connected: !!ws && ws.readyState === WebSocket.OPEN, email: connectedEmail, mode,
           identified: !!hw.id, managed: !!cfg.managed, version: chrome.runtime.getManifest().version, problem: connectProblem,
-          recording: historyOn, locked: !!lockState, classes: classNames, timer: (await chrome.storage.session.get("timer")).timer || null,
+          recording: historyOn, aiPrompts: aiPromptsOn, locked: !!lockState, classes: classNames, timer: (await chrome.storage.session.get("timer")).timer || null,
           rules: rulesState ? { mode: rulesState.mode, name: rulesState.name || "", by: rulesState.by || "" } : null });
       });
       return true; // answer comes later
@@ -1088,6 +1125,13 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
         lastPasteTry = Date.now();
         ws.send(JSON.stringify({ type: "pasteTry" }));
       }
+    });
+  }
+  // aiprompts.js on an AI chat site: a message the student just sent to the chatbot (only while the school has this on).
+  else if (msg.type === "aiPrompt" && sender.id === chrome.runtime.id && sender.tab && !sender.tab.incognito) {
+    const site = aiHostOf(sender.url || "");
+    (aiPromptsOn ? Promise.resolve(true) : chrome.storage.session.get("aiPrompts").then((x) => x.aiPrompts === true)).then((on) => {
+      if (on && site && typeof msg.text === "string" && msg.text.trim().length >= 2) sendPrompt(site, msg.text.trim());
     });
   }
   // The blocked page asks to unblock its site, and whether it can.

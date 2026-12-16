@@ -15,6 +15,7 @@ function loadStatus() {
     $("status").classList.toggle("on", s.connected);
     $("statustext").textContent = s.connected ? `Connected as ${s.email}` : s.problem || "Not connected to the classroom server";
     $("ver").textContent = `Version ${s.version}.`;
+    $("ainote").hidden = s.aiPrompts !== true; // the school turned on the safety check of AI chatbot prompts
   }).catch(() => {});
 }
 loadStatus();

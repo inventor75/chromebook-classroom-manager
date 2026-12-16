@@ -19,6 +19,8 @@
 //   v17 class_groups (groups.ts, groups of students inside a class)
 //   v18 concerning_ai_batches (ai-check.ts, what the AI check of student searches sent and got back)
 //   v19 online_hits (online-lists.ts, sites on online lists that Chromebooks ran into, shared with every Chromebook)
+//   v20 users.watch_only (index.ts)                v21 counselor role, alert_reviews (counselor.ts)
+//   v22 ai_prompts, concerning_log.prompt_id (prompts.ts, what students send to AI chatbots, off by default)
 //
 // Note on comments inside old migrations: they describe the database as it was when that migration shipped. For
 // example v2 says a local username never contains "@"; today local accounts use an email address as the username
@@ -642,6 +644,29 @@ CREATE TABLE alert_reviews (
   note    TEXT NOT NULL DEFAULT '',
   PRIMARY KEY (kind, ref_id)
 );
+`);
+    },
+  },
+  {
+    version: 22,
+    name: "AI chatbot prompts",
+    // prompts.ts: a message a student sent on an AI chat site (ChatGPT, Claude, Gemini...), captured by the extension
+    // when the student sends it, only while an admin has Settings -> Safety alerts -> AI chatbot prompts on (off by
+    // default; schools must tell students and parents first). flagged = 1 once a word list or the AI check flagged it;
+    // unflagged rows are deleted after prompts.keepDays days. concerning_log.prompt_id points a safety alert at its prompt.
+    up: (db) => {
+      db.exec(`
+CREATE TABLE ai_prompts (
+  id       INTEGER PRIMARY KEY AUTOINCREMENT,
+  at       INTEGER NOT NULL,
+  email    TEXT NOT NULL,
+  class_id INTEGER,
+  site     TEXT NOT NULL,
+  text     TEXT NOT NULL,
+  flagged  INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX idx_ai_prompts_at ON ai_prompts (at);
+ALTER TABLE concerning_log ADD COLUMN prompt_id INTEGER;
 `);
     },
   },

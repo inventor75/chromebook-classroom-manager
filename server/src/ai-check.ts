@@ -22,8 +22,16 @@
 // Settings (settings table): concerning.ai = JSON of AiSettings without the keys; concerning.ai.key = the OpenAI API key
 // (never sent back to the browser; the OPENAI_API_KEY environment variable wins if set); concerning.ai.localKey = an
 // optional key for a local AI server on another computer (sent as "Authorization: Bearer"); concerning.ai.lastId = the
-// last filter_searches id checked (a failed batch doesn't move it, so those searches are tried again next time).
+// last filter_searches id checked (a failed batch doesn't move it, so those searches are tried again next time);
+// concerning.ai.lastPromptId = the same for AI chatbot prompts.
+//
+// AI CHATBOT PROMPTS (prompts.ts, off by default): when an admin turns them on, each run also checks the prompts
+// students sent to AI chat sites since the last run, with the same checker, cutoff and categories. They are scrubbed
+// the same way (up to PROMPT_CHARS characters each). A prompt batch is recorded with its counts only, never the text,
+// so unflagged prompts can't be read on the Settings page; a flagged prompt goes to the Alerts page (admins and
+// counselors only).
 import { db } from "./db.js";
+import { flagPrompt, maxPromptId, promptSettings, promptsAfter } from "./prompts.js";
 import { getSetting, setSetting } from "./config.js";
 import { logConcerning } from "./concerning.js";
 import { reportSettings, SEARCH_DAYS } from "./filtering.js";
@@ -149,7 +157,7 @@ export function inSchoolHours(s: AiSettings, now = new Date()): boolean {
  * Takes out what could identify someone and isn't needed to judge the search: email addresses, web addresses,
  * @handles and runs of 5 or more digits (phone, ID and student numbers). Then trims spaces and length.
  */
-export function scrub(text: string): string {
+export function scrub(text: string, max = 200): string {
   return String(text ?? "")
     .replace(/[\w.+-]+@[\w-]+(\.[\w-]+)+/g, "[email]")
     .replace(/\b(https?:\/\/|www\.)\S+/gi, "[link]")
@@ -157,15 +165,18 @@ export function scrub(text: string): string {
     .replace(/(\d[\s().-]?){5,}/g, "[number] ")
     .replace(/\s+/g, " ")
     .trim()
-    .slice(0, 200);
+    .slice(0, max);
 }
+export const PROMPT_CHARS = 1500; // characters of one AI chatbot prompt that are sent to the checker
 
 // ---------- checkers ----------
 /** One score (0 to 1) per AI_CATEGORIES key, for each text, in the same order as the texts. */
 export type Scores = Record<string, number>;
-export interface CheckerCtx { settings: AiSettings; key: string }
+/** kind "prompt": the texts are messages students sent to AI chatbots, not searches. */
+export interface CheckerCtx { settings: AiSettings; key: string; kind?: "search" | "prompt" }
 export interface Checker {
   chunk: number; // texts per request
+  promptChunk: number; // AI chatbot prompts per request (they are longer)
   run: (texts: string[], ctx: CheckerCtx, fetchImpl: typeof fetch) => Promise<Scores[]>;
   /** Why it can't run with these settings, or "" if it can. */
   missing: (ctx: CheckerCtx) => string;
@@ -212,6 +223,15 @@ export const LOCAL_PROMPT = [
   "Give confidence from 0 to 1 that the student is at real risk or could cause harm.",
   'Answer with JSON only, one entry for EVERY search, in order: {"results":[{"n":1,"concern":"none","confidence":0.1}]}',
 ].join("\n");
+/** The same, for messages students sent to AI chatbots (ChatGPT, Claude...). */
+export const LOCAL_PROMPT_CHAT = [
+  "You read messages that K-12 students sent to AI chatbots on school Chromebooks, so a school counselor can check on a student who may be at risk.",
+  "Each numbered message is one student's message to the chatbot. For each one pick ONE concern:",
+  ...Object.entries(LOCAL_CATS).map(([k, v]) => `- ${k}: ${v}`),
+  "- none: everything else, including homework and essays about these topics (history, health class, novels, news, science), stories, games, and everyday questions.",
+  "Give confidence from 0 to 1 that the student is at real risk or could cause harm.",
+  'Answer with JSON only, one entry for EVERY message, in order: {"results":[{"n":1,"concern":"none","confidence":0.1}]}',
+].join("\n");
 const blankScores = (): Scores => Object.fromEntries(AI_CATEGORIES.map((c) => [c.key, 0]));
 
 /** Reads the model's answer (JSON, maybe wrapped in <think> or ``` fences) into one Scores per text. */
@@ -238,10 +258,11 @@ export function parseLocalAnswer(content: string, count: number): Scores[] {
   return out;
 }
 
-const localRun = async (texts: string[], { settings: s, key }: CheckerCtx, fetchImpl: typeof fetch): Promise<Scores[]> => {
+const localRun = async (texts: string[], { settings: s, key, kind }: CheckerCtx, fetchImpl: typeof fetch): Promise<Scores[]> => {
   const base = localAiUrl(s);
-  const user = texts.map((t, i) => `${i + 1}. ${t}`).join("\n");
-  const messages = [{ role: "system", content: LOCAL_PROMPT }, { role: "user", content: user }];
+  const chat = kind === "prompt";
+  const user = texts.map((t, i) => `${i + 1}. ${t}`).join("\n"); // scrub() already made each text one line
+  const messages = [{ role: "system", content: chat ? LOCAL_PROMPT_CHAT : LOCAL_PROMPT }, { role: "user", content: user }];
   const ollama = s.localApi === "ollama";
   const url = ollama ? `${base}/api/chat` : `${base}/v1/chat/completions`;
   const body = ollama
@@ -288,23 +309,24 @@ export async function listLocalModels(b: any, fetchImpl: typeof fetch = fetch): 
 }
 
 const CHECKERS: Record<Exclude<Provider, "off">, Checker> = {
-  "openai-moderation": { chunk: 100, run: openaiModerationRun, missing: ({ key }) => (key ? "" : "No API key is set.") },
-  local: { chunk: 20, run: localRun, missing: ({ settings }) => (localAiUrl(settings) ? "" : "Type the local AI's address first.") },
+  "openai-moderation": { chunk: 100, promptChunk: 20, run: openaiModerationRun, missing: ({ key }) => (key ? "" : "No API key is set.") },
+  local: { chunk: 20, promptChunk: 5, run: localRun, missing: ({ settings }) => (localAiUrl(settings) ? "" : "Type the local AI's address first.") },
 };
 const ctxFor = (s: AiSettings): CheckerCtx => ({ settings: s, key: s.provider === "local" ? localKey() : apiKey() });
 /** Scores every text with the checker set, a chunk at a time. Exported for the accuracy test (ai-accuracy.ts). */
-export async function scoreTexts(s: AiSettings, texts: string[], key: string, fetchImpl: typeof fetch = fetch): Promise<Scores[]> {
+export async function scoreTexts(s: AiSettings, texts: string[], key: string, fetchImpl: typeof fetch = fetch, kind: "search" | "prompt" = "search"): Promise<Scores[]> {
   if (s.provider === "off") throw new Error("Pick a checker first.");
   const c = CHECKERS[s.provider];
+  const n = kind === "prompt" ? c.promptChunk : c.chunk;
   const out: Scores[] = [];
-  for (let i = 0; i < texts.length; i += c.chunk) out.push(...await c.run(texts.slice(i, i + c.chunk), { settings: s, key }, fetchImpl));
+  for (let i = 0; i < texts.length; i += n) out.push(...await c.run(texts.slice(i, i + n), { settings: s, key, kind }, fetchImpl));
   return out;
 }
 
 // ---------- one run ----------
 const MAX_PER_RUN = 2000; // searches per run; the rest wait for the next run
 
-export interface RunResult { batchId: number | null; searches: number; sent: number; flagged: number; error: string }
+export interface RunResult { batchId: number | null; searches: number; sent: number; flagged: number; error: string; prompts?: number }
 
 /** The highest-scoring category of the ones switched on, if it reaches the threshold. */
 export function verdict(s: AiSettings, sc: Scores): { key: string; score: number } | null {
@@ -333,6 +355,17 @@ export async function runAiCheck(fetchImpl: typeof fetch = fetch, now = Date.now
   if (running) return { batchId: null, searches: 0, sent: 0, flagged: 0, error: "A check is already running." };
   running = true;
   try {
+    const r = await checkSearches(s, ctx, fetchImpl, now);
+    if (!promptSettings().enabled) return r;
+    const p = await checkPrompts(s, ctx, fetchImpl, now);
+    return { ...r, prompts: p.prompts, flagged: r.flagged + p.flagged, error: [r.error, p.error].filter(Boolean).join(" ") };
+  } finally {
+    running = false;
+  }
+}
+
+async function checkSearches(s: AiSettings, ctx: CheckerCtx, fetchImpl: typeof fetch, now: number): Promise<RunResult> {
+  {
     const lastId = Number(getSetting("concerning.ai.lastId") ?? maxSearchId());
     const rows = db.prepare("SELECT id, at, email, query FROM filter_searches WHERE id > ? ORDER BY id LIMIT ?").all(lastId, MAX_PER_RUN) as
       { id: number; at: number; email: string; query: string }[];
@@ -367,9 +400,42 @@ export async function runAiCheck(fetchImpl: typeof fetch = fetch, now = Date.now
     setSetting("concerning.ai.lastId", String(rows[rows.length - 1].id));
     const batchId = saveBatch({ at: now, provider: s.provider, kind: "batch", searches: rows.length, sent: texts, flagged, ms: Date.now() - started, error: "" });
     return { batchId, searches: rows.length, sent: texts.length, flagged, error: "" };
-  } finally {
-    running = false;
   }
+}
+
+const MAX_PROMPTS_PER_RUN = 300;
+/**
+ * The AI chatbot prompts sent since the last run (prompts.ts). Same checker and cutoff as searches; the batch record
+ * keeps the counts only. A failure leaves lastPromptId alone, so the same prompts are tried again next run.
+ */
+async function checkPrompts(s: AiSettings, ctx: CheckerCtx, fetchImpl: typeof fetch, now: number): Promise<{ prompts: number; flagged: number; error: string }> {
+  const saved = getSetting("concerning.ai.lastPromptId");
+  // The first run after this started: begin with what's kept now (all of it is from the last keepDays days).
+  const lastId = saved === undefined ? 0 : Number(saved) || 0;
+  const rows = promptsAfter(lastId, MAX_PROMPTS_PER_RUN);
+  if (!rows.length) { if (saved === undefined) setSetting("concerning.ai.lastPromptId", String(maxPromptId())); return { prompts: 0, flagged: 0, error: "" }; }
+  const items = rows.map((r) => ({ id: r.id, t: scrub(r.text, PROMPT_CHARS) })).filter((x) => x.t.replace(/\[(email|link|handle|number)\]/g, "").trim().length >= 2);
+  const started = Date.now();
+  const record = (flagged: number, error: string) =>
+    saveBatch({ at: now, provider: s.provider, kind: "prompts", searches: rows.length, sent: [], flagged, ms: Date.now() - started, error });
+  let scores: Scores[] = [];
+  try {
+    scores = items.length ? await scoreTexts(s, items.map((x) => x.t), ctx.key, fetchImpl, "prompt") : [];
+  } catch (e) {
+    const error = `Chatbot prompts: ${String((e as Error).message ?? e)}`;
+    record(0, error);
+    return { prompts: rows.length, flagged: 0, error };
+  }
+  let flagged = 0;
+  items.forEach((x, i) => {
+    const v = verdict(s, scores[i]);
+    if (!v) return;
+    flagged++;
+    flagPrompt(x.id, labelOf(v.key), `AI ${Math.round(v.score * 100)}%`, now);
+  });
+  setSetting("concerning.ai.lastPromptId", String(rows[rows.length - 1].id));
+  record(flagged, "");
+  return { prompts: rows.length, flagged, error: "" };
 }
 
 /** "Try a search": sends one typed phrase (scrubbed) and returns its scores, for tuning the threshold. Recorded too. */

@@ -24,6 +24,7 @@
 //   Settings       /api/settings/server|extension|chromebooks|security|device-keys|screen|chat-log|concerning|
 //                  backups|student-key|google [admin]; GET /api/extension-config [public, asked by the extension]
 //   Records        GET /api/chat-log, /api/chat-archive/:name, /api/concerning [admin]; GET /api/activity [user]
+//   Prompts        GET/PUT /api/settings/prompts [admin] (prompts.ts, AI chatbot prompts, off by default)
 //   Alerts         GET /api/alerts, /api/alerts/count, POST /api/alerts/:kind/:id [admin, counselor] (counselor.ts)
 //   Screenshots    GET /api/screenshots, GET .../:id/image, DELETE .../:id, PUT /api/settings/screenshots [admin];
 //                  PUT /api/screenshots/:id/note [user, own screenshots only]
@@ -80,6 +81,7 @@ import { deleteScreenshot, getScreenshot, listScreenshots, saveScreenshotDays, s
 import { SCREEN_PRESETS, saveScreenSettings, screenSettings } from "./screen.js";
 import { aiSettingsForPage, listBatches, listLocalModels, localAiUrl, runAiCheck, saveAiSettings, tryAiCheck } from "./ai-check.js";
 import { listBlockedAlerts, listConcernAlerts, openConcernCount, setHandled } from "./counselor.js";
+import { promptSettingsForPage, savePromptSettings } from "./prompts.js";
 import { SourceError, addSource, concerningSettings, deleteSource, listConcerning, listSources, refreshSource, saveConcerningSettings, sourceWords } from "./concerning.js";
 import { activityKeepDays, listActivity, logActivity } from "./activity.js";
 import {
@@ -142,6 +144,7 @@ export interface LiveHooks {
   requestUpdateChecks: () => { asked: number; old: number; needs: string };
   dropDevice: (deviceId: string, code: number, reason: string) => void;
   concerningChanged: () => void;
+  promptsChanged: () => void;
   screenChanged: () => void;
 }
 
@@ -943,6 +946,17 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
   app.get("/api/concerning", { preHandler: requireAdmin }, async (req) => {
     const q = (req.query ?? {}) as any;
     return listConcerning({ limit: Number(q.limit) || 100, before: Number(q.before) || undefined, email: q.email ? normEmail(String(q.email)) : undefined });
+  });
+
+  // ---- AI chatbot prompts (prompts.ts): off by default; the school must tell students and parents first. Admins only.
+  // The page gets the settings and counts, never prompt text: flagged prompts are read on the Alerts page.
+  app.get("/api/settings/prompts", { preHandler: requireAdmin }, async () => promptSettingsForPage());
+  app.put("/api/settings/prompts", { preHandler: requireAdmin }, async (req) => {
+    const before = promptSettingsForPage().enabled;
+    const r = savePromptSettings(req.body ?? {});
+    if (r.enabled !== before) live.promptsChanged();
+    logActivity({ actor: req.user!.email, action: "settings", target: "AI chatbot prompts", detail: `${r.enabled ? "on" : "off"}, unflagged kept ${r.keepDays} days` });
+    return promptSettingsForPage();
   });
 
   // ---- the Alerts page (counselor.ts): counselors and admins. Read-only, except marking an alert handled. ----

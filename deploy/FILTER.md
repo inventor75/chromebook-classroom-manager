@@ -83,6 +83,8 @@ recorded since the last check to an AI checker and turns any that score at or ab
 - **Before switching it on:** sending students' searches to an outside service usually needs your district's data
   privacy agreement with that company. Use **Try it** to see the scores for a few searches and set the cutoff.
 - Set the school's **time zone** there too: a Docker server runs in UTC unless TZ is set.
+- The same check can also look at what students send to AI chatbots, if the school turns that on (off by default; it
+  needs a student/parent disclosure first). See [AI-PROMPTS.md](AI-PROMPTS.md).
 
 ## Site lists
 

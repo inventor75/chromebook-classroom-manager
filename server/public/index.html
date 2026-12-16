@@ -528,7 +528,7 @@
               <h2>Safety alerts</h2>
               <div class="dashed setupcard"><span><b>Concerning content</b><br>Flag searches that match word lists (self-harm, violence and so on). Teachers only see a red mark; details stay here for admins.</span><button type="button" class="solid setupgo">Set up</button></div>
               <div class="setupbody">
-                <p class="muted">The extension checks what a student <b>searches for</b> (and, if you allow it, page titles) against the word lists below. Nothing is blocked. The teacher only sees a red mark on that student's tile. It never reads page text or what students type. Have a counselor review the lists.</p>
+                <p class="muted">The extension checks what a student <b>searches for</b> (and, if you allow it, page titles) against the word lists below. Nothing is blocked. The teacher only sees a red mark on that student's tile. It never reads page text or what students type, except messages sent to AI chatbots if you turn that on below. Have a counselor review the lists.</p>
                 <div class="row">
                   <label class="switch"><input type="checkbox" id="conon"> Check for concerning content</label>
                   <label class="switch"><input type="checkbox" id="contitles"> Also check page titles</label>
@@ -584,6 +584,24 @@
                   <div id="aitryout" class="muted"></div>
                   <h4>What was sent</h4>
                   <div class="scrollbox"><table class="list"><thead><tr><th>When</th><th>Searches</th><th>Sent</th><th>Flagged</th><th></th></tr></thead><tbody id="aibatches"></tbody></table></div>
+                </div>
+                <div class="part" id="conprompts">
+                  <h3 style="margin-top:0">AI chatbot prompts</h3>
+                  <p class="err"><b>Before you turn this on:</b> tell students and parents, for example in your acceptable use policy or student/parent
+                    technology agreement, that messages students send to AI chatbots on school Chromebooks are read and checked for safety.
+                    Check your district's and state's rules too. It is off until you turn it on.</p>
+                  <p class="muted">When it is on, the extension reads each message a student <b>sends</b> to an AI chatbot (when they press Enter or the send button)
+                    on the sites listed below. It does not log keystrokes, text they deleted, or the chatbot's answers. Each message is checked against the word lists above
+                    right away, and by the AI check of searches (when a checker is set, with the same cutoff and categories). A flagged message shows up on the
+                    <b>Alerts</b> page, which only admins and counselors can open. Teachers see nothing. Messages that aren't flagged can't be read by anyone and are
+                    deleted after the days set here. The student's extension pop-up says that messages to AI chatbots are checked. Needs extension <span id="prver">0.23.0</span>.</p>
+                  <div class="row">
+                    <label class="switch"><input type="checkbox" id="pron"> Check what students send to AI chatbots</label>
+                    <label>Delete messages that aren't flagged after <input id="prdays" type="number" min="1" max="30" style="width:4rem"> days</label>
+                  </div>
+                  <p class="muted small" id="prsites"></p>
+                  <p class="muted small" id="prcount"></p>
+                  <div class="savebar"><button id="prsave" class="primary">Save</button><span id="prmsg" class="muted"></span></div>
                 </div>
                 <div class="part">
                   <div class="row" style="margin:0"><h3 style="margin:0">Log</h3><span style="flex:1"></span><button id="conlog" type="button" class="small">Show the log</button></div>
@@ -926,7 +944,7 @@
     <div id="reqbody"></div>
   </aside>
   <div id="toasts" aria-live="polite"></div>
-  <script src="/app.js?v=41"></script>
+  <script src="/app.js?v=42"></script>
   <script src="/filters.js?v=5"></script>
 </body>
 </html>

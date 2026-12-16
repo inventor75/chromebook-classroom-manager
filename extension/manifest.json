@@ -96,6 +96,31 @@
       "match_about_blank": true,
       "match_origin_as_fallback": true,
       "world": "MAIN"
+    },
+    {
+      "matches": [
+        "https://*.chatgpt.com/*",
+        "https://*.chat.openai.com/*",
+        "https://*.claude.ai/*",
+        "https://*.gemini.google.com/*",
+        "https://*.aistudio.google.com/*",
+        "https://*.copilot.microsoft.com/*",
+        "https://*.perplexity.ai/*",
+        "https://*.character.ai/*",
+        "https://*.poe.com/*",
+        "https://*.chat.deepseek.com/*",
+        "https://*.grok.com/*",
+        "https://*.meta.ai/*",
+        "https://*.chat.mistral.ai/*",
+        "https://*.pi.ai/*",
+        "https://*.you.com/*",
+        "https://*.chat.qwen.ai/*",
+        "https://huggingface.co/chat*"
+      ],
+      "js": [
+        "aiprompts.js"
+      ],
+      "run_at": "document_start"
     }
   ]
 }
