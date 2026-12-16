@@ -440,7 +440,7 @@ p.subcopy { margin: 0 0 .5rem; }
 #modeopen.on { background: var(--accent); color: #fff; }
 
 /* Watch only (admins looking at a teacher's class): the controls that change Chromebooks are hidden. app.js updateWatchOnlyUi. */
-body.lookonly #live #scopebar, body.lookonly #live .groups, body.lookonly #live .popbox, body.lookonly #lockin,
+body.lookonly #live #scopebar, body.lookonly #live .groups .grp:not(:has(#historybtn)), body.lookonly #live .groups .btns > :not(#historybtn), body.lookonly #live .popbox, body.lookonly #lockin,
 body.lookonly #unlockin, body.lookonly #endclass, body.lookonly #groupsopen, body.lookonly #grid .pick, body.lookonly .b-mine,
 body.lookonly #zlock, body.lookonly #zmute, body.lookonly #zchaton, body.lookonly #zurlin, body.lookonly #zopenbtn,
 body.lookonly #zsoundrow, body.lookonly #zmsg, body.lookonly #zmsgbtn, body.lookonly #zclosetabs, body.lookonly #ztabs button,
