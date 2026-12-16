@@ -554,8 +554,20 @@
                     Every batch sent is listed below, word for word. Needs <b>Filters → Records → Record student searches</b> on.</p>
                   <p id="aisearchoff" class="err hidden">Record student searches is off (Filters → Records), so there is nothing to check.</p>
                   <div class="row"><label>Checker <select id="aiprov"></select></label>
-                    <label>API key <input id="aikey" type="password" autocomplete="off" placeholder="paste a key to set it" style="width:16rem"></label>
-                    <span id="aikeystate" class="muted"></span><button id="aikeyclear" type="button" class="quiet small hidden">Remove key</button></div>
+                    <span id="aikeyrow"><label>API key <input id="aikey" type="password" autocomplete="off" placeholder="paste a key to set it" style="width:16rem"></label>
+                    <span id="aikeystate" class="muted"></span><button id="aikeyclear" type="button" class="quiet small hidden">Remove key</button></span></div>
+                  <div id="ailocal" class="hidden">
+                    <p class="muted">A local AI runs on the school's own computer, so the search words never leave the school. It can run on this server
+                      (Ollama on the same machine, or the bundled <code>ollama</code> service: see deploy/LOCAL-AI.md), or on another computer on the school network.</p>
+                    <div class="row"><label><input type="radio" name="aiwhere" value="this-server"> On this server <span id="aithisurl" class="muted"></span></label>
+                      <label><input type="radio" name="aiwhere" value="other"> On another computer</label></div>
+                    <div class="row" id="aiotherrow"><label>Address <input id="aiurl" placeholder="http://10.0.0.5:11434" style="width:16rem"></label>
+                      <label>Kind <select id="aiapi"><option value="ollama">Ollama</option><option value="openai">OpenAI-style (LM Studio, llama.cpp, vLLM)</option></select></label>
+                      <label>Key (if it needs one) <input id="ailkey" type="password" autocomplete="off" placeholder="optional" style="width:10rem"></label>
+                      <span id="ailkeystate" class="muted"></span><button id="ailkeyclear" type="button" class="quiet small hidden">Remove key</button></div>
+                    <div class="row"><label>Model <input id="aimodel" list="aimodels" placeholder="qwen3:4b" style="width:12rem"></label><datalist id="aimodels"></datalist>
+                      <button id="aifind" type="button" class="small">Test connection</button><span id="aifindout" class="muted"></span></div>
+                  </div>
                   <div class="row"><label>Alert at a score of <input id="aithr" type="number" min="5" max="95" step="5" style="width:4.5rem">% or more</label>
                     <label>Check every <input id="aievery" type="number" min="5" max="60" style="width:4rem"> minutes</label></div>
                   <div class="row" id="aicats"></div>
@@ -892,7 +904,7 @@
     <div id="reqbody"></div>
   </aside>
   <div id="toasts" aria-live="polite"></div>
-  <script src="/app.js?v=38"></script>
+  <script src="/app.js?v=39"></script>
   <script src="/filters.js?v=5"></script>
 </body>
 </html>

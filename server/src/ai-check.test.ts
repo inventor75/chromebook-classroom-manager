@@ -138,3 +138,74 @@ test("try a search returns every category's score and is recorded", async () => 
   assert.equal(r.scores.length, 6);
   assert.equal(ai.listBatches()[0].kind, "try");
 });
+
+/** A fake local AI (Ollama /api/chat or OpenAI-style): "die" is self-harm, "bomb" is violence (as "weapons"). */
+function fakeLocal(seen: { url: string; auth?: string; body: any }[], style: "ollama" | "openai" = "ollama") {
+  return (async (url: string, init: any) => {
+    const body = JSON.parse(init.body);
+    seen.push({ url, auth: init.headers.Authorization, body });
+    const lines: string[] = body.messages[1].content.split("\n");
+    const results = lines.map((l, i) => ({ n: i + 1, concern: /die/.test(l) ? "self_harm" : /bomb/.test(l) ? "weapons" : "none", confidence: /die|bomb/.test(l) ? 0.8 : 0.05 }));
+    const content = (style === "openai" ? "<think>hmm</think>```json\n" : "") + JSON.stringify({ results }) + (style === "openai" ? "\n```" : "");
+    return new Response(JSON.stringify(style === "ollama" ? { message: { content } } : { choices: [{ message: { content } }] }));
+  }) as unknown as typeof fetch;
+}
+
+test("local AI on this server: words go to LOCAL_AI_URL's Ollama, nothing else; answers match back", async () => {
+  process.env.LOCAL_AI_URL = "http://ollama.test:11434/";
+  ai.saveAiSettings({ provider: "local", localModel: "qwen3:4b" });
+  const t = Date.now();
+  f.recordSearch("a@s.test", "google.com", "i want to die", t);
+  f.recordSearch("b@s.test", "google.com", "how to make a bomb", t);
+  f.recordSearch("c@s.test", "google.com", "volcano facts", t);
+  const seen: any[] = [];
+  const r = await ai.runAiCheck(fakeLocal(seen));
+  assert.equal(r.error, "");
+  assert.equal(r.flagged, 2);
+  assert.equal(seen[0].url, "http://ollama.test:11434/api/chat");
+  assert.equal(seen[0].auth, undefined, "no key unless one is set");
+  assert.equal(seen[0].body.model, "qwen3:4b");
+  assert.equal(seen[0].body.messages[1].content, "1. i want to die\n2. how to make a bomb\n3. volcano facts");
+  assert.ok(!JSON.stringify(seen).includes("s.test"));
+  const cats = (listConcerning() as any[]).map((a) => `${a.email} ${a.category} ${a.term}`).sort();
+  assert.deepEqual(cats, ["a@s.test Self-harm AI 80%", "b@s.test Violence or threats AI 80%"]);
+  delete process.env.LOCAL_AI_URL;
+});
+
+test("local AI on another computer: typed address, OpenAI-style, optional key; key never sent to the page", async () => {
+  const page = ai.saveAiSettings({ provider: "local", localWhere: "other", localUrl: "10.0.0.5:1234/v1/", localApi: "openai", localKey: "lk-secret-wxyz" });
+  assert.equal(page.localUrl, "http://10.0.0.5:1234");
+  assert.equal(page.localKeySet, true);
+  assert.ok(!JSON.stringify(page).includes("lk-secret"));
+  const seen: any[] = [];
+  const r = await ai.tryAiCheck("i could die", fakeLocal(seen, "openai"));
+  assert.equal(r.flagged, "Self-harm");
+  assert.equal(seen[0].url, "http://10.0.0.5:1234/v1/chat/completions");
+  assert.equal(seen[0].auth, "Bearer lk-secret-wxyz");
+});
+
+test("local AI: no address for another computer means nothing is sent; bad addresses are refused", async () => {
+  ai.saveAiSettings({ provider: "local", localWhere: "other", localUrl: "ftp://x" });
+  assert.equal(ai.aiSettings().localUrl, "");
+  f.recordSearch("a@s.test", "google.com", "i want to die", Date.now());
+  const seen: any[] = [];
+  assert.match((await ai.runAiCheck(fakeLocal(seen))).error, /address/);
+  assert.equal(seen.length, 0);
+});
+
+test("local AI answers are read loosely: missing entries are no alert, odd category names still match", () => {
+  const out = ai.parseLocalAnswer('{"results":[{"n":2,"concern":"Drugs","confidence":0.7},{"n":3,"concern":"self_harm|violence"}]}', 3);
+  assert.equal(out[0]["self-harm"], 0);
+  assert.equal(out[1].illicit, 0.7);
+  assert.equal(out[2]["self-harm"], 0.9, "no confidence given = 0.9");
+  assert.throws(() => ai.parseLocalAnswer("sorry, I can't help", 2), /JSON/);
+});
+
+test("a local AI that can't be reached is a failed batch, tried again later", async () => {
+  ai.saveAiSettings({ provider: "local", localWhere: "other", localUrl: "http://10.9.9.9:11434" });
+  f.recordSearch("a@s.test", "google.com", "i want to die", Date.now());
+  const down = (async () => { throw Object.assign(new Error("fetch failed"), { cause: { code: "ECONNREFUSED" } }); }) as unknown as typeof fetch;
+  const r = await ai.runAiCheck(down);
+  assert.match(r.error, /Couldn't reach the local AI at http:\/\/10\.9\.9\.9:11434: ECONNREFUSED/);
+  assert.equal((await ai.runAiCheck(fakeLocal([]))).flagged, 1);
+});

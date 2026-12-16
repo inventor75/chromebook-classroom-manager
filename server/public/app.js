@@ -2478,6 +2478,13 @@ async function loadAiCheck() {
   $("aikey").value = "";
   $("aikeystate").textContent = a.keyFromEnv ? `Key set on the server (…${a.keyEnds})` : a.keySet ? `Key set (…${a.keyEnds})` : "No key set";
   $("aikeyclear").classList.toggle("hidden", !a.keySet || a.keyFromEnv);
+  document.querySelectorAll('input[name="aiwhere"]').forEach((r) => { r.checked = r.value === a.localWhere; });
+  $("aithisurl").textContent = `(${a.thisServerUrl})`;
+  $("aiurl").value = a.localUrl; $("aiapi").value = a.localApi; $("aimodel").value = a.localModel; $("ailkey").value = "";
+  $("ailkeystate").textContent = a.localKeySet ? `Key set (…${a.localKeyEnds})` : "";
+  $("ailkeyclear").classList.toggle("hidden", !a.localKeySet);
+  $("aifindout").textContent = "";
+  aiShowFields();
   $("aithr").value = Math.round(a.threshold * 100);
   $("aievery").value = a.everyMinutes;
   $("aistart").value = a.start; $("aiend").value = a.end; $("aitz").value = a.timeZone === "UTC" ? Intl.DateTimeFormat().resolvedOptions().timeZone : a.timeZone; // a Docker server says UTC
@@ -2499,7 +2506,33 @@ async function loadAiBatches() {
       el("td", { className: "actions" }, show)), text];
   }) : [el("tr", {}, el("td", { colSpan: 5 }, "Nothing has been sent yet."))]));
 }
+const aiWhere = () => document.querySelector('input[name="aiwhere"]:checked')?.value || "this-server";
+function aiShowFields() {
+  const local = $("aiprov").value === "local";
+  $("ailocal").classList.toggle("hidden", !local);
+  $("aikeyrow").classList.toggle("hidden", $("aiprov").value !== "openai-moderation");
+  $("aiotherrow").classList.toggle("hidden", aiWhere() !== "other");
+  // "This server" is Ollama (LOCAL_AI_URL); another computer can be either kind.
+  if (aiWhere() !== "other") $("aiapi").value = "ollama";
+}
+$("aiprov").onchange = aiShowFields;
+document.querySelectorAll('input[name="aiwhere"]').forEach((r) => { r.onchange = aiShowFields; });
+const aiLocalBody = () => ({ localWhere: aiWhere(), localUrl: $("aiurl").value.trim(), localApi: $("aiapi").value, localModel: $("aimodel").value.trim() || "qwen3:4b", localKey: $("ailkey").value });
+$("aifind").onclick = async () => {
+  $("aifindout").textContent = "Checking…";
+  try {
+    const r = await api("POST", "/api/settings/concerning/ai/local-models", aiLocalBody());
+    $("aimodels").replaceChildren(...r.models.map((m) => el("option", { value: m })));
+    const want = $("aimodel").value.trim();
+    $("aifindout").replaceChildren(el("span", {}, `Connected to ${r.url}: ${r.models.length} model${r.models.length === 1 ? "" : "s"} (${r.models.join(", ") || "none yet"}). `),
+      want && !r.models.includes(want) && !r.models.includes(`${want}:latest`) ? el("b", { className: "err" }, `${want} isn't on it yet.`) : "");
+  } catch (err) { $("aifindout").replaceChildren(el("span", { className: "err" }, err.message || String(err))); }
+};
+$("ailkeyclear").onclick = async () => {
+  try { await api("PUT", "/api/settings/concerning/ai", { clearLocalKey: true }); await loadAiCheck(); } catch (err) { failed("aimsg", err); }
+};
 const aiBody = () => ({
+  ...aiLocalBody(),
   provider: $("aiprov").value, key: $("aikey").value, threshold: (Number($("aithr").value) || 50) / 100, everyMinutes: Number($("aievery").value) || 15,
   categories: [...$("aicats").querySelectorAll("input:checked")].map((x) => x.value),
   days: [...$("aidays").querySelectorAll("input:checked")].map((x) => Number(x.value)),

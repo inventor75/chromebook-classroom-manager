@@ -23,6 +23,29 @@ services:
     environment:
       PORT: "3000"              # inside the container; change the published port with PORT in .env instead
       DATA_DIR: /data
+      # Local AI for the safety-alert search check (deploy/LOCAL-AI.md). "On this server" uses this address:
+      # the machine running Docker by default, or http://ollama:11434 with the bundled ollama service below.
+      LOCAL_AI_URL: ${LOCAL_AI_URL:-http://host.docker.internal:11434}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"   # lets the app reach an Ollama installed on this machine
+
+  # ---- Optional local AI for the search check (deploy/LOCAL-AI.md) ----
+  #   docker compose --profile local-ai up -d   (and set LOCAL_AI_URL=http://ollama:11434 in .env)
+  #   docker compose exec ollama ollama pull qwen3:4b
+  # Its models live in ./data/ollama. For an NVIDIA card, uncomment the deploy block (needs the NVIDIA Container Toolkit).
+  ollama:
+    profiles: ["local-ai"]
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    volumes:
+      - ./data/ollama:/root/.ollama
+    # deploy:
+    #   resources:
+    #     reservations:
+    #       devices:
+    #         - driver: nvidia
+    #           count: all
+    #           capabilities: [gpu]
 
   # ---- Optional HTTPS, pick ONE (Chromebooks and Google sign-in need https) ----
 
