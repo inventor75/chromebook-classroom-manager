@@ -605,4 +605,14 @@ CREATE INDEX idx_online_hits_hits ON online_hits (hits DESC);
 `);
     },
   },
+  {
+    version: 20,
+    name: "Watch only for admins",
+    // index.ts: an admin's live view starts in "watch only" (look, but change nothing on students' Chromebooks and
+    // take no unblock requests or messages). 1 = on (the default), 0 = the admin turned on "Take control".
+    // Only read for admin accounts; teachers always control their own classes.
+    up: (db) => {
+      db.exec("ALTER TABLE users ADD COLUMN watch_only INTEGER NOT NULL DEFAULT 1;");
+    },
+  },
 ];

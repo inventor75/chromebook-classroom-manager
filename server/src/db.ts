@@ -127,3 +127,13 @@ export function visibleStudentEmails(user: User): Set<string> | "all" {
     .all(user.email) as { e: string }[];
   return new Set(rows.map((r) => r.e));
 }
+
+/** Watch only (admins): their live view can look but changes nothing on Chromebooks (users.watch_only, see index.ts). */
+export function watchOnlyFor(user: User): boolean {
+  if (user.role !== "admin") return false;
+  const r = db.prepare("SELECT watch_only AS w FROM users WHERE email = ?").get(user.email) as { w: number } | undefined;
+  return r ? r.w !== 0 : true;
+}
+export function setWatchOnly(email: string, on: boolean) {
+  db.prepare("UPDATE users SET watch_only = ? WHERE email = ?").run(on ? 1 : 0, email);
+}

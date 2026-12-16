@@ -206,6 +206,7 @@ function connectWs() {
     else if (m.type === "unblockAnswered") onAnswered(m);
     else if (m.type === "unblockForwarded") { forwardAsks.delete(m.id); renderRequests(); }
     else if (m.type === "claims") onClaims(m);
+    else if (m.type === "watchOnly") { watchOnly = m.on; canWatchOnly = m.can; updateWatchOnlyUi(); }
     else if (m.type === "lockedIn") onLockedIn(m);
     else if (m.type === "ended") { if (watching && watching.id === m.classId) stopWatching(); }
     else if (m.type === "error") { $("livestatus").textContent = ""; showErr(new Error(m.error)); }
@@ -867,7 +868,8 @@ const classTitle = (c) => (c.period ? `${c.name} · Period ${c.period}` : c.name
 // starts screen pictures from its students' Chromebooks), and loads modes, alerts and the stricter-filter marks.
 function watchClass(c) {
   restricted = new Set();
-  watching = { id: c.id, name: c.name, period: c.period, students: c.students, devices: c.devices || [], groups: c.groups || [] }; updateChatButtons();
+  watching = { id: c.id, name: c.name, period: c.period, owner: c.owner_email, students: c.students, devices: c.devices || [], groups: c.groups || [] }; updateChatButtons();
+  updateWatchOnlyUi();
   claims = { classId: null, mine: new Set(), free: 0, elsewhere: new Map() };
   frames.clear(); lastFrameAt.clear(); shotAt.clear(); selected.clear(); alerts = []; alertsClearedAt = 0; renderAlerts();
   tileCache = new Map(); clusterCache = new Map(); placed = ""; $("grid").replaceChildren(); $("grid").classList.remove("grouped"); $("bars").replaceChildren();
@@ -899,9 +901,30 @@ async function loadRestricted(classId) {
     for (const t of tiles) { const b = t.querySelector(".b-strict"); if (b) b.hidden = !restricted.has(t.dataset.email); }
   } catch { /* not important enough to show an error */ }
 }
+// ---------- Watch only (admins) ----------
+// An admin's live view of a class they don't own starts in watch only: screens, tabs and page history can be seen,
+// but nothing on the Chromebooks can be changed, and the class's unblock requests and messages stay with its teacher.
+// The server enforces it (index.ts, lookingOnly); here we only hide the controls. "Take control" turns it off (kept on
+// the account), "Watch only" turns it back on.
+let watchOnly = false, canWatchOnly = false;
+function updateWatchOnlyUi() {
+  const looking = !!watching && watchOnly && watching.owner !== me?.email;
+  document.body.classList.toggle("lookonly", looking);
+  $("wotag").classList.toggle("hidden", !looking);
+  $("wotake").classList.toggle("hidden", !looking);
+  $("woback").classList.toggle("hidden", !(watching && canWatchOnly && !watchOnly && watching.owner !== me?.email));
+  if (looking) closeZoomControls();
+}
+// Hides the open pop-up boxes (Mode, Message, Timer...) when watch only comes on.
+function closeZoomControls() { for (const b of boxes) $(b).classList.add("hidden"); $("groupbox").classList.add("hidden"); }
+$("wotake").onclick = () => {
+  if (confirm("Take control of this class? You'll be able to lock screens, start modes and message students in teachers' classes, and you'll get a class's unblock requests when its teacher isn't signed in. Watch only stays off until you turn it back on.")) wsSend({ type: "watchOnly", on: false });
+};
+$("woback").onclick = () => wsSend({ type: "watchOnly", on: true });
+
 // Leaves the live view: tells the server to stop screen pictures ({type:"watch", classId: null}).
 function stopWatching() {
-  watching = null; closeZoom(false); selected.clear();
+  watching = null; closeZoom(false); selected.clear(); updateWatchOnlyUi();
   wsSend({ type: "watch", classId: null });
   $("live").classList.add("hidden");
   if (view === "classes") $("classessec").classList.remove("hidden");
@@ -2620,10 +2643,10 @@ $("bknow").onclick = async () => {
 const ACT_KINDS = {
   class: "lock,unlock,mute,unmute,rules,rules-off,ruleset-save,ruleset-delete,ruleset-share,open-url,announce,close-tabs,focus-tab,end-class,lock-in,lock-in-release,screenshot",
   blocked: "blocked-site",
-  admin: "class-create,class-edit,class-delete,join-code,joined,device-remove,device-rename,user-create,user-remove,user-role,user-password,user-google,settings,screenshot-view,screenshot-delete",
+  admin: "class-create,class-edit,class-delete,join-code,joined,device-remove,device-rename,user-create,user-remove,user-role,user-password,user-google,settings,screenshot-view,screenshot-delete,watch-only",
 };
 const ACT_WORDS = {
-  lock: "Locked screens", unlock: "Unlocked screens", rules: "Started a mode", "rules-off": "Stopped a mode", mute: "Muted audio", unmute: "Unmuted audio", "ruleset-save": "Saved a mode", "ruleset-delete": "Deleted a mode", "ruleset-share": "Shared a mode", "class-share": "Sent a class to a sub", "focus-tab": "Sent back to a tab",
+  lock: "Locked screens", unlock: "Unlocked screens", rules: "Started a mode", "rules-off": "Stopped a mode", mute: "Muted audio", unmute: "Unmuted audio", "ruleset-save": "Saved a mode", "ruleset-delete": "Deleted a mode", "ruleset-share": "Shared a mode", "class-share": "Sent a class to a sub", "focus-tab": "Sent back to a tab", "watch-only": "Switched watch only",
   "open-url": "Opened a page", announce: "Sent a message", sound: "Played a sound", timer: "Started a timer", "close-tabs": "Closed tabs", "end-class": "Ended class", "lock-in": "Locked in Chromebooks", "lock-in-release": "Let go of Chromebooks",
   "blocked-site": "Tried a blocked site", "unblock-allow": "Allowed a requested site", "unblock-deny": "Declined a requested site", "unblock-forward": "Sent a requested site to the admins", "class-create": "Created a class", "class-edit": "Changed a class", "class-groups": "Changed groups",
   "class-delete": "Deleted a class", "join-code": "Put up a join code", joined: "Joined with a code",

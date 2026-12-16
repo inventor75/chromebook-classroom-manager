@@ -144,6 +144,9 @@ the button, and the server refuses them too.
   dashboard. The teacher can say **yes for this student**, **yes for the whole class**, or **no**. A yes opens the site
   until the class ends, even when the school filter blocks it. After a yes for a site the school filter blocks, the
   teacher is asked whether to pass it on to the admins so it can be unblocked for the whole school.
+  The pop-up goes to the class's own teacher only. Admins look at teachers' classes in **watch only** (the default):
+  they can see screens but change nothing and get no requests or messages. An admin who clicks **Take control** gets
+  a class's requests only while that class is open in their live view and its teacher isn't signed in.
 - **Out of class**, the request goes straight to **Filters → Unblock requests**. A request that the teacher hasn't
   answered by the end of class goes there too, if the school filter blocks the site.
 - In the queue, an admin or filter admin handles one request at a time. **Allow for the whole school** adds the site

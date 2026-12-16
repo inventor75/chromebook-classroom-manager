@@ -82,6 +82,8 @@ import {
   normEmail,
   visibleStudentEmails,
   watchableStudents,
+  watchOnlyFor,
+  setWatchOnly,
   type User,
 } from "./db.js";
 import { registerRoutes } from "./routes.js";
@@ -241,6 +243,25 @@ interface TeacherConn {
   watchClassId: number | null;
   watching: Set<string>; // student emails in the class being watched
   focus: string | null; // student currently zoomed in on
+  /**
+   * Watch only (admins, on by default; users.watch_only): in a class the admin doesn't own, this dashboard can look
+   * (screens, tabs, page history, screenshots) but changes nothing on students' Chromebooks, doesn't start or keep a
+   * class session going, and never receives that class's unblock requests or student messages. The admin's own
+   * classes work as usual. "Take control" on the live view turns it off. See lookingOnly().
+   */
+  watchOnly: boolean;
+}
+
+/** Commands a watch-only dashboard may not send (everything that changes a student's Chromebook or answers them). */
+const CHANGES_STUDENTS = new Set([
+  "lock", "rules", "openUrl", "announce", "chat", "chatControl", "timer", "sound", "closeTabs", "focusTab", "mute",
+  "unlockAskClear", "unblockAnswer", "unblockForward", "lockIn", "lockInRelease", "endClass",
+]);
+/** Is this dashboard only looking at this class (watch only, and the class isn't the admin's own)? */
+function lookingOnly(t: TeacherConn, cid: number | null): boolean {
+  if (!t.watchOnly) return false;
+  if (cid === null || !Number.isFinite(cid)) return true;
+  return classOwner(cid) !== t.user.email;
 }
 
 // The two live registries. Note: `students` is keyed by deviceId (one entry per Chromebook profile), so the same
@@ -683,7 +704,7 @@ setInterval(() => pruneFrames(), 10 * 60_000).unref();
 // Once a minute: end class sessions nobody is watching any more (history.ts), move unanswered unblock requests on
 // to the admins when their class has ended, drop old chats and finished timers.
 setInterval(() => {
-  const watched = [...teachers.values()].flatMap((t) => (t.watchClassId === null ? [] : [t.watchClassId]));
+  const watched = [...teachers.values()].flatMap((t) => (t.watchClassId === null || lookingOnly(t, t.watchClassId) ? [] : [t.watchClassId]));
   const ended = pruneSessions(watched);
   if (ended.length) recomputeHistory();
   if (pruneClaims()) onClaimsChange(); // a class that went idle lets go of its locked-in Chromebooks
@@ -736,7 +757,7 @@ function onStudentChat(s: Student, m: any) {
  */
 function chatPlan(s: Student, off = chatOff(), replies = replyAllowances()) {
   const mine = classIdsFor(s);
-  const watchers = chatRecipients([...teachers].filter(([, t]) => t.watching.has(s.email) && t.watchClassId !== null));
+  const watchers = chatRecipients([...teachers].filter(([, t]) => t.watching.has(s.email) && t.watchClassId !== null && !lookingOnly(t, t.watchClassId)));
   let classes: number[] = [...new Set(watchers.map(([, t]) => t.watchClassId as number))];
   if (!classes.length && mine.length) {
     const last = lastChatClass(s.email);
@@ -916,6 +937,20 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
   } catch {
     return;
   }
+  if (m.type === "watchOnly") {
+    // An admin switches watch only on or off ({type:"watchOnly", on}). Remembered on their account.
+    if (t.user.role !== "admin") return;
+    const on = m.on !== false;
+    setWatchOnly(t.user.email, on);
+    for (const [ts, tt] of teachers) if (tt.user.email === t.user.email) { tt.watchOnly = on; send(ts, { type: "watchOnly", on, can: true }); }
+    logActivity({ actor: t.user.email, action: "watch-only", detail: on ? "watch only on" : "took control" });
+    if (!on && t.watchClassId !== null) openSession(t.watchClassId);
+    sendUnblockQueues();
+    pushChatStates();
+    return;
+  }
+  if (CHANGES_STUDENTS.has(m.type) && !m.type.startsWith("unblock") && lookingOnly(t, m.classId !== undefined && m.classId !== null ? Number(m.classId) : t.watchClassId))
+    return send(socket, { type: "error", error: "Watch only is on: you can look but not change anything. Click “Take control” to act on this class." });
   if (m.type === "watch") {
     if (m.classId === null || m.classId === undefined) {
       t.watchClassId = null;
@@ -933,9 +968,10 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
       sendChatOff(socket, t);
       sendTimerStates();
       sendRulesState([socket, t]); // its groups' modes
-      openSession(t.watchClassId);
+      if (!lookingOnly(t, t.watchClassId)) openSession(t.watchClassId); // an admin only looking doesn't put the class "in session"
       sendClaims(socket, t); // which of its Chromebooks are locked in here or into another class
     }
+    if (t.user.role === "admin") sendUnblockQueues([socket, t]); // an admin in control covers the class they have open
     recomputeMonitoring();
   } else if (m.type === "focus") {
     t.focus = typeof m.email === "string" && t.watching.has(normEmail(m.email)) ? normEmail(m.email) : null;
@@ -1142,6 +1178,7 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
   } else if (m.type === "unblockForward") {
     const r = unblock.getRequest(Number(m.id));
     if (!r || r.classId === null || watchableStudents(t.user, r.classId) === null) return send(socket, { type: "error", error: "no access to that request" });
+    if (r.status === "teacher" && !requestClassesFor(t, [r.classId]).length) return send(socket, { type: "error", error: "The class's teacher answers this request." });
     try {
       unblock.forwardToAdmins(r.id, t.user.name ?? t.user.email, m.note);
     } catch (e) {
@@ -1448,11 +1485,29 @@ function recomputeApprovals() {
   for (const s of students.values()) sendApproved(s);
 }
 
-/** Each teacher's dashboard gets the requests waiting on classes it can see. */
+/**
+ * Each dashboard gets the requests waiting on the classes it answers for. Teacher first, like student messages:
+ * a class's requests go to its own teacher's dashboards (open on any page). Only when that teacher has no dashboard
+ * open do they go to an admin who has that class open in the live view and isn't in watch only. A watch-only
+ * admin gets requests only for their own classes.
+ */
+function requestClassesFor(t: TeacherConn, running: number[]): number[] {
+  return running.filter((cid) => {
+    const owner = classOwner(cid);
+    if (owner === null) return false;
+    if (owner === t.user.email) return true;
+    if (t.watchOnly || t.user.role !== "admin" || t.watchClassId !== cid) return false;
+    return ![...teachers.values()].some((o) => o.user.email === owner && !o.watchOnly);
+  });
+}
+function classOwner(cid: number): string | null {
+  const r = db.prepare("SELECT owner_email AS o FROM classes WHERE id = ?").get(cid) as { o: string } | undefined;
+  return r ? r.o : null;
+}
 function sendUnblockQueues(only?: [WebSocket, TeacherConn]) {
   const running = [...new Set([...runningSessions(), ...rules.keys()])];
   for (const [socket, t] of only ? [only] : teachers) {
-    const mine = running.filter((cid) => watchableStudents(t.user, cid) !== null);
+    const mine = requestClassesFor(t, running);
     const requests = unblock.teacherQueue(mine).map((r) => ({ ...r, modeBlocks: r.blockedBy === "class" ? modeBlocks(r.email, r.classId, r.url) : false }));
     send(socket, { type: "unblockRequests", requests });
   }
@@ -1545,6 +1600,7 @@ function onUnblockRequest(s: Student, m: any) {
 function onUnblockAnswer(socket: WebSocket, t: TeacherConn, m: any) {
   const r = unblock.getRequest(Number(m.id));
   if (!r || r.classId === null || watchableStudents(t.user, r.classId) === null) return send(socket, { type: "error", error: "no access to that request" });
+  if (!requestClassesFor(t, [r.classId]).length) return send(socket, { type: "error", error: "The class's teacher answers this request." });
   const ans = m.answer === "student" || m.answer === "class" || m.answer === "no" ? m.answer : null;
   if (!ans) return;
   let done: unblock.UnblockRequest;
@@ -2078,15 +2134,17 @@ app.get("/ws/teacher", { websocket: true }, (socket, req) => {
     socket.close(4403, "filter admins have no live view"); // their account only reaches the Filters page
     return;
   }
-  const t: TeacherConn = { user, token: token!, watchClassId: null, watching: new Set(), focus: null };
+  const t: TeacherConn = { user, token: token!, watchClassId: null, watching: new Set(), focus: null, watchOnly: watchOnlyFor(user) };
   teachers.set(socket, t);
+  send(socket, { type: "watchOnly", on: t.watchOnly, can: user.role === "admin" });
   sendPresence(socket, t);
   sendLocks([socket, t]);
   sendRulesState([socket, t]);
-  sendUnblockQueues([socket, t]);
+  sendUnblockQueues(); // everyone: a teacher signing in takes their class's requests back from an admin covering it
   socket.on("message", (data) => handleTeacherMessage(socket, t, data.toString()));
   socket.on("close", () => {
     teachers.delete(socket);
+    sendUnblockQueues(); // and signing out hands them to an admin who has the class open, if any
     recomputeMonitoring(); // teacher left: stop capturing immediately
   });
 });
