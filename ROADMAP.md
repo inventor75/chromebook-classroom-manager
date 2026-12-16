@@ -200,10 +200,11 @@ alongside it, so filtering starts OFF and an admin switches it on.
 - [ ] Policy labels as an OU source (for schools without directory sync).
 - [ ] A school default packed into the extension, for a Chromebook that has never reached the server.
 - [ ] Keyword blocks; time windows (school hours vs after hours); off-campus rules for schools that send Chromebooks home.
-- [ ] Close the gap on the first visit to a site on an online list (it can show for a moment before the Chromebook
+- [x] Close the gap on the first visit to a site on an online list (it can show for a moment before the Chromebook
       hears back): a shared answer cache, or the most-visited sites of each list sent with the policy.
-- [ ] Before a big online list is switched on, check the server has the disk space (about 150 MB per million sites)
+- [x] Before a big online list is switched on, check the server has the disk space (about 150 MB per million sites)
       and warn on the Online lists page if it doesn't.
+- [x] Recommended starting setup on the Filters Overview (only adds blocks), and a "Last 24 hours" summary card.
 - [ ] A page listing who holds the admin and filter-admin roles, since they can read the records (searches, visits).
 - [ ] Safety alerts: flag everyday words in an imported list (e.g. "ice" in drug slang) for a counselor to trim
       before the list goes live.

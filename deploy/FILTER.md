@@ -40,6 +40,17 @@ Teachers see a **Stricter filter** mark on students under a Stricter group or ex
 
 Older extensions ignore the filter; the Overview lists Chromebooks not running the current rules.
 
+## Getting started
+
+The Overview has a **Recommended starting setup** button. It shows what it would change first, then: switches on
+the UT1 and HaGeZi adult, gambling, malware and bypass lists; makes the school default block adult, gambling and
+malware sites with SafeSearch, YouTube Moderate, IP-address and data: blocks, closing incognito tabs and switching off
+VPN extensions; and puts the bypass lists in Always blocked. It only adds: nothing is removed or loosened, games and
+social media are left to you, and filtering stays off until you switch it on.
+
+The Overview's **Last 24 hours** card shows blocked tries (and the 24 hours before), the most blocked sites, bypass
+attempts and waiting unblock requests, which helps when comparing with another filter during a test.
+
 ## Google Admin settings you still need
 
 An extension can't close every gap on its own. The Overview of the Filters page has the checklist: turn off incognito
@@ -103,7 +114,10 @@ and only answers "is this site blocked?" for its Chromebooks. The Filters page s
 **How Chromebooks use them.** The lists are far too big for Chrome's rule limits (UT1's adult list alone has about 4.6
 million sites), so they stay on the server. The first time a student opens a site, the extension asks the server and
 remembers a "blocked" answer as a Chrome rule of the right strength, which keeps working offline. The very first visit
-to a listed site can show for a moment before the tab moves to the block page. Learned answers start over when the
+to a listed site can show for a moment before the tab moves to the block page. To close that gap for everyone else,
+the server remembers each site a Chromebook found on a list (the site only, never the student) and sends the 1,000
+most-hit ones to every Chromebook ahead of time, within about a minute. So one student's first visit protects the
+whole school, and the common sites are blocked straight away. Learned answers start over when the
 student's policy changes or a list is refreshed.
 
 **Server size.** Storage is about 150 MB per million sites (UT1 adult: about 4.6 million sites, about 700 MB of disk and about 1.2 GB of memory while it

@@ -18,6 +18,7 @@
 //   v15 extension_reports (extversions.ts)         v16 classes.copied_from (routes.ts, class sent to a sub)
 //   v17 class_groups (groups.ts, groups of students inside a class)
 //   v18 concerning_ai_batches (ai-check.ts, what the AI check of student searches sent and got back)
+//   v19 online_hits (online-lists.ts, sites on online lists that Chromebooks ran into, shared with every Chromebook)
 //
 // Note on comments inside old migrations: they describe the database as it was when that migration shipped. For
 // example v2 says a local username never contains "@"; today local accounts use an email address as the username
@@ -584,6 +585,23 @@ CREATE TABLE concerning_ai_batches (
   error     TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX idx_ai_batches_at ON concerning_ai_batches (at);
+`);
+    },
+  },
+  {
+    version: 19,
+    name: "Shared answers for online block lists",
+    // online-lists.ts: each site a Chromebook was told is on an online list (domain only, no student), how often, and
+    // when last. The most-hit ones are sent to every Chromebook ahead of time, so they're blocked on the first visit.
+    up: (db) => {
+      db.exec(`
+CREATE TABLE online_hits (
+  domain   TEXT PRIMARY KEY,
+  list_id  INTEGER NOT NULL,
+  hits     INTEGER NOT NULL DEFAULT 1,
+  last_at  INTEGER NOT NULL
+);
+CREATE INDEX idx_online_hits_hits ON online_hits (hits DESC);
 `);
     },
   },

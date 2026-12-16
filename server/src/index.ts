@@ -86,7 +86,7 @@ import {
 } from "./db.js";
 import { registerRoutes } from "./routes.js";
 import { registerFilterRoutes } from "./filter-routes.js";
-import { startOnlineListScheduler } from "./online-lists.js";
+import { PRELOAD_MAX, pruneHits, recordHit, startOnlineListScheduler, topHits } from "./online-lists.js";
 import * as unblock from "./unblock.js";
 import { checkHost, compileFor, entryCovers, logFilterEvent, pruneFilterEvents, recordSearch, recordVisit, EVENT_KINDS, type EventKind } from "./filtering.js";
 import { startDirectoryScheduler } from "./directory.js";
@@ -177,6 +177,8 @@ interface Student {
   filterSeen: Map<string, number>; // "kind|host" -> last time it was logged (stops repeats)
   filterPolicy?: ReturnType<typeof compileFor>; // the compiled policy last sent (answers online-list checks)
   checkTimes: number[]; // recent online-list checks, to cap them per minute
+  preloadV: string; // the policy version the shared answers in preloadSent belong to
+  preloadSent: Set<string>; // shared online-list answers already sent for preloadV (sendPreload)
   requestTimes: number[]; // recent unblock requests, to cap them
   approvedKey: string; // the sites a teacher opened for this student, as last sent
   visitTimes: number[]; // recent visit reports, to cap them per minute
@@ -1314,9 +1316,52 @@ function sendFilter(s: Student, cache?: Map<string, ReturnType<typeof compileFor
   }
   s.filterPolicy = p;
   const key = p ? p.v : "off";
-  if (key === s.filterKey) return;
-  s.filterKey = key;
-  send(s.socket, p ? { type: "filter", ...p } : { type: "filter", off: true });
+  if (key !== s.filterKey) {
+    s.filterKey = key;
+    send(s.socket, p ? { type: "filter", ...p } : { type: "filter", off: true });
+  }
+  sendPreload(s);
+}
+
+/**
+ * Shared online-list answers (online-lists.ts, topHits): sites that some Chromebook found on a list, sent ahead of time
+ * as {type:"checked"} answers so this Chromebook blocks them on the first visit, with no flash. Only once the
+ * extension says it runs this policy (filterV), since it ignores answers for any other version; each answer is sent
+ * once per policy version, 20 per message (what extensions 0.14.0 and later accept). Runs every minute through
+ * recomputeFilters, so a site one student hits reaches every Chromebook within about a minute.
+ */
+const preloadCache = new Map<string, { at: number; results: { host: string; tier: string; domain: string; list: number }[] }>();
+let hitsCache: { at: number; domains: string[] } = { at: 0, domains: [] };
+function preloadFor(p: NonNullable<ReturnType<typeof compileFor>>) {
+  const now = Date.now();
+  if (now - hitsCache.at > 50_000) {
+    hitsCache = { at: now, domains: topHits(PRELOAD_MAX) };
+    preloadCache.clear();
+  }
+  let c = preloadCache.get(p.v);
+  if (!c) {
+    const sh = serverHostName();
+    const results: { host: string; tier: string; domain: string; list: number }[] = [];
+    for (const d of hitsCache.domains) {
+      const v = checkHost(p, d, sh);
+      if (v) results.push({ host: d, tier: v.tier, domain: v.domain, list: v.list });
+    }
+    preloadCache.set(p.v, (c = { at: now, results }));
+  }
+  return c.results;
+}
+function sendPreload(s: Student) {
+  const p = s.filterPolicy;
+  if (!p || !p.online || !(p.online.block.length + p.online.hard.length + p.online.always.length) || s.filterV !== p.v) return;
+  if (s.preloadV !== p.v) (s.preloadV = p.v), (s.preloadSent = new Set());
+  let fresh: ReturnType<typeof preloadFor>;
+  try {
+    fresh = preloadFor(p).filter((r) => !s.preloadSent.has(r.host));
+  } catch (e) {
+    return app.log.error(e, "building shared online-list answers failed");
+  }
+  for (let i = 0; i < fresh.length; i += 20) send(s.socket, { type: "checked", v: p.v, results: fresh.slice(i, i + 20) });
+  for (const r of fresh) s.preloadSent.add(r.host);
 }
 /** Re-check every connected Chromebook (after a change on the Filters page, and every minute for end dates and OU moves). */
 function recomputeFilters() {
@@ -1356,6 +1401,7 @@ function onCheck(s: Student, m: any) {
   const results = hosts.map((host) => {
     try {
       const v = checkHost(p, host, sh);
+      if (v) recordHit(v.domain, v.list, now); // shared with every Chromebook (sendPreload)
       return v ? { host, tier: v.tier, domain: v.domain, list: v.list } : { host, tier: null };
     } catch (e) {
       app.log.error(e, "online list check failed");
@@ -1364,7 +1410,7 @@ function onCheck(s: Student, m: any) {
   });
   send(s.socket, { type: "checked", v: p.v, results });
 }
-setInterval(() => { try { pruneFilterEvents(); unblock.pruneRequests(); } catch { /* not important */ } }, 6 * 3600_000).unref();
+setInterval(() => { try { pruneFilterEvents(); unblock.pruneRequests(); pruneHits(); } catch { /* not important */ } }, 6 * 3600_000).unref();
 
 // ---------- Unblock requests (see unblock.ts for the stored side, deploy/FILTER.md for the user-facing rules) ----------
 // Flow: block page (extension/blocked.js + unblock.js) -> {type:"unblockRequest"} -> onUnblockRequest. In class, the
@@ -1842,6 +1888,8 @@ app.get("/ws/student", { websocket: true }, (socket, req) => {
     lowBattery: false,
     filterKey: "?",
     filterV: "",
+    preloadV: "",
+    preloadSent: new Set(),
     incognitoAccess: null,
     filterEventTimes: [],
     filterSeen: new Map(),
@@ -1882,7 +1930,7 @@ app.get("/ws/student", { websocket: true }, (socket, req) => {
     if (m.type === "filterApplied") {
       student.filterV = String(m.v ?? "").slice(0, 20);
       if (typeof m.incognitoAccess === "boolean") student.incognitoAccess = m.incognitoAccess;
-      return;
+      return sendPreload(student); // now that it runs this policy, it can take the shared answers
     }
     if (m.type === "filterEvent") return onFilterEvent(student, m);
     if (m.type === "check") return onCheck(student, m);
