@@ -105,6 +105,7 @@ import { normSites } from "./rulesets.js";
 import { checkDeviceKey, deviceKeysOn, enrollDevice, enrollmentOpen, looksLikeDeviceKey, verifyGoogleToken, verifyMode } from "./security.js";
 import { endSession, pruneSessions, readHistory, recordNav, runningSessions, sessionRunning, touchSession } from "./history.js";
 import { pruneBatches, startAiScheduler } from "./ai-check.js";
+import { claim, claimedBy, claimOf, freeFor, pruneClaims, release } from "./claims.js";
 import { concerningSettings, logConcerning, pruneConcerning, rulesForExtension, startSourceScheduler } from "./concerning.js";
 import { describeStudents, logActivity, startActivityPruning } from "./activity.js";
 import { pruneScreenshots, saveScreenshot } from "./screenshots.js";
@@ -299,7 +300,15 @@ const send = (socket: WebSocket, msg: unknown) => {
 function visibilityFor(user: User) {
   const emails = visibleStudentEmails(user);
   const devices = deviceIdsVisibleTo(user);
-  return (s: Student) => emails === "all" || emails.has(s.email) || (!!s.hw && devices !== "all" && devices.has(s.hw));
+  // A shared Chromebook locked into another teacher's class (claims.ts) stops counting for this teacher.
+  const heldOk = new Map<number, boolean>();
+  const notHeldAway = (hw: string) => {
+    const c = claimOf(hw);
+    if (!c) return true;
+    if (!heldOk.has(c.classId)) heldOk.set(c.classId, watchableStudents(user, c.classId) !== null);
+    return heldOk.get(c.classId)!;
+  };
+  return (s: Student) => emails === "all" || emails.has(s.email) || (!!s.hw && devices !== "all" && devices.has(s.hw) && notHeldAway(s.hw));
 }
 
 /** Online students this teacher is allowed to see. `hw` lets the dashboard show which Chromebook they're on. */
@@ -320,7 +329,7 @@ function classMembers(user: User, classId: number): string[] | null {
   const devices = classDeviceIds(classId);
   if (!devices.size) return list;
   const out = new Set(list);
-  for (const s of students.values()) if (s.hw && devices.has(s.hw)) out.add(s.email);
+  for (const s of students.values()) if (s.hw && devices.has(s.hw) && freeFor(s.hw, classId)) out.add(s.email);
   return [...out];
 }
 
@@ -333,11 +342,43 @@ function sendChatOff(socket: WebSocket, t: TeacherConn) {
 function classIdsFor(s: Student): number[] {
   const ids = classIdsForStudent(s.email);
   if (!s.hw) return ids;
-  return [...new Set([...ids, ...classIdsForDevice(s.hw)])];
+  // A Chromebook locked into one class (claims.ts) counts only for that class.
+  return [...new Set([...ids, ...classIdsForDevice(s.hw).filter((c) => freeFor(s.hw, c))])];
 }
 
-const sendPresence = (socket: WebSocket, t: TeacherConn) =>
+const sendPresence = (socket: WebSocket, t: TeacherConn) => {
   send(socket, { type: "presence", students: presenceFor(t.user) });
+  sendClaims(socket, t);
+};
+
+/**
+ * "Lock in" state of the class a teacher is watching (claims.ts): which of its Chromebooks it holds, how many of its
+ * online Chromebooks are still free to lock in, and which are locked into another class (and by whom).
+ */
+function sendClaims(socket: WebSocket, t: TeacherConn) {
+  const id = t.watchClassId;
+  if (id === null) return;
+  const devs = classDeviceIds(id);
+  if (!devs.size) return send(socket, { type: "claims", classId: id, mine: [], free: 0, elsewhere: [], shared: false });
+  const mine = claimedBy(id).filter((hw) => devs.has(hw));
+  const onlineHw = new Set([...students.values()].filter((s) => s.hw && devs.has(s.hw)).map((s) => s.hw));
+  let free = 0;
+  for (const hw of onlineHw) if (!claimOf(hw)) free++;
+  const elsewhere: { hw: string; className: string; by: string }[] = [];
+  for (const hw of devs) {
+    const c = claimOf(hw);
+    if (c && c.classId !== id) elsewhere.push({ hw, className: classLabel(c.classId), by: c.by });
+  }
+  // Only Chromebooks also tied to another class need locking in; the dashboard shows the button only then.
+  const shared = [...devs].some((hw) => classIdsForDevice(hw).some((c) => c !== id));
+  send(socket, { type: "claims", classId: id, mine, free, elsewhere, shared });
+}
+
+/** After Chromebooks were locked in or let go: everyone's membership, presence, locks and modes follow at once. */
+function onClaimsChange() {
+  recomputeHistory();
+  onRosterChange();
+}
 
 const broadcastPresence = () => {
   for (const [socket, t] of teachers) sendPresence(socket, t);
@@ -643,6 +684,7 @@ setInterval(() => {
   const watched = [...teachers.values()].flatMap((t) => (t.watchClassId === null ? [] : [t.watchClassId]));
   const ended = pruneSessions(watched);
   if (ended.length) recomputeHistory();
+  if (pruneClaims()) onClaimsChange(); // a class that went idle lets go of its locked-in Chromebooks
   for (const id of ended) { clearChat(id); clearReplies("class", id); } // a class that went idle takes its conversations with it
   if (ended.length) pushChatStates();
   endedRequests();
@@ -890,6 +932,7 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
       sendTimerStates();
       sendRulesState([socket, t]); // its groups' modes
       openSession(t.watchClassId);
+      sendClaims(socket, t); // which of its Chromebooks are locked in here or into another class
     }
     recomputeMonitoring();
   } else if (m.type === "focus") {
@@ -1105,6 +1148,30 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
     sendUnblockQueues(); // a request sent on before any answer leaves the teacher's list
     send(socket, { type: "unblockForwarded", id: r.id });
     logActivity({ actor: t.user.email, action: "unblock-forward", classId: r.classId, target: r.email, detail: r.host });
+  } else if (m.type === "lockIn") {
+    // "Lock in Chromebooks": every Chromebook of this class that is online and not locked into another class now
+    // counts only for this class, until End class (claims.ts). The other class sharing the cart gets the rest.
+    const id = Number(m.classId);
+    if (watchableStudents(t.user, id) === null) return send(socket, { type: "error", error: "no access to that class" });
+    openSession(id);
+    const devs = classDeviceIds(id);
+    const online = [...students.values()].filter((s) => s.hw && devs.has(s.hw)).map((s) => s.hw);
+    const n = claim(id, online, t.user.name ?? t.user.email);
+    send(socket, { type: "lockedIn", classId: id, count: n });
+    if (n) {
+      onClaimsChange();
+      logActivity({ actor: t.user.email, action: "lock-in", classId: id, detail: `${n} Chromebook${n === 1 ? "" : "s"}` });
+    }
+  } else if (m.type === "lockInRelease") {
+    // Let go of one Chromebook ("Not in my class", {hw}) or all of them: they count for every class they're tied to again.
+    const id = Number(m.classId);
+    if (watchableStudents(t.user, id) === null) return send(socket, { type: "error", error: "no access to that class" });
+    const hw = typeof m.hw === "string" ? cleanDeviceId(m.hw) : "";
+    const n = release(id, hw ? [hw] : undefined);
+    if (n) {
+      onClaimsChange();
+      logActivity({ actor: t.user.email, action: "lock-in-release", classId: id, detail: hw ? (getDevice(hw)?.label ?? hw) : `${n} Chromebook${n === 1 ? "" : "s"}` });
+    } else sendClaims(socket, t);
   } else if (m.type === "endClass") {
     // One click at the end of the lesson: release every lock and website rule this class set.
     const id = Number(m.classId);
@@ -1126,9 +1193,8 @@ function handleTeacherMessage(socket: WebSocket, t: TeacherConn, raw: string) {
     for (const e of ended) timers.delete(e);
     sendToStudents(ended, { type: "timer", stop: true }, EXT_TIMER); // and its timer
     sendTimerStates();
-    recomputeHistory();
-    recomputeLocks();
-    recomputeRules();
+    release(id); // its locked-in Chromebooks go back to every class sharing them
+    onClaimsChange();
     sendLocks();
     sendRulesState();
     endedRequests();

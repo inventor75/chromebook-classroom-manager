@@ -147,6 +147,11 @@ Docker:
 - [ ] Optional: list every Chromebook the server knows (Settings), and import names/rooms from Google Admin.
 - [x] Substitutes (2026-12-10): send a copy of a class to another teacher, who deletes it when done.
 - [ ] Co-teachers sharing one class; monitoring only during school hours.
+- [x] Shared Chromebook carts (2026-12-16): "Lock in Chromebooks" in the live view, shown when a class's Chromebooks
+      are also in another class. The class's signed-in Chromebooks then count only for it until End class (the other
+      teacher no longer sees or controls them, and gets the rest). "🔒 Locked in ×" on a tile lets one go; "Unlock"
+      lets all go (server/src/claims.ts).
+- [ ] Shared carts, later: number the Chromebooks and pick a seat range (for example 1-15) when starting class.
 - [x] Lock screen options for students (2026-12-14, extension 0.20.0): "Request to unlock" makes the student's tile
       glow blue on the teacher's live view until they are unlocked (or the teacher clears it), and "Message my
       teacher" chats from the lock screen while student chat is on. Site unblock requests stay on the block page

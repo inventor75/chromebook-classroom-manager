@@ -197,6 +197,10 @@ main { max-width: 1200px; margin: 1.25rem auto 3rem; padding: 0 1.25rem; }
 .tile.asking { outline: 4px solid #1FA2FF; box-shadow: 0 0 0 3px rgba(31,162,255,.35), 0 0 16px rgba(31,162,255,.7); animation: askpulse 1.6s ease-in-out infinite; }
 .tile .badges span.b-ask { background: #1FA2FF; color: #fff; font-weight: 600; cursor: pointer; }
 .tile .badges span.b-ask:hover { background: #0B7FD1; }
+/* A shared-cart Chromebook locked into this class ("Lock in Chromebooks"); click to let it go ("Not in my class"). */
+.tile .badges span.b-mine { cursor: pointer; }
+.tile .badges span.b-mine:hover { background: var(--main); }
+#claimstatus { font-size: .85rem; margin-right: .5rem; }
 /* A student tried to copy or paste in a mode that blocks it: one quick, soft flash (app.js flashPasteTry). */
 .tile.pastetry { animation: pasteflash 1.2s ease-out 1; }
 @keyframes pasteflash { 0%, 35% { box-shadow: 0 0 0 4px rgba(255,140,40,.85), 0 0 14px rgba(255,140,40,.55); } 100% { box-shadow: 0 0 0 0 rgba(255,140,40,0); } }

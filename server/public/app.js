@@ -205,6 +205,8 @@ function connectWs() {
     else if (m.type === "unblockRequests") setRequests(m.requests);
     else if (m.type === "unblockAnswered") onAnswered(m);
     else if (m.type === "unblockForwarded") { forwardAsks.delete(m.id); renderRequests(); }
+    else if (m.type === "claims") onClaims(m);
+    else if (m.type === "lockedIn") onLockedIn(m);
     else if (m.type === "ended") { if (watching && watching.id === m.classId) stopWatching(); }
     else if (m.type === "error") { $("livestatus").textContent = ""; showErr(new Error(m.error)); }
   };
@@ -866,6 +868,7 @@ const classTitle = (c) => (c.period ? `${c.name} · Period ${c.period}` : c.name
 function watchClass(c) {
   restricted = new Set();
   watching = { id: c.id, name: c.name, period: c.period, students: c.students, devices: c.devices || [], groups: c.groups || [] }; updateChatButtons();
+  claims = { classId: null, mine: new Set(), free: 0, elsewhere: new Map() };
   frames.clear(); lastFrameAt.clear(); shotAt.clear(); selected.clear(); alerts = []; alertsClearedAt = 0; renderAlerts();
   tileCache = new Map(); clusterCache = new Map(); placed = ""; $("grid").replaceChildren(); $("grid").classList.remove("grouped"); $("bars").replaceChildren();
   screensOn = true; $("screens").textContent = "Hide screens"; $("grid").classList.remove("noshots"); applyShowWho();
@@ -909,7 +912,7 @@ $("stopwatch").onclick = stopWatching;
 // Everyone in the watched class right now: its students, plus whoever is signed in on its Chromebooks.
 function members() {
   const out = new Set(watching.students);
-  for (const dv of watching.devices) { const e = seatEmail(dv.id); if (e) out.add(e); }
+  for (const dv of ownDevices()) { const e = seatEmail(dv.id); if (e) out.add(e); }
   return [...out];
 }
 // With a big class (or a whole school) on one page, someone's Chromebook is always dropping its connection for a few
@@ -947,7 +950,7 @@ function refreshGrid() {
 let gridKey = "";
 // A string that changes whenever someone signs in or out on one of the class's Chromebooks (after the grace period);
 // buildGrid() runs again only when it changes (see refreshGrid).
-const deviceKey = () => watching.devices.map((dv) => dv.id + "=" + seatEmail(dv.id)).join("|");
+const deviceKey = () => ownDevices().map((dv) => dv.id + "=" + seatEmail(dv.id)).join("|");
 
 // Builds one student tile: tick box, badges (stricter filter / locked / tab count), the screen picture and a caption.
 // email "" = an empty Chromebook seat with nobody signed in.
@@ -965,6 +968,7 @@ function makeTile(email, title, sub) {
       title: "This student is under a stricter school web filter. If a lesson needs a site they can't open, add it to your class mode's allowed sites." }),
     el("span", { className: "b-lock", textContent: "Locked", hidden: true }),
     askBadge(email),
+    mineBadge(),
     el("span", { className: "b-mode", hidden: true }),
     el("span", { className: "b-tabs", hidden: true }));
   const tile = el("div", { className: "tile" }, pick, badges, shot,
@@ -976,6 +980,65 @@ function makeTile(email, title, sub) {
   tile.onclick = () => { if (!email) return; screensOn && online.has(email) ? openZoom(email) : pick.click(); };
   return tile;
 }
+
+// "🔒 Locked in" on a shared-cart Chromebook this class locked in. Clicking it lets that one Chromebook go
+// ("Not in my class"), so it shows up in the other classes that share it again.
+function mineBadge() {
+  const b = el("span", { className: "b-mine", textContent: "🔒 Locked in ×", hidden: true,
+    title: "This Chromebook is locked into your class. Click if it isn't one of yours: it goes back to the shared cart." });
+  b.onclick = (e) => {
+    e.stopPropagation();
+    const hw = b.closest(".tile")?.dataset.hw;
+    if (hw && watching) wsSend({ type: "lockInRelease", classId: watching.id, hw });
+  };
+  return b;
+}
+
+// ---------- Lock in (a Chromebook cart shared by classes that run at the same time) ----------
+// The server's {type:"claims"} for the watched class: mine = its locked-in Chromebooks, free = how many of its
+// Chromebooks are signed in and not locked in anywhere, elsewhere = its Chromebooks locked into another class.
+let claims = { classId: null, mine: new Set(), free: 0, elsewhere: new Map() };
+// The class's Chromebooks that can count for it right now (not locked into another class).
+const ownDevices = () => (watching ? watching.devices.filter((dv) => !(claims.classId === watching.id && claims.elsewhere.has(dv.id))) : []);
+function onClaims(m) {
+  claims = { classId: m.classId, mine: new Set(m.mine), free: m.free, elsewhere: new Map(m.elsewhere.map((x) => [x.hw, x])), shared: !!m.shared };
+  if (!watching || watching.id !== m.classId) return;
+  refreshGrid();
+  updateClaimUi();
+}
+function onLockedIn(m) {
+  if (!watching || watching.id !== m.classId) return;
+  $("livestatus").textContent = m.count ? `Locked in ${plural(m.count, "Chromebook")}.` : "No Chromebooks to lock in: none of this class's free Chromebooks are signed in.";
+}
+// The Lock in button, the "N locked in · N in Ms. Smith's class" line and the 🔒 badge on each tile.
+function updateClaimUi() {
+  const has = !!watching && watching.devices.length > 0;
+  const now = has && claims.classId === watching.id ? claims : { mine: new Set(), free: 0, elsewhere: new Map(), shared: false };
+  const mine = now.mine.size, free = now.free;
+  // Shown only for a class whose Chromebooks are also in another class (a shared cart).
+  const shared = has && (now.shared || mine > 0 || now.elsewhere.size > 0);
+  $("lockin").classList.toggle("hidden", !shared || free === 0);
+  $("lockin").textContent = mine ? `Lock in ${free} more` : "Lock in Chromebooks";
+  $("unlockin").classList.toggle("hidden", !mine);
+  const parts = [];
+  if (mine) parts.push(`🔒 ${plural(mine, "Chromebook")} locked in`);
+  const byClass = new Map();
+  for (const x of now.elsewhere.values()) {
+    const k = `${x.className} (${x.by})`;
+    byClass.set(k, (byClass.get(k) || 0) + 1);
+  }
+  for (const [k, n] of byClass) parts.push(`${plural(n, "Chromebook")} in ${k}`);
+  $("claimstatus").textContent = parts.join(" · ");
+  $("claimstatus").classList.toggle("hidden", !parts.length);
+  for (const t of tiles) {
+    const b = t.querySelector(".b-mine");
+    if (b) b.hidden = !(t.dataset.hw && now.mine.has(t.dataset.hw));
+  }
+}
+$("lockin").onclick = () => { if (watching) wsSend({ type: "lockIn", classId: watching.id }); };
+$("unlockin").onclick = () => {
+  if (watching && confirm("Unlock your Chromebooks? They'll show up again in the other classes that share them.")) wsSend({ type: "lockInRelease", classId: watching.id });
+};
 
 // The "Wants to unlock" badge on a tile. Clicking it clears the request (the student stays locked); unlocking the student
 // or the class clears it too.
@@ -1009,15 +1072,17 @@ function buildGrid() {
   };
   tiles = [];
   const shown = new Set();
-  for (const dv of watching.devices) {
+  for (const dv of ownDevices()) {
     const email = seatEmail(dv.id);
     if (email && !shown.has(email)) {
       shown.add(email);
       // The student first; the seat only when someone named it (never the serial number).
       const seat = seatName(dv);
       tiles.push(tile(email, seat ? `${shortName(email)} · ${seat}` : shortName(email), seat ? `${email}\n${seat}` : email));
+      tiles.at(-1).dataset.hw = dv.id;
     } else if (!email) {
       tiles.push(tile("", dv.label, dv.lastEmail ? `Last used by ${dv.lastEmail}` : dv.label));
+      tiles.at(-1).dataset.hw = dv.id;
     }
   }
   for (const email of watching.students) if (!shown.has(email)) tiles.push(tile(email, shortName(email), email));
@@ -1034,6 +1099,7 @@ function buildGrid() {
   placed = "";
   updateTiles();
   updateRulesUi();
+  updateClaimUi();
   // Only brand-new tiles need their last picture; reused ones still show it.
   for (const [, f] of frames) if (all.has(f.email)) { const t = tileFor(f.email); if (t && t.querySelector("img").hidden) paintTile(f); }
   updateScopeUi();
@@ -2549,13 +2615,13 @@ $("bknow").onclick = async () => {
 
 // ---- Activity log ----
 const ACT_KINDS = {
-  class: "lock,unlock,mute,unmute,rules,rules-off,ruleset-save,ruleset-delete,ruleset-share,open-url,announce,close-tabs,focus-tab,end-class,screenshot",
+  class: "lock,unlock,mute,unmute,rules,rules-off,ruleset-save,ruleset-delete,ruleset-share,open-url,announce,close-tabs,focus-tab,end-class,lock-in,lock-in-release,screenshot",
   blocked: "blocked-site",
   admin: "class-create,class-edit,class-delete,join-code,joined,device-remove,device-rename,user-create,user-remove,user-role,user-password,user-google,settings,screenshot-view,screenshot-delete",
 };
 const ACT_WORDS = {
   lock: "Locked screens", unlock: "Unlocked screens", rules: "Started a mode", "rules-off": "Stopped a mode", mute: "Muted audio", unmute: "Unmuted audio", "ruleset-save": "Saved a mode", "ruleset-delete": "Deleted a mode", "ruleset-share": "Shared a mode", "class-share": "Sent a class to a sub", "focus-tab": "Sent back to a tab",
-  "open-url": "Opened a page", announce: "Sent a message", sound: "Played a sound", timer: "Started a timer", "close-tabs": "Closed tabs", "end-class": "Ended class",
+  "open-url": "Opened a page", announce: "Sent a message", sound: "Played a sound", timer: "Started a timer", "close-tabs": "Closed tabs", "end-class": "Ended class", "lock-in": "Locked in Chromebooks", "lock-in-release": "Let go of Chromebooks",
   "blocked-site": "Tried a blocked site", "unblock-allow": "Allowed a requested site", "unblock-deny": "Declined a requested site", "unblock-forward": "Sent a requested site to the admins", "class-create": "Created a class", "class-edit": "Changed a class", "class-groups": "Changed groups",
   "class-delete": "Deleted a class", "join-code": "Put up a join code", joined: "Joined with a code",
   "device-remove": "Removed a Chromebook", "device-rename": "Renamed a Chromebook", "user-create": "Added an account", "user-remove": "Removed an account",

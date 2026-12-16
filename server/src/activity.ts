@@ -42,6 +42,8 @@ export type ActivityAction =
   | "close-tabs"
   | "focus-tab"
   | "end-class"
+  | "lock-in"
+  | "lock-in-release"
   | "unblock-allow"
   | "unblock-forward"
   | "unblock-deny"
