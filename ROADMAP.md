@@ -3,6 +3,13 @@
 The order we build things in, and the decisions behind it. Tick items off as they land.
 `PLAN.md` is the original Alpha 1 plan; this file replaces its "what's next" role.
 
+## Releases
+- **Beta 1** (`v1.0.0-beta.1`).
+- **Beta 2** (`v1.0.0-beta.2`, 2026-12-16): Lock in Chromebooks for shared carts, filter first-visit gap closed with
+  shared answers, recommended starting setup and a last-24-hours card, Local AI for the safety check, admin watch
+  only, counselor role and Alerts page, AI chatbot prompts check (off by default, needs notice to students and
+  parents first), alert emails, extension 0.23.0. Play sound and Verified Google sign-in are hidden for now.
+
 ## Goals
 1. **Easy for any school to set up**: one Docker Compose file, then a web wizard. No hand-edited config files.
 2. **Google is optional.** Local accounts work on their own; Google sign-in and Google directory sync are add-ons
@@ -135,7 +142,17 @@ Docker:
       address (downloaded again nightly) or a pasted/uploaded file, each under a list heading; up to 5,000 words a heading.
 - [x] Safety alerts: AI check of recorded searches every 15 minutes (2026-12-15, admin only, off until an API key is
       added; uses an online moderation API).
-- [ ] Safety alerts: a local AI that reads searches for meaning instead of exact words (future; needs stronger hardware).
+- [x] Safety alerts: a local AI that reads searches for meaning instead of exact words (2026-12-16): the AI check can
+      use Ollama or any OpenAI-style server on this machine or another computer, with an accuracy test on 139
+      made-up searches (deploy/LOCAL-AI.md). Searches then never leave the school.
+- [x] Counselor role (2026-12-16): an account that only reaches the Alerts page (concerning searches and flagged
+      blocked sites), and can mark alerts reviewed with a note.
+- [x] Safety alerts: AI chatbot prompts (2026-12-16, extension 0.23.0), **off by default**. What students type into
+      AI chatbots (ChatGPT, Claude, Gemini and others) is checked like searches; only flagged messages are kept past a
+      few days, and they go to Alerts only (teachers get nothing). **A school must tell students and parents before
+      turning it on** (deploy/AI-PROMPTS.md).
+- [x] Alert emails (2026-12-16): counselors and admins can get an email when a new alert shows up (right away or a
+      daily summary, with quiet hours), sent through the school's own mail account.
 - [x] Timed focus sessions (2026-12-10): the class timer's "When it ends" can start a mode ("Start a mode…" opens a
       list of modes), turn the mode off, or lock screens (2026-12-11), for the whole class or one group. Saved website
       lists ("scenes") are covered by modes. Live view tidied: Mode is one button with a pop-up, no timer presets.
@@ -147,6 +164,8 @@ Docker:
 - [ ] Optional: list every Chromebook the server knows (Settings), and import names/rooms from Google Admin.
 - [x] Substitutes (2026-12-10): send a copy of a class to another teacher, who deletes it when done.
 - [ ] Co-teachers sharing one class; monitoring only during school hours.
+- [x] Admin watch only (2026-12-16): an admin can look at a teacher's class without changing anything; unblock
+      requests go to the teacher first.
 - [x] Shared Chromebook carts (2026-12-16): "Lock in Chromebooks" in the live view, shown when a class's Chromebooks
       are also in another class. The class's signed-in Chromebooks then count only for it until End class (the other
       teacher no longer sees or controls them, and gets the rest). "🔒 Locked in ×" on a tile lets one go; "Unlock"
@@ -216,6 +235,7 @@ alongside it, so filtering starts OFF and an admin switches it on.
 - [ ] Fully local mode: only the extension hosted online, everything else on the school's own server; Chromebooks
       use the local server first and fall back to the tunnel, to save bandwidth.
 - [ ] Off-campus mode for schools that send Chromebooks home (see Phase 9).
+- [ ] Play sound: hidden on the teacher dashboard for now (2026-12-16).
 - [ ] Verified Google sign-in: back end built, hidden in the dashboard until we get Google to issue tokens
       (Dec 14 test: "Google gave no token"). Turn it back on with SHOW_VERIFIED_SIGNIN in server/public/app.js.
 - [ ] Keep future features in smaller pull requests than PR 2 (filter, online lists, unblock requests, Check a site
