@@ -17,7 +17,7 @@
   <title>Classroom Manager</title>
   <script src="/theme.js?v=8"></script>
   <link rel="icon" id="favicon" href="/favicon.svg" type="image/svg+xml">
-  <link rel="stylesheet" href="/app.css?v=18">
+  <link rel="stylesheet" href="/app.css?v=19">
 </head>
 <body>
   <!-- ===== Screen 1: sign-in ===== -->
@@ -685,6 +685,15 @@
                 then <b>individual students</b>. A Stricter block beats any Looser allow. During class, a teacher's allowed sites open even if this filter
                 blocks them; only the <b>Always blocked</b> list stays closed to everyone.</p>
               <div class="part"><h3>Chromebooks right now</h3><div id="fstatus" class="muted">Loading…</div></div>
+              <div class="part"><h3>Last 24 hours</h3><div id="fsummary" class="muted"></div></div>
+              <div class="part">
+                <h3>Recommended starting setup</h3>
+                <p class="muted">Fills in a sensible start: blocks adult, gambling and malware sites for everyone, turns on SafeSearch and the other protections,
+                  and puts proxies, VPNs and other bypass tools in <b>Always blocked</b>. It only adds blocks: nothing you set is removed or loosened,
+                  games and social media are left to you, and it doesn't switch filtering on.</p>
+                <div class="row"><button id="fstarterplan" type="button">Show what it would change</button></div>
+                <div id="fstarter"></div>
+              </div>
               <div class="part">
                 <h3>Google Admin checklist</h3>
                 <p class="muted">An extension can't close every gap by itself. Set these for your student org units (Devices → Chrome → Settings → Users &amp; browsers):</p>
@@ -883,7 +892,7 @@
     <div id="reqbody"></div>
   </aside>
   <div id="toasts" aria-live="polite"></div>
-  <script src="/app.js?v=37"></script>
-  <script src="/filters.js?v=4"></script>
+  <script src="/app.js?v=38"></script>
+  <script src="/filters.js?v=5"></script>
 </body>
 </html>

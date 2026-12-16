@@ -37,7 +37,7 @@ async function useList(key: string, sites: string[]) {
 
 beforeEach(() => {
   o.setRoomForTests(() => ({ diskFree: 100 * 1024 ** 3, memoryFree: 16 * 1024 ** 3 })); // plenty, unless a test says otherwise
-  db.exec(`DELETE FROM online_list_domains; DELETE FROM online_lists; DELETE FROM filter_policies WHERE scope != 'default';
+  db.exec(`DELETE FROM online_hits; DELETE FROM online_list_domains; DELETE FROM online_lists; DELETE FROM filter_policies WHERE scope != 'default';
            DELETE FROM filter_group_members; DELETE FROM filter_groups; DELETE FROM filter_students;`);
   f.savePolicy("default", "", { mode: "block", allow: [], block: [], categories: [] }, A);
   f.saveAlwaysBlocked({ sites: [], categories: [] }, A);
@@ -160,4 +160,23 @@ test("HaGeZi falls back to GitHub when the CDN fails", async () => {
   assert.equal(asked.length, 2);
   assert.match(asked[1], /raw\.githubusercontent\.com\/hagezi/);
   assert.equal(o.listOnline().find((l) => l.key === "hagezi:nsfw")!.count, 5);
+});
+
+test("shared answers: the most-hit sites on lists that are on, without students; dropped when a list goes off", async () => {
+  const id = await useList("hagezi:nsfw", ["one.test", "two.test", "three.test", "four.test", "five.test"]);
+  const id2 = await useList("hagezi:gambling.medium", ["casino.test", "bets.test", "poker.test", "dice.test", "slots.test"]);
+  const t = Date.now();
+  for (let i = 0; i < 3; i++) o.recordHit("two.test", id, t);
+  o.recordHit("one.test", id, t);
+  o.recordHit("casino.test", id2, t);
+  assert.deepEqual(o.topHits(2), ["two.test", "one.test"]);
+  assert.equal(o.topHits().length, 3);
+  const cols = (db.prepare("PRAGMA table_info(online_hits)").all() as { name: string }[]).map((c) => c.name);
+  assert.ok(!cols.includes("email"), "no student is stored with a hit");
+  o.setOnlineEnabled("hagezi:gambling.medium", false);
+  assert.deepEqual(o.topHits(), ["two.test", "one.test"], "a list switched off no longer shares its sites");
+  o.pruneHits(t);
+  assert.equal((db.prepare("SELECT COUNT(*) AS n FROM online_hits").get() as { n: number }).n, 2);
+  o.pruneHits(t + 91 * 86_400_000);
+  assert.equal(o.topHits().length, 0, "old hits are forgotten after 90 days");
 });

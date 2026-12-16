@@ -43,6 +43,7 @@ import {
   deleteList,
   deletePolicy,
   explain,
+  dailySummary,
   filteringEnabled,
   getListSites,
   groupMembers,
@@ -64,6 +65,7 @@ import {
 } from "./filtering.js";
 import { FILTER_CATEGORIES } from "./filter-categories.js";
 import { adminCount, adminDecide, adminList, requestsBy, type UnblockRequest } from "./unblock.js";
+import { applyStarter, planStarter } from "./filter-starter.js";
 import { CATALOG, enabledOnline, expectedSites, isRefreshing, listOnline, listsContaining, needs, onlineName, refreshList, roomFor, serverRoom, setOnlineEnabled } from "./online-lists.js";
 
 export interface FilterHooks {
@@ -282,6 +284,20 @@ export function registerFilterRoutes(app: FastifyInstance, hooks: FilterHooks) {
       current: all.filter((s) => s.filterV === s.expectedV).length,
       behind: all.filter((s) => s.filterV !== s.expectedV).slice(0, 200),
       noIncognitoAccess: all.filter((s) => s.incognitoAccess === false).length,
+      summary: dailySummary(),
+      requests: adminCount(),
     };
+  });
+  // "Recommended starting setup" (filter-starter.ts): what it would change, then doing it. Only adds blocks.
+  app.get("/api/filter/starter", pre, async () => planStarter());
+  app.post("/api/filter/starter", pre, async (req, reply) => {
+    try {
+      const { plan, switchedOn } = applyStarter(by(req));
+      hooks.changed();
+      for (const id of switchedOn) void refreshList(id).then(hooks.changed); // downloads run in the background
+      return { ok: true, plan, downloading: switchedOn.length };
+    } catch (e) {
+      return fail(e, reply);
+    }
   });
 }

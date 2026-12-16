@@ -408,3 +408,27 @@ export function onlineGens(ids: number[]): string {
   const rs = db.prepare(`SELECT id, gen FROM online_lists WHERE id IN (${ids.map(() => "?").join(",")}) ORDER BY id`).all(...ids) as { id: number; gen: number }[];
   return rs.map((r) => `${r.id}.${r.gen}`).join(",");
 }
+
+// ---------- shared answers (closing the "first visit" gap) ----------
+// A Chromebook only learns that a site is on a list when it asks, so the very first visit can show the page for a
+// moment. To close that gap for everyone else, every "yes, it's on a list" answer is remembered here (the domain and
+// list only, never the student), and the most-hit ones are sent to every Chromebook ahead of time (index.ts,
+// sendPreload), as answers of the right strength for that student's policy. One student's first visit then
+// protects the whole school. Kept 90 days after the last hit, and dropped when the list is switched off.
+export const PRELOAD_MAX = 1000;
+export function recordHit(domain: string, listId: number, now = Date.now()) {
+  db.prepare(
+    `INSERT INTO online_hits (domain, list_id, hits, last_at) VALUES (?, ?, 1, ?)
+     ON CONFLICT(domain) DO UPDATE SET hits = hits + 1, last_at = excluded.last_at, list_id = excluded.list_id`,
+  ).run(domain, listId, now);
+}
+/** The most-hit domains on lists that are still switched on. */
+export function topHits(limit = PRELOAD_MAX): string[] {
+  return (db.prepare(
+    `SELECT h.domain FROM online_hits h JOIN online_lists l ON l.id = h.list_id AND l.enabled = 1
+     ORDER BY h.hits DESC, h.last_at DESC LIMIT ?`,
+  ).all(limit) as { domain: string }[]).map((r) => r.domain);
+}
+export function pruneHits(now = Date.now()) {
+  db.prepare("DELETE FROM online_hits WHERE last_at < ? OR list_id NOT IN (SELECT id FROM online_lists WHERE enabled = 1)").run(now - 90 * 86_400_000);
+}

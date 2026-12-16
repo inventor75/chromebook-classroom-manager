@@ -79,7 +79,49 @@ async function loadFStatus() {
     el("p", { className: "muted" }, "Usually an older extension that hasn't updated yet, or a Chromebook that just connected. One that stays here may have had its extension tampered with."),
     el("ul", {}, ...s.behind.map((b) => el("li", {}, `${b.email} (extension ${b.version}${b.filterV === "error" ? ", rules failed to load" : ""})`)))));
   box.replaceChildren(...parts);
+  renderSummary(s.summary, s.requests);
 }
+// The "Last 24 hours" card: blocked tries (with the day before), the most blocked sites and bypass attempts.
+function renderSummary(m, requests) {
+  if (!m) return $("fsummary").replaceChildren();
+  const trend = m.blockedBefore ? ` (the 24 hours before: ${m.blockedBefore.toLocaleString()})` : "";
+  const parts = [el("p", { style: "margin:0" }, `${m.blocked.toLocaleString()} blocked ${m.blocked === 1 ? "try" : "tries"} by ${plural(m.blockedStudents, "student")}${trend}.`)];
+  if (requests) parts.push(el("p", { style: "margin:.3rem 0 0" }, `${plural(requests, "unblock request")} waiting for an admin (Unblock requests).`));
+  if (m.topSites.length) parts.push(el("table", { className: "list", style: "margin-top:.5rem" },
+    el("thead", {}, el("tr", {}, ...["Most blocked", "Tries", "Students"].map((h) => el("th", {}, h)))),
+    el("tbody", {}, ...m.topSites.map((t) => el("tr", {}, el("td", {}, t.host), el("td", {}, String(t.tries)), el("td", {}, String(t.students)))))));
+  parts.push(el("p", { style: "margin:.5rem 0 0" }, m.bypass.length
+    ? "Bypass attempts: " + m.bypass.map((b) => `${EVENT_TEXT[b.kind] || b.kind} ${b.n} (${plural(b.students, "student")})`).join(" · ")
+    : "No bypass attempts."));
+  $("fsummary").replaceChildren(...parts);
+}
+// "Recommended starting setup" (server/src/filter-starter.ts): show the plan first, then apply it on confirm.
+$("fstarterplan").onclick = async () => {
+  try {
+    const p = await api("GET", "/api/filter/starter");
+    if (p.nothingToDo) return $("fstarter").replaceChildren(el("p", { className: "muted" }, "Everything in the starting setup is already in place."));
+    const li = (t) => el("li", {}, t);
+    const apply = el("button", { className: "primary", textContent: "Apply the starting setup" });
+    apply.onclick = async () => {
+      apply.disabled = true;
+      try {
+        const r = await api("POST", "/api/filter/starter");
+        F = await api("GET", "/api/filter");
+        $("fstarter").replaceChildren(el("p", {}, `Done. ${r.downloading ? `${plural(r.downloading, "list")} downloading now (see Online lists). ` : ""}` +
+          "Check the school default and Always blocked, then use Test a site before switching filtering on."));
+        await loadFStatus();
+      } catch (e) { showErr(e); apply.disabled = false; }
+    };
+    $("fstarter").replaceChildren(
+      el("p", { style: "margin:.5rem 0 .2rem" }, el("b", {}, "Online lists")),
+      el("ul", {}, ...p.lists.map((l) => li(l.on ? `${l.name}: already on` : l.noRoom ? el("span", { className: "err" }, `${l.name}: skipped. ${l.noRoom}`) : `${l.name}: switch on and download`))),
+      el("p", { style: "margin:.5rem 0 .2rem" }, el("b", {}, "School default")),
+      el("ul", {}, ...(p.defaultChanges.length ? p.defaultChanges.map(li) : [li("No change")])),
+      el("p", { style: "margin:.5rem 0 .2rem" }, el("b", {}, "Always blocked (not even a teacher can open these)")),
+      el("ul", {}, ...(p.alwaysChanges.length ? p.alwaysChanges.map(li) : [li("No change")])),
+      el("div", { className: "savebar" }, apply));
+  } catch (e) { showErr(e); }
+};
 
 // ---------- one layer's settings (school default, an org unit, a group, a student) ----------
 // kind: "default" | "ou" | "looser" | "stricter". Every field can be left at "no change" except on the school default.

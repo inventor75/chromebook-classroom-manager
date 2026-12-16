@@ -879,6 +879,28 @@ export function listSearches(opts: { q?: string; email?: string; before?: number
   ).all(q, like, email, email, opts.before ?? null, opts.before ?? null);
 }
 
+/**
+ * The Overview's "last 24 hours" summary, for comparing with another filter during a test: blocked tries (and the
+ * 24 hours before, for a trend), the most blocked sites, and bypass attempts by kind. Student names stay out of it.
+ */
+export function dailySummary(now = Date.now()) {
+  const day = 86_400_000;
+  const count = (from: number, to: number) => db.prepare(
+    "SELECT COUNT(*) AS tries, COUNT(DISTINCT email) AS students FROM filter_events WHERE kind = 'blocked' AND at >= ? AND at < ?",
+  ).get(from, to) as { tries: number; students: number };
+  const today = count(now - day, now + 1);
+  const before = count(now - 2 * day, now - day);
+  const topSites = db.prepare(
+    `SELECT host, COUNT(*) AS tries, COUNT(DISTINCT email) AS students FROM filter_events
+     WHERE kind = 'blocked' AND at >= ? AND host != '' GROUP BY host ORDER BY tries DESC LIMIT 10`,
+  ).all(now - day);
+  const bypass = db.prepare(
+    `SELECT kind, COUNT(*) AS n, COUNT(DISTINCT email) AS students FROM filter_events
+     WHERE kind != 'blocked' AND at >= ? GROUP BY kind ORDER BY n DESC`,
+  ).all(now - day);
+  return { blocked: today.tries, blockedStudents: today.students, blockedBefore: before.tries, topSites, bypass };
+}
+
 export const FILTER_EVENT_DAYS = 90;
 /** Deletes old records (events 90 days, change log 1 year, searches 30 days, visit counts 90 days). index.ts runs it every 6 h. */
 export function pruneFilterEvents(now = Date.now()) {
