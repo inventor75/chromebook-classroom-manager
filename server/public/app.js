@@ -2491,6 +2491,7 @@ async function loadConcerningSettings() {
   $("cscats").replaceChildren(...Object.keys(c.terms).map((k) => el("option", { value: k })));
   await loadConcernSources();
   await loadPrompts();
+  await loadEmailSender();
   await loadAiCheck();
   dirty = false;
 }
@@ -2511,6 +2512,44 @@ $("prsave").onclick = async () => {
     await loadPrompts();
     saved("prmsg", on ? "Saved. Chromebooks with extension 0.23.0 or later start within moments." : "Saved.");
   } catch (err) { failed("prmsg", err); }
+};
+// ---- Alert emails: the sender account (server/src/alert-email.ts). The app password is write-only. ----
+const TIMING_TEXT = (r) => (r.timing === "now" ? "Right away" : r.timing === "15m" ? "Every 15 min" : `Daily ${r.dailyAt}`) + (r.quietOn ? " (quiet hours)" : "");
+async function loadEmailSender() {
+  const e = await api("GET", "/api/settings/email");
+  $("emhost").textContent = `${e.host}:${e.port}`;
+  $("emfrom").value = e.from; $("emfrom").disabled = e.fromFromEnv; $("emname").value = e.fromName; $("empass").value = "";
+  $("empassstate").textContent = e.passwordFromEnv ? "Password set on the server" : e.passwordSet ? "Password saved" : "No password yet";
+  $("empassclear").classList.toggle("hidden", !e.passwordSet || e.passwordFromEnv);
+  $("emzone").value = e.timeZone;
+  if (!$("emzones").children.length && Intl.supportedValuesOf) $("emzones").replaceChildren(...Intl.supportedValuesOf("timeZone").map((z) => el("option", { value: z })));
+  $("emwho").replaceChildren(...(e.recipients.length ? e.recipients.map((r) => el("tr", {},
+    el("td", {}, `${r.name || r.email}${r.address !== r.email ? ` (${r.address})` : ""}${r.role === "admin" ? " · admin" : ""}`),
+    el("td", {}, r.which === "high" ? "High only" : "Every alert"), el("td", {}, TIMING_TEXT(r)),
+    el("td", {}, r.lastSent ? fmtTime(r.lastSent) : "none yet"), el("td", {}, String(r.waiting)),
+    el("td", { className: r.lastError ? "err" : "muted" }, r.lastError || ""))) :
+    [el("tr", {}, el("td", { colSpan: 6, className: "muted" }, "Nobody has turned on alert emails yet. Each person does it on the Alerts page."))]));
+}
+$("emsave").onclick = async () => {
+  try {
+    const body = { fromName: $("emname").value, timeZone: $("emzone").value.trim() };
+    if (!$("emfrom").disabled) body.from = $("emfrom").value.trim();
+    if ($("empass").value.trim()) body.password = $("empass").value;
+    await api("PUT", "/api/settings/email", body);
+    await loadEmailSender();
+    saved("emmsg");
+  } catch (err) { failed("emmsg", err); }
+};
+$("empassclear").onclick = async () => {
+  if (!confirm("Remove the saved app password? No alert emails go out until a new one is saved.")) return;
+  try { await api("PUT", "/api/settings/email", { clearPassword: true }); await loadEmailSender(); saved("emmsg", "Password removed."); } catch (err) { failed("emmsg", err); }
+};
+$("emtest").onclick = async () => {
+  $("emmsg").className = "muted"; $("emmsg").textContent = "Sending…";
+  try {
+    const r = await api("POST", "/api/settings/email/test", { to: $("emtestto").value.trim() || undefined });
+    saved("emmsg", `Test sent to ${r.to}. Check that inbox (and spam).`);
+  } catch (err) { failed("emmsg", err); }
 };
 // ---- AI check of searches (server/src/ai-check.ts) ----
 const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -3121,6 +3160,45 @@ $("alshowall").onchange = () => loadAlerts().catch(showErr);
 $("alrefresh").onclick = () => { loadAlerts().catch(showErr); loadAlertCount(); };
 $("alemail").onkeydown = (e) => { if (e.key === "Enter") loadAlerts().catch(showErr); };
 $("almore").onclick = () => loadAlerts(true).catch(showErr);
+
+// ---- Alerts page: this person's own alert emails (server/src/alert-email.ts) ----
+async function loadMyAlertEmail() {
+  const p = await api("GET", "/api/alerts/email");
+  $("aeaddr").textContent = p.address; $("aehigh").textContent = `High means ${p.highText}.`;
+  $("aenosender").classList.toggle("hidden", p.senderReady);
+  $("aeon").checked = p.enabled;
+  document.querySelectorAll('input[name="aewhich"]').forEach((r) => { r.checked = r.value === p.which; });
+  document.querySelectorAll('input[name="aetiming"]').forEach((r) => { r.checked = r.value === p.timing; });
+  $("aedaily").value = p.dailyAt; $("aequiet").checked = p.quietOn; $("aeqs").value = p.quietStart; $("aeqe").value = p.quietEnd;
+  $("aezone").textContent = p.timeZone.replace(/_/g, " ");
+  $("aemsg").className = p.lastError ? "err" : "muted";
+  $("aemsg").textContent = p.lastError ? `Last email failed: ${p.lastError}` : p.lastSent ? `Last email: ${fmtTime(p.lastSent)}` : "";
+  aeShow();
+}
+const aeShow = () => $("aeopts").classList.toggle("hidden", !$("aeon").checked);
+$("aeon").onchange = aeShow;
+$("alemailbtn").onclick = () => {
+  const box = $("alemailbox"), open = box.classList.toggle("hidden") === false;
+  $("alemailbtn").classList.toggle("on", open);
+  if (open) loadMyAlertEmail().catch(showErr);
+};
+$("aesave").onclick = async () => {
+  try {
+    await api("PUT", "/api/alerts/email", {
+      enabled: $("aeon").checked,
+      which: document.querySelector('input[name="aewhich"]:checked')?.value,
+      timing: document.querySelector('input[name="aetiming"]:checked')?.value,
+      dailyAt: $("aedaily").value, quietOn: $("aequiet").checked, quietStart: $("aeqs").value, quietEnd: $("aeqe").value,
+    });
+    await loadMyAlertEmail();
+    saved("aemsg", $("aeon").checked ? "Saved. New alerts will be emailed to you." : "Saved. Alert emails are off.");
+  } catch (err) { failed("aemsg", err); }
+};
+$("aetest").onclick = async () => {
+  $("aemsg").className = "muted"; $("aemsg").textContent = "Sending…";
+  try { const r = await api("POST", "/api/alerts/email/test"); saved("aemsg", `Test sent to ${r.to}. Check your inbox (and spam).`); }
+  catch (err) { failed("aemsg", err); }
+};
 
 // ---------- boot ----------
 // Order on page load: first-run setup if the server has no admin yet -> sign-in if there is no session -> forced

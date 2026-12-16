@@ -109,6 +109,7 @@ import { endSession, pruneSessions, readHistory, recordNav, runningSessions, ses
 import { pruneBatches, startAiScheduler } from "./ai-check.js";
 import { claim, claimedBy, claimOf, freeFor, pruneClaims, release } from "./claims.js";
 import { pruneReviews } from "./counselor.js";
+import { startAlertEmails } from "./alert-email.js";
 import { concerningSettings, logConcerning, pruneConcerning, rulesForExtension, startSourceScheduler } from "./concerning.js";
 import { promptSettings, prunePrompts, savePrompt, wordListsChanged } from "./prompts.js";
 import { describeStudents, logActivity, startActivityPruning } from "./activity.js";
@@ -1444,6 +1445,8 @@ startOnlineListScheduler(recomputeFilters);
 // Imported safety-alert word lists: downloaded again every night.
 startSourceScheduler(() => sendConcerningRules());
 startAiScheduler(() => app.log.info("AI check flagged searches (see Settings -> Safety alerts)"));
+// Emails to counselors and admins who asked for them when a new alert shows up (alert-email.ts), checked every minute.
+startAlertEmails((m) => app.log.info(m));
 
 /** This server's own host name (from PUBLIC_URL), so a check never reports the server itself as blocked. */
 const serverHostName = () => {

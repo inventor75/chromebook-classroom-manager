@@ -63,7 +63,7 @@ export function listConcernAlerts(o: ListOpts = {}) {
 }
 
 // ---------- which blocked tries are flagged ----------
-function sensitiveListIds(): Map<number, string> {
+export function sensitiveListIds(): Map<number, string> {
   const keys = Object.keys(SENSITIVE_LISTS);
   const rs = db.prepare(`SELECT id, key FROM online_lists WHERE enabled = 1 AND key IN (${keys.map(() => "?").join(",")})`).all(...keys) as { id: number; key: string }[];
   return new Map(rs.map((r) => [r.id, SENSITIVE_LISTS[r.key]]));

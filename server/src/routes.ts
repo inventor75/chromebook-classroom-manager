@@ -26,6 +26,8 @@
 //   Records        GET /api/chat-log, /api/chat-archive/:name, /api/concerning [admin]; GET /api/activity [user]
 //   Prompts        GET/PUT /api/settings/prompts [admin] (prompts.ts, AI chatbot prompts, off by default)
 //   Alerts         GET /api/alerts, /api/alerts/count, POST /api/alerts/:kind/:id [admin, counselor] (counselor.ts)
+//   Alert emails   GET/PUT /api/settings/email, POST /api/settings/email/test [admin];
+//                  GET/PUT /api/alerts/email, POST /api/alerts/email/test [admin, counselor] (alert-email.ts)
 //   Screenshots    GET /api/screenshots, GET .../:id/image, DELETE .../:id, PUT /api/settings/screenshots [admin];
 //                  PUT /api/screenshots/:id/note [user, own screenshots only]
 //
@@ -81,6 +83,7 @@ import { deleteScreenshot, getScreenshot, listScreenshots, saveScreenshotDays, s
 import { SCREEN_PRESETS, saveScreenSettings, screenSettings } from "./screen.js";
 import { aiSettingsForPage, listBatches, listLocalModels, localAiUrl, runAiCheck, saveAiSettings, tryAiCheck } from "./ai-check.js";
 import { listBlockedAlerts, listConcernAlerts, openConcernCount, setHandled } from "./counselor.js";
+import { prefsForPage, saveSender, savePrefs, senderForPage, sendTest, addressOf } from "./alert-email.js";
 import { promptSettingsForPage, savePromptSettings } from "./prompts.js";
 import { SourceError, addSource, concerningSettings, deleteSource, listConcerning, listSources, refreshSource, saveConcerningSettings, sourceWords } from "./concerning.js";
 import { activityKeepDays, listActivity, logActivity } from "./activity.js";
@@ -976,6 +979,48 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
     if (!setHandled(kind, id, handled, req.user!.email, b.note)) return reply.code(404).send({ error: "That alert is no longer kept." });
     logActivity({ actor: req.user!.email, action: "alert-handled", target: `${kind === "blocked" ? "Blocked site" : "Concerning search"} #${id}`, detail: handled ? "handled" : "not handled" });
     return { ok: true };
+  });
+
+  // ---- Alert emails (alert-email.ts). The sender account is admin only; its password is write-only. Each counselor
+  // or admin picks their own emails on the Alerts page. Emails carry no student details.
+  app.get("/api/settings/email", { preHandler: requireAdmin }, async () => senderForPage());
+  app.put("/api/settings/email", { preHandler: requireAdmin }, async (req, reply) => {
+    const b = (req.body ?? {}) as any;
+    try {
+      const r = saveSender(b);
+      logActivity({ actor: req.user!.email, action: "settings", target: "Alert emails", detail: `sender ${r.from || "none"}${typeof b.password === "string" && b.password.trim() ? ", new app password" : ""}${b.clearPassword === true ? ", password removed" : ""}` });
+      return r;
+    } catch (e) {
+      return reply.code(400).send({ error: (e as Error).message });
+    }
+  });
+  let lastTest = 0;
+  const testLimited = () => { const now = Date.now(); if (now - lastTest < 10_000) return true; lastTest = now; return false; };
+  app.post("/api/settings/email/test", { preHandler: requireAdmin }, async (req, reply) => {
+    const to = String(((req.body ?? {}) as any).to || addressOf(req.user!.email));
+    if (testLimited()) return reply.code(429).send({ error: "Wait a few seconds before sending another test." });
+    try {
+      await sendTest(to);
+      return { ok: true, to };
+    } catch (e) {
+      return reply.code(400).send({ error: (e as Error).message });
+    }
+  });
+  app.get("/api/alerts/email", { preHandler: requireCounselor }, async (req) => prefsForPage(req.user!.email));
+  app.put("/api/alerts/email", { preHandler: requireCounselor }, async (req) => {
+    const r = savePrefs(req.user!.email, (req.body ?? {}) as any);
+    logActivity({ actor: req.user!.email, action: "settings", target: "My alert emails", detail: r.enabled ? `on, ${r.which === "high" ? "High only" : "every alert"}, ${r.timing === "now" ? "right away" : r.timing === "15m" ? "every 15 minutes" : `daily at ${r.dailyAt}`}${r.quietOn ? `, quiet ${r.quietStart}-${r.quietEnd}` : ""}` : "off" });
+    return r;
+  });
+  app.post("/api/alerts/email/test", { preHandler: requireCounselor }, async (req, reply) => {
+    if (testLimited()) return reply.code(429).send({ error: "Wait a few seconds before sending another test." });
+    const to = addressOf(req.user!.email);
+    try {
+      await sendTest(to);
+      return { ok: true, to };
+    } catch (e) {
+      return reply.code(400).send({ error: (e as Error).message });
+    }
   });
 
   // The AI check of recorded searches (ai-check.ts): settings (the API key is write-only), run now, try one search,

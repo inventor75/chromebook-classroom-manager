@@ -670,4 +670,41 @@ ALTER TABLE concerning_log ADD COLUMN prompt_id INTEGER;
 `);
     },
   },
+  {
+    version: 23,
+    name: "Alert emails",
+    // alert-email.ts: counselors and admins can get an email when a new alert shows up on the Alerts page. The email
+    // names only how serious it is, the time and a link; student details stay behind the sign-in.
+    // alert_email_prefs: one row per person who opened their email settings. which: 'all' or 'high'.
+    //   timing: 'now', '15m' (at most one email every 15 minutes) or 'daily' (once a day at daily_at, "HH:MM").
+    //   Quiet hours quiet_start..quiet_end ("HH:MM", may cross midnight) hold emails until they end.
+    // alert_email_queue: alerts waiting to go out to one person (kind 'concern' -> concerning_log.id, 'blocked' ->
+    //   filter_events.id). Rows are deleted once sent.
+    up: (db) => {
+      db.exec(`
+CREATE TABLE alert_email_prefs (
+  email       TEXT PRIMARY KEY,
+  enabled     INTEGER NOT NULL DEFAULT 0,
+  which       TEXT NOT NULL DEFAULT 'all' CHECK (which IN ('all', 'high')),
+  timing      TEXT NOT NULL DEFAULT 'now' CHECK (timing IN ('now', '15m', 'daily')),
+  daily_at    TEXT NOT NULL DEFAULT '07:00',
+  quiet_on    INTEGER NOT NULL DEFAULT 0,
+  quiet_start TEXT NOT NULL DEFAULT '20:00',
+  quiet_end   TEXT NOT NULL DEFAULT '07:00',
+  last_sent   INTEGER NOT NULL DEFAULT 0,
+  last_error  TEXT NOT NULL DEFAULT '',
+  retry_at    INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE alert_email_queue (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_email TEXT NOT NULL,
+  at         INTEGER NOT NULL,
+  kind       TEXT NOT NULL CHECK (kind IN ('concern', 'blocked')),
+  ref_id     INTEGER NOT NULL,
+  high       INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX idx_alert_email_queue_user ON alert_email_queue (user_email);
+`);
+    },
+  },
 ];
