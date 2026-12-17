@@ -39,6 +39,10 @@ checker. The Settings page shows this note next to the switch and asks again whe
   - *Summary per student*: messages, days used, first and last use, flagged count, and a column per AI site. A good
     start for a parent report on AI use.
   Every export is written to the activity log (who, what and which filters).
+- **Alerts → Student lookup** (counselors and admins): type a student's name or email, pick the student, and see
+  every kept search and AI chatbot message of that one student in one list, newest first, with an Export CSV button
+  for that student. Counselors can only open one student at a time (never the whole-school lists), and every student
+  opened or exported is written to the activity log.
 - **Search history** works the same way: Filters → Searches records searches (off until switched on, kept forever by
   default, "Keep searches" sets a shorter time), and Alerts → Search history searches and exports them.
 - The AI check's "What was sent" list records only how many chatbot messages went in each batch, not their text.

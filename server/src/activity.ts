@@ -67,6 +67,7 @@ export type ActivityAction =
   | "screenshot-view"
   | "screenshot-delete"
   | "records-export"
+  | "records-lookup"
   | "settings";
 
 const cut = (s: unknown, max: number) => String(s ?? "").slice(0, max);

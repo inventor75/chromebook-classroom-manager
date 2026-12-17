@@ -2759,7 +2759,7 @@ const ACT_WORDS = {
   "class-delete": "Deleted a class", "join-code": "Put up a join code", joined: "Joined with a code",
   "device-remove": "Removed a Chromebook", "device-rename": "Renamed a Chromebook", "user-create": "Added an account", "user-remove": "Removed an account",
   "user-role": "Changed a role", "user-password": "Set a password", "user-google": "Changed a Google link",
-  settings: "Changed settings", "records-export": "Exported history", screenshot: "Took a screenshot", "screenshot-view": "Looked at a screenshot", "screenshot-delete": "Deleted a screenshot",
+  settings: "Changed settings", "records-export": "Exported history", "records-lookup": "Looked up a student's history", screenshot: "Took a screenshot", "screenshot-view": "Looked at a screenshot", "screenshot-delete": "Deleted a screenshot",
 };
 let actOldest = null;
 // The activity log (GET /api/activity, server/src/activity.ts), 100 rows at a time; more = load the next older 100.
@@ -3105,6 +3105,7 @@ let alKind = "concern", alNext = null;
 const AL_HELP = {
   concern: "Searches and page titles that matched a concerning-content word list, searches the AI check flagged, and (if the school turned it on) messages students sent to AI chatbots that were flagged. Nothing was blocked because of these.",
   prompts: "Every message students sent to AI chatbots on school Chromebooks, kept as set in Settings → Safety alerts → AI chatbot prompts. Search by words, student, site or dates, and export what matches. Only admins see this tab.",
+  lookup: "Look up one student by name or email to see everything kept for them: their searches and the messages they sent to AI chatbots, newest first. Each student you open is noted in the activity log.",
   searches: "Every search students made on Google, Bing, YouTube and the other main search engines, kept as set in Filters → Searches. Search by words, student, site or dates, and export what matches. Only admins see this tab.",
   blocked: "Blocked tries on sites from the adult, dating, gambling, drugs or hate and violence block lists (when the school has them switched on), and blocked addresses that contain a concerning word. Ordinary blocks are left out.",
 };
@@ -3156,13 +3157,15 @@ function alertRow(r) {
     el("td", { title: r.url }, (r.url || r.host).replace(/^https?:\/\//, "").slice(0, 90)), el("td", {}, mark, done));
 }
 async function loadAlerts(more = false) {
-  for (const [id, k] of [["altabconcern", "concern"], ["altabblocked", "blocked"], ["altabprompts", "prompts"], ["altabsearches", "searches"]]) $(id).classList.toggle("on", alKind === k);
+  for (const [id, k] of [["altabconcern", "concern"], ["altabblocked", "blocked"], ["altabprompts", "prompts"], ["altabsearches", "searches"], ["altablookup", "lookup"]]) $(id).classList.toggle("on", alKind === k);
   $("alhelp").textContent = AL_HELP[alKind];
-  const rec = alKind === "prompts" || alKind === "searches";
+  const rec = alKind === "prompts" || alKind === "searches", lk = alKind === "lookup";
   $("rcbox").classList.toggle("hidden", !rec);
-  $("alfilters").classList.toggle("hidden", rec);
-  $("alshowall").parentElement.classList.toggle("hidden", rec);
+  $("lkbox").classList.toggle("hidden", !lk);
+  $("alfilters").classList.toggle("hidden", rec || lk);
+  $("alshowall").parentElement.classList.toggle("hidden", rec || lk);
   if (rec) return loadRecords(more);
+  if (lk) return loadLookup(more);
   $("alhead").replaceChildren(el("tr", {}, ...(alKind === "concern" ? ["When", "Student", "List", "Matched", "Page", ""] : ["When", "Student", "Kind", "Why it's flagged", "Site", ""]).map((h) => el("th", {}, h))));
   const q = new URLSearchParams({ kind: alKind, show: $("alshowall").checked ? "all" : "open" });
   const email = $("alemail").value.trim();
@@ -3230,6 +3233,48 @@ const rcExport = (shape) => {
   const q = rcQuery(); q.set("shape", shape);
   location.href = `/api/records/${alKind}/export?` + q; // a download (Content-Disposition), the page stays
 };
+// ---- Alerts page: Student lookup (server/src/records.ts findStudents / studentTimeline). Counselors and admins. ----
+let lkEmail = "";
+const lkQuery = () => {
+  const q = new URLSearchParams({ email: lkEmail });
+  for (const [k, id] of [["q", "lkq"], ["type", "lktype"], ["from", "lkfrom"], ["to", "lkto"]]) { const v = $(id).value.trim(); if (v) q.set(k, v); }
+  return q;
+};
+async function lkFind() {
+  const q = $("lkfind").value.trim();
+  if (q.length < 2) { $("lkmatches").replaceChildren(el("span", { className: "muted", textContent: "Type at least 2 letters of a name or email." })); return; }
+  const list = await api("GET", "/api/records/find?q=" + encodeURIComponent(q));
+  $("lkmatches").replaceChildren(...(list.length ? list.map((s) => el("button", { className: "small" + (s.email === lkEmail ? " on" : ""), type: "button",
+    textContent: `${s.name || s.email}${s.name ? ` (${s.email})` : ""} · ${s.searches} searches, ${s.prompts} AI`,
+    onclick: () => { lkEmail = s.email; for (const id of ["lkq", "lktype", "lkfrom", "lkto"]) $(id).value = ""; $("lkmatches").replaceChildren(); loadLookup().catch(showErr); } }))
+    : [el("span", { className: "muted", textContent: "No student found." })]));
+  if (list.length === 1 && list[0].email !== lkEmail) { lkEmail = list[0].email; $("lkmatches").replaceChildren(); await loadLookup(); }
+}
+async function loadLookup(more = false) {
+  $("lkstudent").classList.toggle("hidden", !lkEmail);
+  $("alhead").replaceChildren(el("tr", {}, ...["When", "Type", "Site", "Searched for or sent to AI", "Class"].map((h) => el("th", {}, h))));
+  if (!lkEmail) { $("allist").replaceChildren(); $("almore").classList.add("hidden"); $("alnote").textContent = ""; setTimeout(() => $("lkfind").focus(), 0); return; }
+  const q = lkQuery();
+  if (more && alNext) q.set("before", alNext);
+  const t = await api("GET", "/api/records/student?" + q);
+  alNext = t.next;
+  $("lkname").textContent = t.name ? `${t.name} (${t.email})` : t.email;
+  $("lkcounts").textContent = `${t.searches.toLocaleString()} search${t.searches === 1 ? "" : "es"} and ${t.prompts.toLocaleString()} AI chatbot message${t.prompts === 1 ? "" : "s"}${q.has("q") || q.has("from") || q.has("to") || q.has("type") ? " match" : " kept"}.`;
+  const rows = t.rows.map((r) => el("tr", {}, el("td", {}, alWhen(r.at)),
+    el("td", {}, r.kind === "ai" ? "AI chat" : "Search", r.flagged ? el("div", {}, el("span", { className: "tag", textContent: "flagged" })) : null),
+    el("td", {}, r.siteName), el("td", {}, longText(r.text)), el("td", {}, r.className)));
+  if (more) $("allist").append(...rows);
+  else $("allist").replaceChildren(...(rows.length ? rows : [el("tr", {}, el("td", { colSpan: 5, className: "muted" }, "Nothing kept for this student" + (q.toString().includes("&") ? " that matches." : ".")))]));
+  $("almore").classList.toggle("hidden", !alNext);
+  $("alnote").textContent = "";
+}
+$("altablookup").onclick = () => { alKind = "lookup"; loadAlerts().catch(showErr); };
+$("lkfindgo").onclick = () => lkFind().catch(showErr);
+$("lkfind").onkeydown = (e) => { if (e.key === "Enter") lkFind().catch(showErr); };
+$("lkgo").onclick = () => loadLookup().catch(showErr);
+$("lkq").onkeydown = (e) => { if (e.key === "Enter") loadLookup().catch(showErr); };
+for (const id of ["lktype", "lkfrom", "lkto"]) $(id).onchange = () => loadLookup().catch(showErr);
+$("lkexport").onclick = () => { location.href = "/api/records/student/export?" + lkQuery(); };
 $("rcexrows").onclick = () => rcExport("rows");
 $("rcexsum").onclick = () => rcExport("summary");
 $("rcgo").onclick = () => loadRecords().catch(showErr);

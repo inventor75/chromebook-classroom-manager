@@ -154,6 +154,7 @@ Docker:
 - [x] AI chatbot and search history (2026-12-17): every AI chatbot message and recorded search is kept (forever by
       default, admin-set time), searchable on Alerts → AI chatbot history / Search history (admins only),
       with admin CSV export for one student or everyone (every row, or a summary per student for parent reports).
+      Counselors get Alerts → Student lookup: one student at a time, searches and AI chats together, logged.
       **Schools need a student and parent disclosure to use it** (deploy/AI-PROMPTS.md).
 - [x] Alert emails (2026-12-16): counselors and admins can get an email when a new alert shows up (right away or a
       daily summary, with quiet hours), sent through the school's own mail account.

@@ -151,6 +151,18 @@ test("AI chatbot prompts: off by default, admin turns on, flagged ones reach Ale
     assert.equal((await fetch(base + "/api/alerts?kind=concern", { headers: { cookie: ccookie } })).status, 200);
     for (const u of ["/api/records/prompts", "/api/records/searches", "/api/records/prompts/export"])
       assert.equal((await fetch(base + u, { headers: { cookie: ccookie } })).status, 403, u);
+    // ...but can look up one student: find, open (logged), export that student.
+    const found = await (await fetch(base + "/api/records/find?q=kid", { headers: { cookie: ccookie } })).json();
+    assert.equal(found[0].email, student);
+    const one = await fetch(base + "/api/records/student?email=" + encodeURIComponent(student), { headers: { cookie: ccookie } });
+    assert.equal(one.status, 200);
+    assert.equal((await one.json()).prompts, 2);
+    assert.equal((await fetch(base + "/api/records/student?email=kid", { headers: { cookie: ccookie } })).status, 400, "one whole email");
+    const ex = await fetch(base + "/api/records/student/export?email=" + encodeURIComponent(student), { headers: { cookie: ccookie } });
+    assert.equal(ex.status, 200);
+    assert.equal((await ex.text()).trim().split("\r\n").length, 3);
+    assert.ok(JSON.stringify(await api("GET", "/api/activity?limit=50")).includes("records-lookup"), "lookup logged");
+    assert.equal((await fetch(base + "/api/records/find?q=kid", { headers: { cookie: tcookie } })).status, 403, "not teachers");
   } catch (e) {
     if (errText) console.error("server stderr:\n" + errText);
     throw e;

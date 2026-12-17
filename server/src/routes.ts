@@ -28,6 +28,8 @@
 //   Alerts         GET /api/alerts, /api/alerts/count, POST /api/alerts/:kind/:id [admin, counselor] (counselor.ts)
 //   History        GET /api/records/prompts|searches|sites, /api/records/:kind/export [admin only]
 //                  (records.ts: the kept AI chatbot and search history, searchable, CSV export)
+//   Student lookup GET /api/records/find?q=, /api/records/student?email=, /api/records/student/export [admin, counselor]
+//                  (records.ts: one student at a time, searches and AI chats together; each opened student is logged)
 //   Alert emails   GET/PUT /api/settings/email, POST /api/settings/email/test [admin];
 //                  GET/PUT /api/alerts/email, POST /api/alerts/email/test [admin, counselor] (alert-email.ts)
 //   Screenshots    GET /api/screenshots, GET .../:id/image, DELETE .../:id, PUT /api/settings/screenshots [admin];
@@ -87,7 +89,7 @@ import { aiSettingsForPage, listBatches, listLocalModels, localAiUrl, runAiCheck
 import { listBlockedAlerts, listConcernAlerts, openConcernCount, setHandled } from "./counselor.js";
 import { prefsForPage, saveSender, savePrefs, senderForPage, sendTest, addressOf } from "./alert-email.js";
 import { promptSettingsForPage, savePromptSettings } from "./prompts.js";
-import { exportCsv, exportDetail, listPrompts, listSearchRecords, recordSites, type RecordQuery } from "./records.js";
+import { exportCsv, exportDetail, exportStudentCsv, findStudents, studentTimeline, listPrompts, listSearchRecords, recordSites, type RecordQuery } from "./records.js";
 import { SourceError, addSource, concerningSettings, deleteSource, listConcerning, listSources, refreshSource, saveConcerningSettings, sourceWords } from "./concerning.js";
 import { activityKeepDays, listActivity, logActivity } from "./activity.js";
 import {
@@ -980,6 +982,24 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
   app.get("/api/records/prompts", { preHandler: requireAdmin }, async (req) => listPrompts(recordQuery(req.query ?? {})));
   app.get("/api/records/searches", { preHandler: requireAdmin }, async (req) => listSearchRecords(recordQuery(req.query ?? {})));
   app.get("/api/records/sites", { preHandler: requireAdmin }, async () => recordSites());
+  // Student lookup (Alerts -> Student lookup): counselors and admins, ONE student at a time by exact email. Opening a
+  // student and exporting one are both written to the activity log.
+  app.get("/api/records/find", { preHandler: requireCounselor }, async (req) => findStudents((req.query as any)?.q));
+  app.get("/api/records/student", { preHandler: requireCounselor }, async (req, reply) => {
+    const q = (req.query ?? {}) as any;
+    const t = studentTimeline({ email: String(q.email ?? ""), q: q.q, from: q.from, to: q.to, type: q.type, before: q.before });
+    if (!t) return reply.code(400).send({ error: "Pick one student." });
+    if (!q.before) logActivity({ actor: req.user!.email, action: "records-lookup", target: t.email, detail: "Opened the student's search and AI chatbot history" });
+    return t;
+  });
+  app.get("/api/records/student/export", { preHandler: requireCounselor }, async (req, reply) => {
+    const q = (req.query ?? {}) as any;
+    const r = exportStudentCsv({ email: String(q.email ?? ""), q: q.q, from: q.from, to: q.to, type: q.type });
+    if (!r) return reply.code(400).send({ error: "Pick one student." });
+    logActivity({ actor: req.user!.email, action: "records-export", target: "Student history", detail: `student ${normEmail(String(q.email))}${q.from || q.to ? `, ${q.from || "start"} to ${q.to || "today"}` : ""}` });
+    reply.header("Content-Type", "text/csv; charset=utf-8").header("Content-Disposition", `attachment; filename="${r.filename}"`).header("Cache-Control", "no-store");
+    return reply.send(r.stream);
+  });
   app.get("/api/records/:kind/export", { preHandler: requireAdmin }, async (req, reply) => {
     const kind = (req.params as any).kind;
     if (kind !== "prompts" && kind !== "searches") return reply.code(404).send({ error: "Unknown history." });

@@ -184,3 +184,102 @@ export function exportDetail(kind: ExportKind, shape: string, o: RecordQuery) {
   if (o.from || o.to) bits.push(`${o.from || "start"} to ${o.to || "today"}`);
   return bits.join(", ");
 }
+
+// ---------- one student, for counselors (and admins): Alerts -> Student lookup ----------
+// A counselor looks up ONE student at a time: find them by name or email, then see every kept search and AI chatbot
+// message of that student in one list, and export it. Counselors never get the whole-school lists above (those routes
+// are admin only), and every student opened is written to the activity log (routes.ts).
+
+/** Students whose name or email has the words, from the directory and from anyone with kept history. At most 20. */
+export function findStudents(qRaw: unknown) {
+  const q = String(qRaw ?? "").trim().toLowerCase().slice(0, 100);
+  if (q.length < 2) return [];
+  const l = like(q);
+  // Every word must match (so "ann lee" finds "Ann Marie Lee").
+  const words = q.split(/\s+/).filter(Boolean).slice(0, 5).map(like);
+  const dir = db.prepare(
+    `SELECT email, name FROM directory_students WHERE ${words.map(() => "(lower(COALESCE(name, '')) LIKE ? ESCAPE '\\' OR email LIKE ? ESCAPE '\\')").join(" AND ")}
+     ORDER BY active DESC, name LIMIT 20`,
+  ).all(...words.flatMap((w) => [w, w])) as { email: string; name: string | null }[];
+  const seen = new Set(dir.map((d) => d.email));
+  const extra = db.prepare(
+    `SELECT email FROM (SELECT DISTINCT email FROM ai_prompts WHERE email LIKE ? ESCAPE '\\' UNION SELECT DISTINCT email FROM filter_searches WHERE email LIKE ? ESCAPE '\\')
+     ORDER BY email LIMIT 20`,
+  ).all(l, l) as { email: string }[];
+  const out = [...dir.map((d) => ({ email: d.email, name: d.name ?? "" })), ...extra.filter((e) => !seen.has(e.email)).map((e) => ({ email: e.email, name: "" }))].slice(0, 20);
+  const n = (t: string) => db.prepare(`SELECT COUNT(*) AS n FROM ${t} WHERE email = ?`);
+  const np = n("ai_prompts"), ns = n("filter_searches");
+  return out.map((s) => ({ ...s, prompts: (np.get(s.email) as { n: number }).n, searches: (ns.get(s.email) as { n: number }).n }));
+}
+
+/** The student's name from the directory, or "". */
+const nameOf = (email: string) => (db.prepare("SELECT name FROM directory_students WHERE email = ?").get(email) as { name: string | null } | undefined)?.name ?? "";
+
+const TIMELINE = `
+  SELECT 'ai' AS kind, p.id, p.at, p.site, p.text, p.flagged, cl.name AS className FROM ai_prompts p LEFT JOIN classes cl ON cl.id = p.class_id WHERE p.email = ?
+  UNION ALL
+  SELECT 'search' AS kind, s.id, s.at, s.engine AS site, s.query AS text, 0 AS flagged, NULL AS className FROM filter_searches s WHERE s.email = ?`;
+
+/**
+ * Everything kept for one student (an exact email), searches and AI chatbot messages together, newest first, 200 at a
+ * time. `q` narrows to words, `from`/`to` to dates, `type` to "ai" or "search". `before` is "at:kind:id" from `next`.
+ */
+export function studentTimeline(o: { email: string; q?: string; from?: string; to?: string; type?: string; before?: string; limit?: number }) {
+  const email = normEmail(String(o.email ?? ""));
+  if (!email.includes("@")) return null;
+  const zone = aiSettings().timeZone;
+  const limit = Math.max(1, Math.min(500, o.limit ?? 200));
+  const parts: string[] = [];
+  const args: any[] = [email, email];
+  const q = String(o.q ?? "").trim().slice(0, 200);
+  if (q) { parts.push(`lower(text) LIKE ? ESCAPE '\\'`); args.push(like(q)); }
+  if (o.type === "ai" || o.type === "search") { parts.push("kind = ?"); args.push(o.type); }
+  if (o.from && DAY.test(o.from)) { parts.push("at >= ?"); args.push(zoneMidnight(o.from, zone)); }
+  if (o.to && DAY.test(o.to)) {
+    const [y, m, d] = o.to.split("-").map(Number);
+    parts.push("at < ?"); args.push(zoneMidnight(new Date(Date.UTC(y, m - 1, d + 1)).toISOString().slice(0, 10), zone));
+  }
+  const base = parts.length ? `WHERE ${parts.join(" AND ")}` : "";
+  const counts = db.prepare(`SELECT kind, COUNT(*) AS n FROM (${TIMELINE}) ${base} GROUP BY kind`).all(...args) as { kind: string; n: number }[];
+  const page = [...parts];
+  const pargs = [...args];
+  const m = /^(\d+):(ai|search):(\d+)$/.exec(String(o.before ?? ""));
+  if (m) { page.push("(at < ? OR (at = ? AND (kind < ? OR (kind = ? AND id < ?))))"); pargs.push(+m[1], +m[1], m[2], m[2], +m[3]); }
+  const rows = db.prepare(`SELECT * FROM (${TIMELINE}) ${page.length ? `WHERE ${page.join(" AND ")}` : ""} ORDER BY at DESC, kind DESC, id DESC LIMIT ?`)
+    .all(...pargs, limit) as any[];
+  const last = rows[rows.length - 1];
+  return {
+    email, name: nameOf(email),
+    prompts: counts.find((c) => c.kind === "ai")?.n ?? 0, searches: counts.find((c) => c.kind === "search")?.n ?? 0,
+    rows: rows.map((r) => ({ kind: r.kind, id: r.id, at: r.at, site: r.site, siteName: r.kind === "ai" ? aiSiteFor(r.site)?.name ?? r.site : String(r.site).replace(/^www\./, ""),
+      text: r.text, flagged: !!r.flagged, className: r.className ?? "" })),
+    next: rows.length === limit && last ? `${last.at}:${last.kind}:${last.id}` : null,
+  };
+}
+
+/** One student's searches and AI chatbot messages in one CSV, oldest first. */
+export function exportStudentCsv(o: { email: string; q?: string; from?: string; to?: string; type?: string }): { stream: Readable; filename: string } | null {
+  const email = normEmail(String(o.email ?? ""));
+  if (!email.includes("@")) return null;
+  const zone = aiSettings().timeZone;
+  const at = localParts(zone);
+  const name = nameOf(email);
+  function* lines(): Generator<string> {
+    yield "\uFEFF";
+    yield csvLine(["Date", "Time", "Time zone", "Student email", "Student name", "Type", "Site", "Searched for or sent to AI", "Class", "Flagged by safety check"]);
+    // Walk the timeline backwards a page at a time, then write it oldest first.
+    const all: any[] = [];
+    let before: string | undefined;
+    for (;;) {
+      const t = studentTimeline({ ...o, email, before, limit: 500 })!;
+      all.push(...t.rows);
+      if (!t.next) break;
+      before = t.next;
+    }
+    for (const r of all.reverse()) {
+      const [d, tm] = at(r.at);
+      yield csvLine([d, tm, zone, email, name, r.kind === "ai" ? "AI chatbot" : "Search", r.siteName, r.text, r.className, r.kind === "ai" ? (r.flagged ? "yes" : "no") : ""]);
+    }
+  }
+  return { stream: Readable.from(lines()), filename: `student-history-${email.replace(/@.*/, "").replace(/[^a-z0-9._-]+/g, "_")}-${at(Date.now())[0]}.csv` };
+}

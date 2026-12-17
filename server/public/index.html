@@ -916,6 +916,7 @@
           <button type="button" id="altabblocked">Flagged blocked sites</button>
           <button type="button" id="altabprompts">AI chatbot history</button>
           <button type="button" id="altabsearches">Search history</button>
+          <button type="button" id="altablookup">Student lookup</button>
         </div>
         <p id="alhelp" class="muted"></p>
         <!-- History tabs (records.ts): every kept AI chatbot message or search, searchable; admins can export CSV. -->
@@ -935,6 +936,26 @@
             <button id="rcexsum" type="button" class="small">Summary per student</button>
           </div>
           <p id="rccount" class="muted"></p>
+        </div>
+        <!-- Student lookup (records.ts studentTimeline): one student's searches and AI chats together. Counselors and admins. -->
+        <div id="lkbox" class="hidden">
+          <div class="row" style="margin:.5rem 0">
+            <input id="lkfind" type="search" placeholder="Student name or email" size="30" autocomplete="off">
+            <button id="lkfindgo" type="button" class="small primary">Find</button>
+          </div>
+          <div id="lkmatches" class="row" style="flex-wrap:wrap;gap:.4rem"></div>
+          <div id="lkstudent" class="hidden">
+            <h3 id="lkname" style="margin:.75rem 0 .2rem"></h3>
+            <p id="lkcounts" class="muted" style="margin:0 0 .5rem"></p>
+            <div class="row" style="margin:.25rem 0 .5rem;flex-wrap:wrap">
+              <input id="lkq" type="search" placeholder="Words" size="16">
+              <select id="lktype"><option value="">Searches and AI chats</option><option value="search">Searches only</option><option value="ai">AI chats only</option></select>
+              <label>From <input id="lkfrom" type="date"></label>
+              <label>to <input id="lkto" type="date"></label>
+              <button id="lkgo" type="button" class="small">Search</button>
+              <button id="lkexport" type="button" class="small">Export CSV</button>
+            </div>
+          </div>
         </div>
         <div class="row" style="margin:.5rem 0" id="alfilters">
           <input id="alemail" type="search" placeholder="One student's email (optional)" size="30">
