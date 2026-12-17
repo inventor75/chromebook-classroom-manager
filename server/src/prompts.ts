@@ -13,12 +13,15 @@
 // source "prompt", prompt_id) on the Alerts page, which only admins and counselors can open. Teachers see nothing:
 // not even the red mark a concerning search gives.
 //
-// Kept: flagged prompts as long as their safety alert (Safety alerts "Keep the log" days); every other prompt is
-// deleted after keepDays (1 to 30, default 7). Turning the feature off deletes the unflagged ones at once.
-// Nobody can list unflagged prompts: there is no page or API for them.
+// Kept: every prompt, for the number of days an admin sets (Settings -> Safety alerts -> AI chatbot prompts, "Keep
+// the history"), forever by default, so the school has the raw record of how students use AI (Dec 17: Brandon's
+// school builds parent reports from it). Admins and counselors search them on the Alerts page ("AI chatbot history"
+// tab); admins can export them as CSV (records.ts). Turning the feature off stops recording but keeps what was
+// recorded. A prompt that is part of a safety alert is kept as long as the alert, even past the days set here.
 import { db } from "./db.js";
 import { getSetting, setSetting } from "./config.js";
 import { allConcerningWords, logConcerning } from "./concerning.js";
+import { KEEP_CHOICES, cleanKeepDays } from "./keep.js";
 
 /**
  * The AI chat sites checked. Must match the "matches" of aiprompts.js in extension/manifest.json (a test checks).
@@ -53,24 +56,25 @@ export function aiSiteFor(host: unknown): (typeof AI_SITES)[number] | null {
 export const MAX_PROMPT = 4000; // characters kept of one prompt
 export const PROMPT_VERSION = "0.23.0"; // first extension that sends prompts
 
-// ---------- settings (settings table: prompts.enabled "1"/"0", prompts.keepDays) ----------
+// ---------- settings (settings table: prompts.enabled "1"/"0", prompts.retainDays: 0 = forever) ----------
+// prompts.keepDays (1 to 30, the old "delete unflagged after" setting before Dec 17) is no longer read.
 export interface PromptSettings { enabled: boolean; keepDays: number }
 export function promptSettings(): PromptSettings {
-  const d = Number(getSetting("prompts.keepDays") ?? 7);
-  return { enabled: getSetting("prompts.enabled") === "1", keepDays: Number.isFinite(d) ? Math.max(1, Math.min(30, Math.round(d))) : 7 };
+  return { enabled: getSetting("prompts.enabled") === "1", keepDays: cleanKeepDays(getSetting("prompts.retainDays"), 0) };
 }
-/** Saves the fields given. Turning it off deletes every unflagged prompt straight away. */
+/** Saves the fields given. Turning it off stops recording; nothing already kept is deleted. */
 export function savePromptSettings(b: any, now = Date.now()): PromptSettings {
   if (b?.enabled !== undefined) setSetting("prompts.enabled", b.enabled === true ? "1" : "0");
-  if (b?.keepDays !== undefined) setSetting("prompts.keepDays", String(Math.max(1, Math.min(30, Math.round(Number(b.keepDays) || 7)))));
-  if (!promptSettings().enabled) db.prepare("DELETE FROM ai_prompts WHERE flagged = 0").run();
-  else prunePrompts(now);
+  if (b?.keepDays !== undefined) setSetting("prompts.retainDays", String(cleanKeepDays(b.keepDays, 0)));
+  prunePrompts(now);
   return promptSettings();
 }
-/** What the Settings page shows: the settings, the sites, and counts only (never the text). */
+/** What the Settings page shows: the settings, the sites, and counts only (the text is on the Alerts page). */
 export function promptSettingsForPage(now = Date.now()) {
   const c = db.prepare("SELECT COUNT(*) AS n, COALESCE(SUM(flagged), 0) AS f FROM ai_prompts WHERE at >= ?").get(now - 7 * 86_400_000) as { n: number; f: number };
-  return { ...promptSettings(), sites: AI_SITES.map((s) => s.path ? `${s.host}${s.path}` : s.host), lastWeek: Number(c.n), flaggedLastWeek: Number(c.f), extensionVersion: PROMPT_VERSION };
+  const all = db.prepare("SELECT COUNT(*) AS n, MIN(at) AS first FROM ai_prompts").get() as { n: number; first: number | null };
+  return { ...promptSettings(), keepChoices: KEEP_CHOICES, sites: AI_SITES.map((s) => s.path ? `${s.host}${s.path}` : s.host), lastWeek: Number(c.n),
+    flaggedLastWeek: Number(c.f), kept: Number(all.n), firstAt: all.first, extensionVersion: PROMPT_VERSION };
 }
 
 // ---------- word lists ----------
@@ -135,10 +139,13 @@ export function promptsAfter(afterId: number, limit: number) {
 }
 export const maxPromptId = () => (db.prepare("SELECT COALESCE(MAX(id), 0) AS m FROM ai_prompts").get() as { m: number }).m;
 
-/** Deletes unflagged prompts older than keepDays, and flagged ones whose safety alert is gone. index.ts, hourly. */
+/**
+ * Deletes prompts older than the days set (none when it is "forever", the default), except ones that are part of a
+ * safety alert still on the Alerts page. index.ts, hourly.
+ */
 export function prunePrompts(now = Date.now()) {
   const { keepDays } = promptSettings();
-  const a = db.prepare("DELETE FROM ai_prompts WHERE flagged = 0 AND at < ?").run(now - keepDays * 86_400_000).changes;
-  const b = db.prepare("DELETE FROM ai_prompts WHERE flagged = 1 AND id NOT IN (SELECT prompt_id FROM concerning_log WHERE prompt_id IS NOT NULL)").run().changes;
-  return Number(a) + Number(b);
+  if (!keepDays) return 0;
+  return Number(db.prepare("DELETE FROM ai_prompts WHERE at < ? AND id NOT IN (SELECT prompt_id FROM concerning_log WHERE prompt_id IS NOT NULL)")
+    .run(now - keepDays * 86_400_000).changes);
 }

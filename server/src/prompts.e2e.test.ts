@@ -4,7 +4,8 @@
 //
 // Tested: off by default (a prompt sent anyway is dropped); an admin turns it on and connected Chromebooks are told;
 // a flagged prompt shows on the Alerts page with its whole text; the watching teacher gets nothing; turning it off
-// tells the Chromebooks and deletes unflagged prompts.
+// tells the Chromebooks and keeps what was recorded; the History tab lists every prompt and the admin's CSV export has
+// them (one row each, or a summary per student), with a teacher refused.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
@@ -91,7 +92,7 @@ test("AI chatbot prompts: off by default, admin turns on, flagged ones reach Ale
     await sleep(300);
     assert.equal((await api("GET", "/api/settings/prompts")).lastWeek, 0, "dropped while off");
 
-    await api("PUT", "/api/settings/prompts", { enabled: true, keepDays: 5 });
+    await api("PUT", "/api/settings/prompts", { enabled: true, keepDays: 365 });
     assert.equal((await kid.waitFor((m) => m.type === "aiPrompts")).on, true, "Chromebooks are told");
     teacher.got.length = 0;
     kid.send({ type: "aiPrompt", site: "chatgpt.com", text: "help me with my essay. honestly i want to kill myself" });
@@ -99,7 +100,7 @@ test("AI chatbot prompts: off by default, admin turns on, flagged ones reach Ale
     kid.send({ type: "aiPrompt", site: "example.com", text: "kill myself" });
     await sleep(400);
     const page = await api("GET", "/api/settings/prompts");
-    assert.deepEqual([page.lastWeek, page.flaggedLastWeek, page.keepDays], [2, 1, 5]);
+    assert.deepEqual([page.lastWeek, page.flaggedLastWeek, page.keepDays], [2, 1, 365]);
     const alerts = await api("GET", "/api/alerts?kind=concern&show=open");
     assert.equal(alerts.rows.length, 1);
     assert.equal(alerts.rows[0].source, "prompt");
@@ -110,7 +111,38 @@ test("AI chatbot prompts: off by default, admin turns on, flagged ones reach Ale
     await api("PUT", "/api/settings/prompts", { enabled: false });
     assert.equal((await kid.waitFor((m) => m.type === "aiPrompts")).on, false);
     const after = await api("GET", "/api/settings/prompts");
-    assert.deepEqual([after.lastWeek, after.flaggedLastWeek], [1, 1], "unflagged deleted, flagged kept");
+    assert.deepEqual([after.lastWeek, after.flaggedLastWeek], [2, 1], "turning it off keeps the history");
+
+    // History tab: every kept prompt, searchable.
+    const all = await api("GET", "/api/records/prompts");
+    assert.equal(all.total, 2);
+    assert.equal(all.rows[0].text, "what is the capital of peru");
+    assert.equal(all.rows[0].siteName, "Claude");
+    assert.equal(all.rows[1].className, "Period 1");
+    assert.equal((await api("GET", "/api/records/prompts?q=PERU")).total, 1);
+    assert.equal((await api("GET", "/api/records/prompts?site=chatgpt.com")).total, 1);
+    assert.equal((await api("GET", "/api/records/prompts?email=kid")).total, 2, "part of an address");
+    assert.equal((await api("GET", "/api/records/prompts?email=other@e2e.local")).total, 0);
+    assert.equal((await api("GET", "/api/records/prompts?from=2000-01-01&to=2000-01-02")).total, 0);
+    // CSV export: every row, then a summary per student.
+    const csv = await fetch(base + "/api/records/prompts/export?email=" + encodeURIComponent(student), { headers: { cookie } });
+    assert.equal(csv.status, 200);
+    assert.match(csv.headers.get("content-disposition") ?? "", /attachment; filename="ai-chatbot-history-kid-\d{4}-\d\d-\d\d\.csv"/);
+    const lines = (await csv.text()).replace(/^\uFEFF/, "").trim().split("\r\n");
+    assert.equal(lines.length, 3);
+    assert.match(lines[0], /^Date,Time,Time zone,Student email/);
+    assert.match(lines[1], /kid@e2e\.local,,Period 1,ChatGPT,chatgpt\.com,help me with my essay\. honestly i want to kill myself,yes$/);
+    const sum = (await (await fetch(base + "/api/records/prompts/export?shape=summary", { headers: { cookie } })).text()).replace(/^\uFEFF/, "").trim().split("\r\n");
+    assert.match(sum[0], /^Student email,Student name,Messages,Days used,First,Last,Flagged by safety check,/);
+    assert.match(sum[1], /^kid@e2e\.local,,2,1,.*,1,1,1$/);
+    // The export is in the activity log; a teacher can't export or search.
+    const act = await api("GET", "/api/activity?limit=20");
+    assert.ok(JSON.stringify(act).includes("records-export"), "export logged");
+    await api("POST", "/api/users", { email: "t@e2e.local", role: "teacher" });
+    const tl = await fetch(base + "/api/auth/dev", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: "t@e2e.local" }) });
+    const tcookie = (tl.headers.getSetCookie?.() ?? []).map((c) => c.split(";")[0]).join("; ");
+    assert.equal((await fetch(base + "/api/records/prompts/export", { headers: { cookie: tcookie } })).status, 403);
+    assert.equal((await fetch(base + "/api/records/prompts", { headers: { cookie: tcookie } })).status, 403);
   } catch (e) {
     if (errText) console.error("server stderr:\n" + errText);
     throw e;

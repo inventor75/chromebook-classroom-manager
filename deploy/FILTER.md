@@ -62,8 +62,10 @@ block other extensions, turn off DNS-over-HTTPS (if you also run a DNS filter), 
 - **Blocked tries**: per student and a school-wide "most blocked" list, with a one-click "Allow for everyone". 90 days.
 - **Bypass attempts**: incognito, VPN/proxy extensions, proxy changes, `data:` pages. 90 days.
 - **Sites visited** (off until switched on): a daily count per site for the whole school, no student names.
-- **Searches** (off until switched on): what students searched for on the main search engines and YouTube. 30 days.
-  Check your school's privacy policy first.
+- **Searches** (off until switched on): what students searched for on the main search engines and YouTube. Kept
+  forever by default ("Keep searches" sets a shorter time). Admins and counselors can also search them on Alerts →
+  Search history, and admins can export them as CSV there. Tell students and parents that searches are recorded and
+  kept, and check your school's privacy policy, before switching it on.
 - **Change log**: every change on the Filters page, one year.
 
 ## AI check of searches (safety alerts)
@@ -76,7 +78,7 @@ recorded since the last check to an AI checker and turns any that score at or ab
 - **What is sent:** only the search words. No name, email, class, Chromebook or time. Email addresses, web
   addresses, @handles and runs of 5 or more digits inside a search are replaced first, and each different search is
   sent once. The server matches the answers back to students itself.
-- **What was sent** lists every batch word for word (kept 30 days, like the searches), so an admin can check it.
+- **What was sent** lists every batch word for word (kept 30 days), so an admin can check it.
 - **Checker:** OpenAI's moderation endpoint (free; OpenAI's data controls page lists it as not used for training and
   not retained). It needs an OpenAI API key, which is stored on the server and never shown again; the
   `OPENAI_API_KEY` environment variable wins if set. Other checkers can be added in `server/src/ai-check.ts`.

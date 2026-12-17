@@ -26,6 +26,8 @@
 //   Records        GET /api/chat-log, /api/chat-archive/:name, /api/concerning [admin]; GET /api/activity [user]
 //   Prompts        GET/PUT /api/settings/prompts [admin] (prompts.ts, AI chatbot prompts, off by default)
 //   Alerts         GET /api/alerts, /api/alerts/count, POST /api/alerts/:kind/:id [admin, counselor] (counselor.ts)
+//   History        GET /api/records/prompts|searches|sites [admin, counselor]; GET /api/records/:kind/export [admin]
+//                  (records.ts: the kept AI chatbot and search history, searchable, CSV export)
 //   Alert emails   GET/PUT /api/settings/email, POST /api/settings/email/test [admin];
 //                  GET/PUT /api/alerts/email, POST /api/alerts/email/test [admin, counselor] (alert-email.ts)
 //   Screenshots    GET /api/screenshots, GET .../:id/image, DELETE .../:id, PUT /api/settings/screenshots [admin];
@@ -85,6 +87,7 @@ import { aiSettingsForPage, listBatches, listLocalModels, localAiUrl, runAiCheck
 import { listBlockedAlerts, listConcernAlerts, openConcernCount, setHandled } from "./counselor.js";
 import { prefsForPage, saveSender, savePrefs, senderForPage, sendTest, addressOf } from "./alert-email.js";
 import { promptSettingsForPage, savePromptSettings } from "./prompts.js";
+import { exportCsv, exportDetail, listPrompts, listSearchRecords, recordSites, type RecordQuery } from "./records.js";
 import { SourceError, addSource, concerningSettings, deleteSource, listConcerning, listSources, refreshSource, saveConcerningSettings, sourceWords } from "./concerning.js";
 import { activityKeepDays, listActivity, logActivity } from "./activity.js";
 import {
@@ -958,7 +961,7 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
     const before = promptSettingsForPage().enabled;
     const r = savePromptSettings(req.body ?? {});
     if (r.enabled !== before) live.promptsChanged();
-    logActivity({ actor: req.user!.email, action: "settings", target: "AI chatbot prompts", detail: `${r.enabled ? "on" : "off"}, unflagged kept ${r.keepDays} days` });
+    logActivity({ actor: req.user!.email, action: "settings", target: "AI chatbot prompts", detail: `${r.enabled ? "on" : "off"}, history kept ${r.keepDays ? `${r.keepDays} days` : "forever"}` });
     return promptSettingsForPage();
   });
 
@@ -967,6 +970,26 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
     const q = (req.query ?? {}) as any;
     const o = { before: Number(q.before) || undefined, email: q.email ? normEmail(String(q.email)) : undefined, open: q.show !== "all" };
     return q.kind === "blocked" ? listBlockedAlerts(o) : listConcernAlerts(o);
+  });
+  // ---- History (records.ts): every kept AI chatbot message and search. Admins and counselors search it; only
+  // admins export it, and each export goes in the activity log.
+  const recordQuery = (q: any): RecordQuery => ({
+    q: q.q ? String(q.q) : undefined, email: q.email ? String(q.email) : undefined, site: q.site ? String(q.site) : undefined,
+    from: q.from ? String(q.from) : undefined, to: q.to ? String(q.to) : undefined, before: Number(q.before) || undefined,
+  });
+  app.get("/api/records/prompts", { preHandler: requireCounselor }, async (req) => listPrompts(recordQuery(req.query ?? {})));
+  app.get("/api/records/searches", { preHandler: requireCounselor }, async (req) => listSearchRecords(recordQuery(req.query ?? {})));
+  app.get("/api/records/sites", { preHandler: requireCounselor }, async () => recordSites());
+  app.get("/api/records/:kind/export", { preHandler: requireAdmin }, async (req, reply) => {
+    const kind = (req.params as any).kind;
+    if (kind !== "prompts" && kind !== "searches") return reply.code(404).send({ error: "Unknown history." });
+    const q = (req.query ?? {}) as any;
+    const shape = q.shape === "summary" ? "summary" : "rows";
+    const o = recordQuery(q);
+    const { stream, filename } = exportCsv(kind, shape, o);
+    logActivity({ actor: req.user!.email, action: "records-export", target: kind === "prompts" ? "AI chatbot history" : "Search history", detail: exportDetail(kind, shape, o) });
+    reply.header("Content-Type", "text/csv; charset=utf-8").header("Content-Disposition", `attachment; filename="${filename}"`).header("Cache-Control", "no-store");
+    return reply.send(stream);
   });
   app.get("/api/alerts/count", { preHandler: requireCounselor }, async () => ({ concern: openConcernCount() }));
   app.post("/api/alerts/:kind/:id", { preHandler: requireCounselor }, async (req, reply) => {

@@ -55,6 +55,7 @@ import { getSetting, setSetting } from "./config.js";
 import { normSites } from "./rulesets.js";
 import { FILTER_CATEGORIES } from "./filter-categories.js";
 import { enabledOnline, listsContaining, onlineEnabled, onlineGens, onlineName } from "./online-lists.js";
+import { cleanKeepDays, keepText } from "./keep.js";
 
 export type FilterMode = "block" | "allowOnly";
 export type YoutubeMode = "off" | "moderate" | "strict";
@@ -833,17 +834,18 @@ export function topBlocked(days = 7, now = Date.now()) {
 //   - "Count sites visited": the extension reports the site (host name only, no page address) of each page opened,
 //     and the server keeps a count per site per day for the whole school. No student names are stored with it.
 //   - "Record student searches": the words a student searches for on the main search engines and YouTube, with the
-//     student's email, so a filter admin can see what needs blocking. Kept SEARCH_DAYS days.
-export const SEARCH_DAYS = 30;
-export interface ReportSettings { visits: boolean; searches: boolean }
+//     student's email, so a filter admin can see what needs blocking, and admins can export it (records.ts). Kept
+//     searchKeepDays days (0 = forever, the default since Dec 17; it was 30 days before).
+export interface ReportSettings { visits: boolean; searches: boolean; searchKeepDays: number }
 export function reportSettings(): ReportSettings {
   const r = parse(getSetting("filter.report"));
-  return { visits: r.visits === true, searches: r.searches === true };
+  return { visits: r.visits === true, searches: r.searches === true, searchKeepDays: cleanKeepDays(r.searchKeepDays, 0) };
 }
 export function saveReportSettings(b: any, actor: string): ReportSettings {
-  const r = { visits: b?.visits === true, searches: b?.searches === true };
+  const was = reportSettings();
+  const r = { visits: b?.visits === true, searches: b?.searches === true, searchKeepDays: cleanKeepDays(b?.searchKeepDays, was.searchKeepDays) };
   setSetting("filter.report", JSON.stringify(r));
-  logFilterChange(actor, "report-save", "Records", `sites visited ${r.visits ? "on" : "off"}; searches ${r.searches ? "on" : "off"}`);
+  logFilterChange(actor, "report-save", "Records", `sites visited ${r.visits ? "on" : "off"}; searches ${r.searches ? "on" : "off"}, kept ${keepText(r.searchKeepDays)}`);
   return r;
 }
 const day = (t: number) => new Date(t).toISOString().slice(0, 10);
@@ -902,11 +904,12 @@ export function dailySummary(now = Date.now()) {
 }
 
 export const FILTER_EVENT_DAYS = 90;
-/** Deletes old records (events 90 days, change log 1 year, searches 30 days, visit counts 90 days). index.ts runs it every 6 h. */
+/** Deletes old records (events 90 days, change log 1 year, searches as set (forever by default), visit counts 90 days). index.ts runs it every 6 h. */
 export function pruneFilterEvents(now = Date.now()) {
   db.prepare("DELETE FROM filter_events WHERE at < ?").run(now - FILTER_EVENT_DAYS * 86_400_000);
   db.prepare("DELETE FROM filter_log WHERE at < ?").run(now - 365 * 86_400_000);
-  db.prepare("DELETE FROM filter_searches WHERE at < ?").run(now - SEARCH_DAYS * 86_400_000);
+  const keep = reportSettings().searchKeepDays;
+  if (keep) db.prepare("DELETE FROM filter_searches WHERE at < ?").run(now - keep * 86_400_000);
   db.prepare("DELETE FROM filter_visits WHERE day < ?").run(day(now - FILTER_EVENT_DAYS * 86_400_000));
 }
 

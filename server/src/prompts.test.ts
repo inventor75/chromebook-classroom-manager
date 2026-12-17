@@ -102,23 +102,30 @@ test("prompts are not sent to the AI check when the feature is off", async () =>
   delete process.env.LOCAL_AI_URL;
 });
 
-test("unflagged prompts are deleted after keepDays; flagged ones stay with their alert; off deletes unflagged now", () => {
-  pr.savePromptSettings({ enabled: true, keepDays: 3 });
+test("prompts are kept forever by default; a set number of days deletes older ones except alert ones; off keeps them", () => {
   const day = 86_400_000, now = Date.now();
-  pr.savePrompt({ email: "a@s.test", classId: null, site: "chatgpt.com", text: "old homework" }, now - 4 * day);
-  pr.savePrompt({ email: "a@s.test", classId: null, site: "chatgpt.com", text: "old and i want to die" }, now - 4 * day);
+  pr.savePromptSettings({ enabled: true });
+  assert.equal(pr.promptSettings().keepDays, 0, "forever by default");
+  pr.savePrompt({ email: "a@s.test", classId: null, site: "chatgpt.com", text: "years old homework" }, now - 900 * day);
+  assert.equal(pr.prunePrompts(now), 0);
+  pr.savePromptSettings({ keepDays: 30 });
+  assert.equal(count(), 0, "saving a number of days prunes straight away");
+  pr.savePrompt({ email: "a@s.test", classId: null, site: "chatgpt.com", text: "old homework" }, now - 40 * day);
+  pr.savePrompt({ email: "a@s.test", classId: null, site: "chatgpt.com", text: "old and i want to die" }, now - 40 * day);
   pr.savePrompt({ email: "a@s.test", classId: null, site: "chatgpt.com", text: "new homework" }, now - day);
   assert.equal(pr.prunePrompts(now), 1);
   assert.deepEqual((db.prepare("SELECT text FROM ai_prompts ORDER BY id").all() as any[]).map((r) => r.text), ["old and i want to die", "new homework"]);
-  // The alert is pruned (Safety alerts "Keep the log"): its prompt goes too.
+  // Once its alert is pruned, an old alert prompt goes too.
   db.exec("DELETE FROM concerning_log");
   pr.prunePrompts(now);
   assert.equal(count(), 1);
-  pr.savePrompt({ email: "a@s.test", classId: null, site: "chatgpt.com", text: "i want to die" }, now);
-  pr.savePromptSettings({ enabled: false });
-  assert.equal(count(), 1, "only the flagged one is left");
-  assert.equal(pr.promptSettings().keepDays, 3);
-  assert.equal(pr.savePromptSettings({ keepDays: 99 }).keepDays, 30);
+  // Off stops recording but keeps what's there.
+  pr.savePromptSettings({ enabled: false, keepDays: 0 });
+  assert.equal(count(), 1);
+  assert.equal(pr.savePrompt({ email: "a@s.test", classId: null, site: "chatgpt.com", text: "while off" }), null);
+  assert.equal(pr.savePromptSettings({ keepDays: 99999 }).keepDays, 3650);
+  assert.equal(pr.savePromptSettings({ keepDays: 2 }).keepDays, 7);
+  pr.savePromptSettings({ keepDays: 0 });
 });
 
 test("the Settings page gets counts, never prompt text", () => {

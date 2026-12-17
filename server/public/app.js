@@ -2502,20 +2502,28 @@ async function loadConcerningSettings() {
   await loadAiCheck();
   dirty = false;
 }
+// How long a history is kept (server/src/keep.ts): 0 = forever.
+function keepOptions(sel, choices, now) {
+  const all = choices.includes(now) ? choices : [...choices, now];
+  sel.replaceChildren(...all.map((d) => el("option", { value: String(d), textContent: !d ? "Forever" : d % 365 === 0 ? `${d / 365} year${d === 365 ? "" : "s"}` : `${d} days` })));
+  sel.value = String(now);
+}
 // ---- AI chatbot prompts (server/src/prompts.ts; off by default, needs a student/parent disclosure first) ----
 async function loadPrompts() {
   const p = await api("GET", "/api/settings/prompts");
-  $("pron").checked = p.enabled; $("prdays").value = p.keepDays; $("prver").textContent = p.extensionVersion;
+  keepOptions($("prdays"), p.keepChoices, p.keepDays);
+  $("pron").checked = p.enabled; $("prver").textContent = p.extensionVersion;
   $("prsites").textContent = `Sites: ${p.sites.join(", ")}.`;
-  $("prcount").textContent = p.enabled || p.lastWeek ? `Last 7 days: ${p.lastWeek} message${p.lastWeek === 1 ? "" : "s"} kept, ${p.flaggedLastWeek} flagged.` : "";
+  $("prcount").textContent = p.enabled || p.kept ? `Last 7 days: ${p.lastWeek} message${p.lastWeek === 1 ? "" : "s"}, ${p.flaggedLastWeek} flagged. Kept in all: ${p.kept.toLocaleString()}${p.firstAt ? ` since ${new Date(p.firstAt).toLocaleDateString()}` : ""}.` : "";
 }
 $("prsave").onclick = async () => {
   const on = $("pron").checked;
   try {
-    const was = (await api("GET", "/api/settings/prompts")).enabled;
-    if (on && !was && !confirm("Have students and parents been told that messages sent to AI chatbots on school Chromebooks are read and checked for safety?\n\nOnly turn this on if they have.")) return;
-    if (!on && was && !confirm("Turn it off? Messages that weren't flagged are deleted now. Flagged ones stay on the Alerts page.")) return;
-    await api("PUT", "/api/settings/prompts", { enabled: on, keepDays: Number($("prdays").value) || 7 });
+    const before = await api("GET", "/api/settings/prompts"), was = before.enabled;
+    if (on && !was && !confirm("Have students and parents been told that messages sent to AI chatbots on school Chromebooks are recorded, kept and checked for safety?\n\nOnly turn this on if they have.")) return;
+    const keep = Number($("prdays").value) || 0;
+    if (keep && keep !== before.keepDays && !confirm(`Delete AI chatbot messages older than ${keep} days? Messages that are part of a safety alert stay.`)) return;
+    await api("PUT", "/api/settings/prompts", { enabled: on, keepDays: keep });
     await loadPrompts();
     saved("prmsg", on ? "Saved. Chromebooks with extension 0.23.0 or later start within moments." : "Saved.");
   } catch (err) { failed("prmsg", err); }
@@ -2751,7 +2759,7 @@ const ACT_WORDS = {
   "class-delete": "Deleted a class", "join-code": "Put up a join code", joined: "Joined with a code",
   "device-remove": "Removed a Chromebook", "device-rename": "Renamed a Chromebook", "user-create": "Added an account", "user-remove": "Removed an account",
   "user-role": "Changed a role", "user-password": "Set a password", "user-google": "Changed a Google link",
-  settings: "Changed settings", screenshot: "Took a screenshot", "screenshot-view": "Looked at a screenshot", "screenshot-delete": "Deleted a screenshot",
+  settings: "Changed settings", "records-export": "Exported history", screenshot: "Took a screenshot", "screenshot-view": "Looked at a screenshot", "screenshot-delete": "Deleted a screenshot",
 };
 let actOldest = null;
 // The activity log (GET /api/activity, server/src/activity.ts), 100 rows at a time; more = load the next older 100.
@@ -3096,6 +3104,8 @@ function showHistory(m) {
 let alKind = "concern", alNext = null;
 const AL_HELP = {
   concern: "Searches and page titles that matched a concerning-content word list, searches the AI check flagged, and (if the school turned it on) messages students sent to AI chatbots that were flagged. Nothing was blocked because of these.",
+  prompts: "Every message students sent to AI chatbots on school Chromebooks, kept as set in Settings → Safety alerts → AI chatbot prompts. Search by words, student, site or dates. Admins can export what matches.",
+  searches: "Every search students made on Google, Bing, YouTube and the other main search engines, kept as set in Filters → Searches. Search by words, student, site or dates. Admins can export what matches.",
   blocked: "Blocked tries on sites from the adult, dating, gambling, drugs or hate and violence block lists (when the school has them switched on), and blocked addresses that contain a concerning word. Ordinary blocks are left out.",
 };
 const alWhen = (t) => new Date(t).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -3146,8 +3156,13 @@ function alertRow(r) {
     el("td", { title: r.url }, (r.url || r.host).replace(/^https?:\/\//, "").slice(0, 90)), el("td", {}, mark, done));
 }
 async function loadAlerts(more = false) {
-  for (const [id, k] of [["altabconcern", "concern"], ["altabblocked", "blocked"]]) $(id).classList.toggle("on", alKind === k);
+  for (const [id, k] of [["altabconcern", "concern"], ["altabblocked", "blocked"], ["altabprompts", "prompts"], ["altabsearches", "searches"]]) $(id).classList.toggle("on", alKind === k);
   $("alhelp").textContent = AL_HELP[alKind];
+  const rec = alKind === "prompts" || alKind === "searches";
+  $("rcbox").classList.toggle("hidden", !rec);
+  $("alfilters").classList.toggle("hidden", rec);
+  $("alshowall").parentElement.classList.toggle("hidden", rec);
+  if (rec) return loadRecords(more);
   $("alhead").replaceChildren(el("tr", {}, ...(alKind === "concern" ? ["When", "Student", "List", "Matched", "Page", ""] : ["When", "Student", "Kind", "Why it's flagged", "Site", ""]).map((h) => el("th", {}, h))));
   const q = new URLSearchParams({ kind: alKind, show: $("alshowall").checked ? "all" : "open" });
   const email = $("alemail").value.trim();
@@ -3163,6 +3178,65 @@ async function loadAlerts(more = false) {
 }
 $("altabconcern").onclick = () => { alKind = "concern"; loadAlerts().catch(showErr); };
 $("altabblocked").onclick = () => { alKind = "blocked"; loadAlerts().catch(showErr); };
+$("altabprompts").onclick = () => { alKind = "prompts"; loadAlerts().catch(showErr); };
+$("altabsearches").onclick = () => { alKind = "searches"; loadAlerts().catch(showErr); };
+
+// ---- Alerts page: History tabs (server/src/records.ts) ----
+// Every kept AI chatbot message (Settings -> Safety alerts -> AI chatbot prompts) and every recorded search (Filters ->
+// Searches), newest first, 200 at a time, searchable by words, student, site and dates. Admins can export what matches
+// as CSV: every row, or one line per student with counts (for parent reports). Counselors can search but not export.
+let rcSites = null;
+const rcQuery = () => {
+  const q = new URLSearchParams();
+  for (const [k, id] of [["q", "rcq"], ["email", "rcemail"], ["site", "rcsite"], ["from", "rcfrom"], ["to", "rcto"]]) { const v = $(id).value.trim(); if (v) q.set(k, v); }
+  return q;
+};
+function longText(full, n = 220) {
+  const box = el("div", { style: "white-space:pre-wrap", textContent: full.length > n ? full.slice(0, n) + "…" : full });
+  if (full.length <= n) return box;
+  const more = el("button", { className: "small quiet", textContent: "Show all" });
+  more.onclick = () => { const open = more.textContent === "Show all"; box.textContent = open ? full : full.slice(0, n) + "…"; more.textContent = open ? "Show less" : "Show all"; };
+  return el("div", {}, box, more);
+}
+const rcStudent = (r) => el("td", {}, el("button", { className: "linkbtn", textContent: r.name || r.email, title: "Only this student",
+  onclick: () => { $("rcemail").value = r.email; loadRecords().catch(showErr); } }), r.name ? el("div", { className: "muted small", textContent: r.email }) : null);
+async function loadRecords(more = false) {
+  const ai = alKind === "prompts";
+  if (!rcSites) rcSites = await api("GET", "/api/records/sites");
+  const sel = $("rcsite"), keep = sel.value, list = ai ? rcSites.ai : rcSites.searches;
+  if (sel.dataset.kind !== alKind) {
+    sel.replaceChildren(el("option", { value: "", textContent: "Every site" }), ...list.map((x) => el("option", { value: x.site, textContent: `${x.name} (${x.n})` })));
+    sel.dataset.kind = alKind;
+    sel.value = list.some((x) => x.site === keep) ? keep : "";
+  }
+  $("rcexport").classList.toggle("hidden", me.role !== "admin");
+  $("alhead").replaceChildren(el("tr", {}, ...(ai ? ["When", "Student", "Class", "AI site", "Message"] : ["When", "Student", "Searched on", "Searched for"]).map((h) => el("th", {}, h))));
+  const q = rcQuery();
+  if (more && alNext) q.set("before", alNext);
+  const res = await api("GET", `/api/records/${alKind}?` + q);
+  alNext = res.next;
+  const rows = res.rows.map((r) => ai
+    ? el("tr", {}, el("td", {}, alWhen(r.at)), rcStudent(r), el("td", {}, r.className || ""),
+      el("td", {}, r.siteName, r.flagged ? el("div", {}, el("span", { className: "tag", textContent: "flagged", title: "This message is also on the Concerning searches tab" })) : null),
+      el("td", {}, longText(r.text)))
+    : el("tr", {}, el("td", {}, alWhen(r.at)), rcStudent(r), el("td", {}, r.engine.replace(/^www\./, "")), el("td", {}, longText(r.query))));
+  if (more) $("allist").append(...rows);
+  else $("allist").replaceChildren(...(rows.length ? rows : [el("tr", {}, el("td", { colSpan: 5, className: "muted" },
+    q.toString() ? "Nothing matches." : ai ? "No AI chatbot messages kept yet. An admin turns this on in Settings → Safety alerts → AI chatbot prompts." : "No searches recorded yet. An admin or filter admin turns this on in Filters → Searches."))]));
+  $("rccount").textContent = `${res.total.toLocaleString()} ${ai ? "message" : "search"}${res.total === 1 ? "" : ai ? "s" : "es"} ${res.total === 1 ? "matches" : "match"}.`;
+  $("almore").classList.toggle("hidden", !alNext);
+  $("alnote").textContent = "";
+}
+const rcExport = (shape) => {
+  const q = rcQuery(); q.set("shape", shape);
+  location.href = `/api/records/${alKind}/export?` + q; // a download (Content-Disposition), the page stays
+};
+$("rcexrows").onclick = () => rcExport("rows");
+$("rcexsum").onclick = () => rcExport("summary");
+$("rcgo").onclick = () => loadRecords().catch(showErr);
+$("rcclear").onclick = () => { for (const id of ["rcq", "rcemail", "rcsite", "rcfrom", "rcto"]) $(id).value = ""; loadRecords().catch(showErr); };
+for (const id of ["rcq", "rcemail"]) $(id).onkeydown = (e) => { if (e.key === "Enter") loadRecords().catch(showErr); };
+for (const id of ["rcsite", "rcfrom", "rcto"]) $(id).onchange = () => loadRecords().catch(showErr);
 $("alshowall").onchange = () => loadAlerts().catch(showErr);
 $("alrefresh").onclick = () => { loadAlerts().catch(showErr); loadAlertCount(); };
 $("alemail").onkeydown = (e) => { if (e.key === "Enter") loadAlerts().catch(showErr); };

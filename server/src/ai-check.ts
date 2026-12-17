@@ -9,7 +9,7 @@
 // WHAT LEAVES THE SERVER: only the search words, after scrub() below takes out email addresses, web addresses,
 // @handles and long numbers. No name, email, class, device or time is sent. The checker answers in the same order,
 // and the server matches each answer back to the student here; that match never leaves the server. Each batch's exact
-// text is stored in concerning_ai_batches (kept SEARCH_DAYS days, like the searches) and shown on the Settings page.
+// text is stored in concerning_ai_batches (kept BATCH_DAYS = 30 days) and shown on the Settings page.
 //
 // Checkers: "openai-moderation" (OpenAI's free moderation endpoint, omni-moderation-latest; per OpenAI's data controls
 // page it is not used for training and not retained), and "local" (a language model the school runs itself, so the
@@ -34,7 +34,8 @@ import { db } from "./db.js";
 import { flagPrompt, maxPromptId, promptSettings, promptsAfter } from "./prompts.js";
 import { getSetting, setSetting } from "./config.js";
 import { logConcerning } from "./concerning.js";
-import { reportSettings, SEARCH_DAYS } from "./filtering.js";
+import { reportSettings } from "./filtering.js";
+const BATCH_DAYS = 30; // "What was sent" records kept this long
 
 // ---------- settings ----------
 /** The AI checker's categories, as shown to admins, with the checker's own category names under each. */
@@ -465,7 +466,7 @@ export function listBatches(limit = 50) {
     .map((r) => ({ id: r.id, at: r.at, provider: r.provider, kind: r.kind, searches: r.searches, sent: JSON.parse(r.sent), flagged: r.flagged, ms: r.ms, error: r.error }));
 }
 export function pruneBatches(now = Date.now()) {
-  db.prepare("DELETE FROM concerning_ai_batches WHERE at < ?").run(now - SEARCH_DAYS * 86_400_000);
+  db.prepare("DELETE FROM concerning_ai_batches WHERE at < ?").run(now - BATCH_DAYS * 86_400_000);
 }
 
 /** Checks every minute whether a run is due: checker on, inside school hours, and everyMinutes since the last run. */

@@ -151,6 +151,10 @@ Docker:
       AI chatbots (ChatGPT, Claude, Gemini and others) is checked like searches; only flagged messages are kept past a
       few days, and they go to Alerts only (teachers get nothing). **A school must tell students and parents before
       turning it on** (deploy/AI-PROMPTS.md).
+- [x] AI chatbot and search history (2026-12-17): every AI chatbot message and recorded search is kept (forever by
+      default, admin-set time), searchable on Alerts → AI chatbot history / Search history (admins and counselors),
+      with admin CSV export for one student or everyone (every row, or a summary per student for parent reports).
+      **Schools need a student and parent disclosure to use it** (deploy/AI-PROMPTS.md).
 - [x] Alert emails (2026-12-16): counselors and admins can get an email when a new alert shows up (right away or a
       daily summary, with quiet hours), sent through the school's own mail account.
 - [x] Timed focus sessions (2026-12-10): the class timer's "When it ends" can start a mode ("Start a mode…" opens a

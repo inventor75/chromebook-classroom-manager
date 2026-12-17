@@ -4,7 +4,8 @@ Settings → Safety alerts → **AI chatbot prompts** lets the safety alerts loo
 (ChatGPT, Claude, Gemini, Copilot, Perplexity, Character.AI and the other sites listed there) on school Chromebooks.
 
 **It is off by default. Before you turn it on, your school must tell students and parents** (guardians) that messages
-students send to AI chatbots on school devices are read and checked for safety: for example in the acceptable use
+students send to AI chatbots on school devices are **recorded, kept, checked for safety, and may be shared with
+parents** (for example in reports on how students use AI): for example in the acceptable use
 policy or the student/parent technology agreement they sign. Check your district's and state's rules too (in the US,
 for example FERPA, COPPA, CIPA and any state student-privacy law), and your data agreements if you use an online AI
 checker. The Settings page shows this note next to the switch and asks again when you turn it on.
@@ -23,16 +24,29 @@ checker. The Settings page shows this note next to the switch and asks again whe
   counselors can open that page. Teachers see nothing from this, not even the red mark a concerning search gives.
 - The student's extension pop-up says "Messages you send to AI chatbots are checked for safety" while it is on.
 
-## What is kept
+## What is kept: the AI chatbot history
 
-- **Messages that aren't flagged:** nobody can read them (there is no page for them), and they are deleted after the
-  days set in Settings (1 to 30, default 7). Turning the feature off deletes them at once.
-- **Flagged messages:** kept as long as their safety alert ("Keep the log" in Safety alerts), then deleted with it.
+- **Every message is kept** on your server, **forever by default**. An admin can choose a shorter time in Settings
+  (Keep the history: 10 years down to 30 days). Messages that are part of a safety alert stay as long as the alert.
+  Turning the feature off stops recording; what was already kept stays.
+- **Alerts → AI chatbot history** lists every kept message, newest first: when, student, class, AI site and the
+  message. Search it by words, by student (whole email or part of one), by site and by dates. **Admins and counselors**
+  can open it. Teachers can't.
+- **Export (admins only)**: two buttons export whatever the search matches, for one student or the whole school, as a
+  CSV file that opens in Excel or Google Sheets:
+  - *Every row*: date, time and time zone, student email and name, class, AI site, message, and whether the safety
+    check flagged it.
+  - *Summary per student*: messages, days used, first and last use, flagged count, and a column per AI site. A good
+    start for a parent report on AI use.
+  Every export is written to the activity log (who, what and which filters).
+- **Search history** works the same way: Filters → Searches records searches (off until switched on, kept forever by
+  default, "Keep searches" sets a shorter time), and Alerts → Search history searches and exports them.
 - The AI check's "What was sent" list records only how many chatbot messages went in each batch, not their text.
 
 ## For developers
 
-Server: `server/src/prompts.ts` (sites, settings, storing, word-list check, pruning), the prompt pass in
+Server: `server/src/prompts.ts` (sites, settings, storing, word-list check, pruning), `server/src/records.ts` (the
+History tabs and CSV export, `/api/records/...`), `server/src/keep.ts` (how long histories are kept), the prompt pass in
 `server/src/ai-check.ts` (`checkPrompts`), `onAiPrompt` in `server/src/index.ts`, migration 22 (`ai_prompts`,
 `concerning_log.prompt_id`). Extension: `extension/aiprompts.js` (content script), the "AI chatbot prompts" section of
 `extension/background.js`. The site list lives in three places that a test (`prompts.test.ts`) keeps in step:

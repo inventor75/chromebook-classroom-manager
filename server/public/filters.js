@@ -647,12 +647,25 @@ $("fbyreload").onclick = () => loadBypass().catch(showErr);
 // Switches the school-wide records on or off: site visits and searches ({type:"visit"} from extension/filter.js).
 // Changing them sends a new policy to every Chromebook, since the policy says what to report.
 async function saveReport() {
-  try { F.report = await api("PUT", "/api/filter/report", { visits: $("freportvisits").checked, searches: $("freportsearches").checked }); }
+  try { F.report = await api("PUT", "/api/filter/report", { visits: $("freportvisits").checked, searches: $("freportsearches").checked, searchKeepDays: Number($("fskeep").value) || 0 }); }
   catch (e) { showErr(e); }
 }
 $("freportvisits").onchange = saveReport;
 $("freportsearches").onchange = () => {
-  if ($("freportsearches").checked && !confirm("Record what students search for? Filter admins and admins can read it for 30 days.")) { $("freportsearches").checked = false; return; }
+  if ($("freportsearches").checked && !confirm("Record what students search for? Filter admins, admins and counselors can read it, and admins can export it. Students and parents should be told first.")) { $("freportsearches").checked = false; return; }
+  saveReport();
+};
+// How long searches are kept (0 = forever). Same choices as the AI chatbot history (server/src/keep.ts).
+const KEEP_CHOICES = [0, 3650, 1825, 1095, 730, 365, 180, 90, 30];
+function fillKeep() {
+  const sel = $("fskeep"), now = F.report.searchKeepDays ?? 0;
+  const all = KEEP_CHOICES.includes(now) ? KEEP_CHOICES : [...KEEP_CHOICES, now];
+  sel.replaceChildren(...all.map((d) => el("option", { value: String(d), textContent: !d ? "Forever" : d % 365 === 0 ? `${d / 365} year${d === 365 ? "" : "s"}` : `${d} days` })));
+  sel.value = String(now);
+}
+$("fskeep").onchange = () => {
+  const d = Number($("fskeep").value) || 0;
+  if (d && !confirm(`Delete searches older than ${d} days? This can't be undone.`)) { fillKeep(); return; }
   saveReport();
 };
 // Records: most-visited sites (host names only), if counting visits is on.
@@ -668,6 +681,7 @@ $("fvq").onkeydown = (e) => { if (e.key === "Enter") loadVisits().catch(showErr)
 // Records: what students searched for on the main search engines and YouTube, if recording searches is on.
 async function loadSearches() {
   $("freportsearches").checked = F.report.searches;
+  fillKeep();
   const student = $("fsstudent").value.trim();
   const list = await api("GET", `/api/filter/searches?q=${encodeURIComponent($("fsq").value.trim())}${student ? `&email=${encodeURIComponent(student)}` : ""}`);
   $("fslist").replaceChildren(...(list.length ? list.map((s) => el("tr", {}, el("td", {}, when(s.at)), el("td", {}, s.email), el("td", {}, s.engine.replace(/^www\./, "")), el("td", {}, s.query)))

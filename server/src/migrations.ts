@@ -21,6 +21,8 @@
 //   v19 online_hits (online-lists.ts, sites on online lists that Chromebooks ran into, shared with every Chromebook)
 //   v20 users.watch_only (index.ts)                v21 counselor role, alert_reviews (counselor.ts)
 //   v22 ai_prompts, concerning_log.prompt_id (prompts.ts, what students send to AI chatbots, off by default)
+//   v23 alert_email_prefs, alert_email_queue (alert-email.ts)
+//   v24 email indexes on ai_prompts and filter_searches (records.ts, the kept histories)
 //
 // Note on comments inside old migrations: they describe the database as it was when that migration shipped. For
 // example v2 says a local username never contains "@"; today local accounts use an email address as the username
@@ -704,6 +706,17 @@ CREATE TABLE alert_email_queue (
   high       INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX idx_alert_email_queue_user ON alert_email_queue (user_email);
+`);
+    },
+  },
+  {
+    version: 24,
+    name: "History lookups by student",
+    // records.ts: admins search and export the kept search and AI chatbot history by student, so both get an email index.
+    up: (db) => {
+      db.exec(`
+CREATE INDEX IF NOT EXISTS idx_ai_prompts_email ON ai_prompts (email, at);
+CREATE INDEX IF NOT EXISTS idx_filtersearch_email ON filter_searches (email, at);
 `);
     },
   },
