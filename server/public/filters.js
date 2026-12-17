@@ -484,6 +484,22 @@ function renderListEditor() {
 // ---------- unblock requests ----------
 let freqWhich = "open";
 const REQ_DECISION = { school: "Allowed for the whole school", student: "Allowed for this student", denied: "Denied" };
+// How long "Allow for <student> only" lasts (the server's DURATIONS in unblock.ts). 1 hour is the default.
+const REQ_FOR = [[30, "30 minutes"], [60, "1 hour"], [120, "2 hours"], [480, "8 hours"], [1440, "1 day"], [10080, "1 week"]];
+const untilWhen = (t) => new Date(t).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" });
+// The Answer cell of a decided request; a time-limited approval that is still open gets an "End now" button.
+function requestAnswer(r) {
+  if (!r.decision) return r.status === "expired" ? "Lapsed when the class ended" : r.teacherAnswer === "no" ? `${r.teacher} said no` : `${r.teacher} opened it for the lesson`;
+  const text = `${REQ_DECISION[r.decision]} by ${r.decidedBy}${r.entry && r.entry !== r.host ? ` (${r.entry})` : ""}`;
+  if (r.decision !== "student" || !r.expiresAt) return text;
+  if (r.expiresAt <= Date.now()) return `${text}, ended ${untilWhen(r.expiresAt)}`;
+  const end = el("button", { className: "quiet small", textContent: "End now", title: "Close the site for this student now" });
+  end.onclick = async () => {
+    end.disabled = true;
+    try { await api("POST", `/api/filter/requests/${r.id}/end`); await loadRequests(); } catch (e) { end.disabled = false; alert(e.message); }
+  };
+  return el("span", {}, `${text}, open until ${untilWhen(r.expiresAt)} `, end);
+}
 // One sentence on what happened to a request before it reached the admins (in class or not, what the teacher said).
 function requestStory(r) {
   const parts = [];
@@ -496,7 +512,7 @@ function requestStory(r) {
   return parts.join(" ");
 }
 // Unblock requests waiting on the admins ("open") or already decided ("done"). Approving writes to the school default
-// or the student's looser exception (adminDecide in server/src/unblock.ts); if another rule still blocks the site for
+// or opens it for that student for a chosen time, 1 hour by default (adminDecide in server/src/unblock.ts); if another rule still blocks the site for
 // that student, the server says so (stillBlocked) and it is shown in an alert.
 async function loadRequests() {
   $("freqopen").className = "small" + (freqWhich === "open" ? " solid" : "");
@@ -508,17 +524,18 @@ async function loadRequests() {
     return $("freqlist").replaceChildren(el("div", { className: "scrollbox" }, el("table", { className: "list" },
       el("thead", {}, el("tr", {}, ...["Asked", "Student", "Site", "Reason", "Answer"].map((h) => el("th", {}, h)))),
       el("tbody", {}, ...list.map((r) => el("tr", {}, el("td", {}, when(r.at)), el("td", {}, r.email), el("td", { title: r.url }, r.host), el("td", {}, r.reason),
-        el("td", {}, r.decision ? `${REQ_DECISION[r.decision]} by ${r.decidedBy}${r.entry && r.entry !== r.host ? ` (${r.entry})` : ""}`
-          : r.status === "expired" ? "Lapsed when the class ended" : r.teacherAnswer === "no" ? `${r.teacher} said no` : `${r.teacher} opened it for the lesson`)))))));
+        el("td", {}, requestAnswer(r))))))));
   }
   $("freqlist").replaceChildren(...list.map((r) => {
     const entry = el("input", { value: r.host, size: 28, title: "What to allow. Shorten it to the main site, or add a path to open only part of it." });
     const note = el("input", { placeholder: "Note to the student (optional)", maxLength: 300, style: "flex:1;min-width:12rem" });
+    const forHow = el("select", { title: `How long ${r.email.split("@")[0]} can use it. It closes by itself afterwards.` },
+      ...REQ_FOR.map(([m, t]) => el("option", { value: String(m), textContent: `for ${t}`, selected: m === 60 })));
     const msg = el("div", { className: "muted" });
     const decide = (decision) => async () => {
       if (decision === "school" && !confirm(`Allow ${entry.value} for every student in the school?`)) return;
       try {
-        const out = await api("POST", `/api/filter/requests/${r.id}`, { decision, entry: entry.value, note: note.value });
+        const out = await api("POST", `/api/filter/requests/${r.id}`, { decision, entry: entry.value, note: note.value, minutes: Number(forHow.value) });
         if (out.stillBlocked) {
           alert(`Saved. But ${r.email} still can't open it: ${out.stillBlocked.why}${out.stillBlocked.from ? ` (${out.stillBlocked.from})` : ""}. Change that rule to open it for them.`);
         }
@@ -538,7 +555,7 @@ async function loadRequests() {
       el("div", { className: "muted", style: "margin:.2rem 0" }, requestStory(r)),
       r.reason ? el("p", { style: "margin:.3rem 0;font-style:italic" }, `"${r.reason}"`) : el("p", { className: "muted", style: "margin:.3rem 0" }, "No reason given."),
       el("div", { className: "row", style: "margin:.3rem 0" }, el("span", { className: "muted" }, "Allow:"), entry, note),
-      el("div", { className: "row", style: "margin:0" }, btn("Allow for the whole school", "primary", "school"), btn(`Allow for ${r.email.split("@")[0]} only`, "solid", "student"),
+      el("div", { className: "row", style: "margin:0" }, btn("Allow for the whole school", "primary", "school"), btn(`Allow for ${r.email.split("@")[0]} only`, "solid", "student"), forHow,
         btn("Deny", "quiet", "denied"), test), msg);
   }));
 }
@@ -694,7 +711,7 @@ const LOG_TEXT = {
   "policy-delete": "Removed a policy", "group-save": "Changed a group", "group-delete": "Deleted a group", "group-add": "Added students to a group",
   "group-remove": "Removed a student from a group", "student-save": "Set a student exception", "student-delete": "Removed a student exception",
   "list-save": "Changed a site list", "list-delete": "Deleted a site list", "report-save": "Changed records settings",
-  "online-on": "Switched on an online list", "request-approve": "Approved an unblock request", "request-deny": "Denied an unblock request", "online-off": "Switched off an online list",
+  "online-on": "Switched on an online list", "request-approve": "Approved an unblock request", "request-deny": "Denied an unblock request", "request-end": "Ended a time-limited unblock early", "online-off": "Switched off an online list",
 };
 // The filter's change log: who changed which rule and when (logFilterChange in server/src/filtering.ts). LOG_TEXT
 // turns action names into words; an unknown one shows as its raw name.

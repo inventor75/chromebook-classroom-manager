@@ -10,7 +10,7 @@
 //     can be unblocked for the whole school.
 //   - Out of class, or passed on by a teacher, the request waits in the admins' queue (Filters → Unblock requests),
 //     where an admin or filter admin approves it for the whole school (the school default's allowed sites), for that
-//     student only (their looser exception), or denies it.
+//     student only for a set time (1 hour by default; the row's expires_at, read by filtering.ts layersFor), or denies it.
 //   - A teacher request still unanswered when the class ends goes to the admins if the school filter blocks the site,
 //     and otherwise lapses (a class mode's block ends with the class anyway).
 // Sites on the Always blocked list can't be requested at all (checked in index.ts before a request is made).
@@ -41,13 +41,22 @@ export interface UnblockRequest {
   classId: number | null; className: string; blockedBy: "filter" | "class"; status: Status;
   teacherAnswer: TeacherAnswer | null; teacher: string; teacherAt: number | null; teacherNote: string; forwarded: boolean;
   decision: Decision | null; entry: string; decidedBy: string; decidedAt: number | null; note: string;
+  expiresAt: number | null; // "allow for this student": when the site closes again (null for older, lasting approvals)
 }
 const toReq = (r: any): UnblockRequest => ({
   id: r.id, at: r.at, email: r.email, url: r.url, host: r.host, reason: r.reason, classId: r.class_id, className: r.class_name,
   blockedBy: r.blocked_by, status: r.status, teacherAnswer: r.teacher_answer, teacher: r.teacher, teacherAt: r.teacher_at,
   teacherNote: r.teacher_note, forwarded: r.forwarded === 1, decision: r.decision, entry: r.entry, decidedBy: r.decided_by,
-  decidedAt: r.decided_at, note: r.note,
+  decidedAt: r.decided_at, note: r.note, expiresAt: r.expires_at ?? null,
 });
+// How long an admin's "allow for this student" lasts. The admin picks one of these (Filters → Unblock requests).
+export const DURATIONS = [30, 60, 120, 480, 1440, 10080]; // minutes: 30 min, 1 hour, 2 hours, 8 hours, 1 day, 1 week
+export const DEFAULT_MINUTES = 60;
+const cleanMinutes = (m: unknown) => (DURATIONS.includes(Number(m)) ? Number(m) : DEFAULT_MINUTES);
+const forHowLong = (ms: number) => {
+  const m = Math.round(ms / 60_000);
+  return m % 1440 === 0 ? (m === 1440 ? "1 day" : m === 10080 ? "1 week" : `${m / 1440} days`) : m % 60 === 0 ? (m === 60 ? "1 hour" : `${m / 60} hours`) : `${m} minutes`;
+};
 const cut = (s: unknown, max: number) => String(s ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 
 /** One request by id, or null. */
@@ -149,16 +158,17 @@ export function adminList(which: "open" | "done", before?: number, limit = 100):
 export const adminCount = () => (db.prepare("SELECT COUNT(*) AS n FROM unblock_requests WHERE status = 'admin'").get() as { n: number }).n;
 
 /**
- * An admin's decision. "school" adds the site to the school default's allowed sites; "student" to that student's own
- * (looser) exception. `entry` lets the admin widen or narrow what is allowed (defaults to the requested site).
+ * An admin's decision. "school" adds the site to the school default's allowed sites; "student" opens it for that
+ * student for `minutes` (one of DURATIONS, 1 hour by default), then it closes by itself. `entry` lets the admin widen or narrow what is allowed (defaults to the requested site).
  * Returns the request and, for an approval, whether the student can now open it (an org unit or stricter rule may
  * still block it).
  */
-export function adminDecide(id: number, actor: string, decision: Decision, entryRaw: unknown, note: unknown, now = Date.now()) {
+export function adminDecide(id: number, actor: string, decision: Decision, entryRaw: unknown, note: unknown, now = Date.now(), minutes: unknown = DEFAULT_MINUTES) {
   const r = getRequest(id);
   if (!r) throw new FilterError("No such request.", 404);
   if (r.status !== "admin") throw new FilterError("This request was already decided.", 409);
   let entry = "";
+  let expiresAt: number | null = null;
   if (decision !== "denied") {
     [entry] = normSites([String(entryRaw ?? "").trim() || r.host]);
     if (!entry) throw new FilterError("That isn't a site address.");
@@ -169,22 +179,29 @@ export function adminDecide(id: number, actor: string, decision: Decision, entry
       s.block = (s.block ?? []).filter((e) => e !== entry);
       savePolicy("default", "", s, actor);
     } else {
-      let ex = db.prepare("SELECT kind, reason, settings, expires_at FROM filter_students WHERE email = ?").get(r.email) as
-        { kind: string; reason: string; settings: string; expires_at: number | null } | undefined;
-      if (ex?.expires_at && ex.expires_at <= now) ex = undefined; // an exception that has ended starts over
+      // Only for a while: the site opens through a time-limited layer (filtering.ts layersFor reads expires_at on this
+      // row), not the student's own exception, so it turns off by itself. Filters → Unblock requests → Decided can end it early.
+      const ex = db.prepare("SELECT kind FROM filter_students WHERE email = ? AND (expires_at IS NULL OR expires_at > ?)").get(r.email, now) as { kind: string } | undefined;
       if (ex?.kind === "stricter") throw new FilterError("This student has a stricter exception, which can't open sites. Change it on the Students page instead.", 409);
-      const settings = ex ? JSON.parse(ex.settings || "{}") : {};
-      settings.allow = [...new Set([...(settings.allow ?? []), entry])];
-      settings.block = (settings.block ?? []).filter((e: string) => e !== entry);
-      saveException(r.email, { kind: "looser", reason: ex?.reason || `Unblock request: ${r.reason || r.host}`, settings, expiresAt: ex?.expires_at ?? null }, actor);
+      expiresAt = now + cleanMinutes(minutes) * 60_000;
     }
   }
-  db.prepare("UPDATE unblock_requests SET status = ?, decision = ?, entry = ?, decided_by = ?, decided_at = ?, note = ?, told = 0 WHERE id = ?")
-    .run(decision === "denied" ? "denied" : "approved", decision, entry, actor, now, cut(note, 300), id);
+  db.prepare("UPDATE unblock_requests SET status = ?, decision = ?, entry = ?, decided_by = ?, decided_at = ?, note = ?, told = 0, expires_at = ? WHERE id = ?")
+    .run(decision === "denied" ? "denied" : "approved", decision, entry, actor, now, cut(note, 300), expiresAt, id);
   logFilterChange(actor, decision === "denied" ? "request-deny" : "request-approve", r.host,
-    `${r.email}${decision === "school" ? ": allowed for the whole school" : decision === "student" ? ": allowed for this student" : ": denied"}`);
+    `${r.email}${decision === "school" ? ": allowed for the whole school" : decision === "student" ? `: allowed for this student for ${forHowLong(expiresAt! - now)}` : ": denied"}`);
   const after = decision === "denied" ? null : testSite(r.email, r.url);
   return { request: getRequest(id)!, stillBlocked: after && !after.allowed ? { why: after.why, from: after.from } : null };
+}
+
+/** Ends a time-limited "allow for this student" now (the student's Chromebook gets the new rules within a minute). */
+export function endTempUnblock(id: number, actor: string, now = Date.now()): UnblockRequest {
+  const r = getRequest(id);
+  if (!r) throw new FilterError("No such request.", 404);
+  if (r.decision !== "student" || !r.expiresAt || r.expiresAt <= now) throw new FilterError("This site isn't open for the student any more.", 409);
+  db.prepare("UPDATE unblock_requests SET expires_at = ? WHERE id = ?").run(now, id);
+  logFilterChange(actor, "request-end", r.host, `${r.email}: ended early`);
+  return getRequest(id)!;
 }
 
 /** Decisions the student hasn't been told about yet (they were offline). */

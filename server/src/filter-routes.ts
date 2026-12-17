@@ -15,7 +15,7 @@
 //   GET  /api/filter/explain, /api/filter/test, /api/filter/student-search            (Students part of the page)
 //   GET  /api/filter/categories/:key, POST|PUT|DELETE /api/filter/lists[/:id]         (site lists)
 //   GET|PUT /api/filter/online, POST /api/filter/online/:id/refresh, GET .../lookup   (online block lists)
-//   GET  /api/filter/requests, POST /api/filter/requests/:id                          (unblock requests queue)
+//   GET  /api/filter/requests, POST /api/filter/requests/:id[/end]                         (unblock requests queue)
 //   GET  /api/check-site                   teachers (requireUser): "Check a site" before class
 //
 // Debugging: a change that saved but didn't reach Chromebooks -> it must go through `change()` (or call
@@ -64,7 +64,7 @@ import {
   testSite,
 } from "./filtering.js";
 import { FILTER_CATEGORIES } from "./filter-categories.js";
-import { adminCount, adminDecide, adminList, requestsBy, type UnblockRequest } from "./unblock.js";
+import { adminCount, adminDecide, adminList, endTempUnblock, requestsBy, type UnblockRequest } from "./unblock.js";
 import { applyStarter, planStarter } from "./filter-starter.js";
 import { CATALOG, enabledOnline, expectedSites, isRefreshing, listOnline, listsContaining, needs, onlineName, refreshList, roomFor, serverRoom, setOnlineEnabled } from "./online-lists.js";
 
@@ -263,11 +263,13 @@ export function registerFilterRoutes(app: FastifyInstance, hooks: FilterHooks) {
     const decision = b?.decision === "school" || b?.decision === "student" || b?.decision === "denied" ? b.decision : null;
     if (!decision) return reply.code(400).send({ error: "Choose allow for the school, allow for this student, or deny." });
     return change(reply, () => {
-      const out = adminDecide(id(req), by(req), decision, b?.entry, b?.note);
+      const out = adminDecide(id(req), by(req), decision, b?.entry, b?.note, Date.now(), b?.minutes);
       hooks.decided(out.request);
       return out;
     });
   });
+  // End a time-limited "allow for this student" early.
+  app.post("/api/filter/requests/:id/end", pre, async (req, reply) => change(reply, () => endTempUnblock(id(req), by(req))));
 
   // Records: the change log, and students' blocked tries and bypass attempts.
   app.get("/api/filter/log", pre, async (req) => listFilterLog(Number((req.query as any).before) || undefined));

@@ -1580,7 +1580,7 @@ function tellStudent(r: unblock.UnblockRequest, by: string): boolean {
     if (s.email !== r.email) continue;
     send(s.socket, {
       type: "unblockDecision", id: r.id, host: r.host, url: r.url, approved: r.status === "approved", by,
-      scope: r.decision ?? r.teacherAnswer, note: r.decision ? r.note : r.teacherNote,
+      scope: r.decision ?? r.teacherAnswer, note: r.decision ? r.note : r.teacherNote, until: r.expiresAt ?? undefined,
     });
     told = true;
   }

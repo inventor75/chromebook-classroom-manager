@@ -527,7 +527,7 @@ export function decide(p: CompiledFilter, rawUrl: string, serverHost = ""): Deci
 // layersFor() collects the layers that apply to one student, in order (default, OUs top-down, label, then looser
 // groups + exception, then stricter groups + exception). explainLayers() folds them into one CompiledFilter and
 // remembers where each entry came from. compileFor() is what index.ts sends to the Chromebook.
-interface Layer { kind: "default" | "ou" | "label" | "group" | "student"; name: string; strict: boolean; s: FilterLayer; id?: number; reason?: string; until?: number | null }
+interface Layer { kind: "default" | "ou" | "label" | "group" | "student" | "temp"; name: string; strict: boolean; s: FilterLayer; id?: number; reason?: string; until?: number | null }
 
 /** The student's OU (directory sync) and policy label (extension policy). */
 export function whereIs(email: string): { ou: string | null; label: string | null } {
@@ -563,13 +563,22 @@ function layersFor(email: string, now: number): Layer[] {
       out.push({ kind: "group", name: g.name, strict, s: cleanLayer(parse(g.settings)), id: g.id, reason: g.reason, until: g.expires_at });
     if (ex && (ex.kind === "stricter") === strict)
       out.push({ kind: "student", name: "This student", strict, s: cleanLayer(parse(ex.settings)), reason: ex.reason, until: ex.expires_at });
+    // Sites an admin opened for this student for a limited time (unblock requests, unblock.ts adminDecide). Looser,
+    // and last among the looser layers, so it beats the school, OU and group blocks; stricter layers still win.
+    if (!strict) {
+      const temp = db.prepare(
+        "SELECT entry, expires_at FROM unblock_requests WHERE email = ? AND status = 'approved' AND decision = 'student' AND expires_at > ? ORDER BY expires_at",
+      ).all(email, now) as { entry: string; expires_at: number }[];
+      if (temp.length) out.push({ kind: "temp", name: "Time-limited unblock", strict: false, s: { allow: [...new Set(temp.map((t) => t.entry))] },
+        reason: "Unblock request", until: Math.max(...temp.map((t) => t.expires_at)) });
+    }
   }
   return out;
 }
 
 /** How a layer is named in "where this rule came from" (these names are also shown to filter admins). */
 const label = (l: Layer) => (l.kind === "default" ? "School default" : l.kind === "ou" ? `Org unit ${l.name}` : l.kind === "label" ? `Label ${l.name}` :
-  l.kind === "group" ? `${l.strict ? "Stricter" : "Looser"} group ${l.name}` : `${l.strict ? "Stricter" : "Looser"} exception for this student`);
+  l.kind === "group" ? `${l.strict ? "Stricter" : "Looser"} group ${l.name}` : l.kind === "temp" ? "Time-limited unblock for this student" : `${l.strict ? "Stricter" : "Looser"} exception for this student`);
 
 // How strict each setting value is, so a stricter layer can only move a setting up this scale, never down.
 const YT_RANK: Record<YoutubeMode, number> = { off: 0, moderate: 1, strict: 2 };
@@ -694,7 +703,7 @@ function explainLayers(email: string, layers: Layer[]): Explained {
     email,
     ou,
     label: lbl,
-    layers: layers.map((l) => ({ kind: l.kind, name: l.kind === "group" || l.kind === "student" ? label(l) : l.kind === "default" ? "School default" : l.name, id: l.id, reason: l.reason, until: l.until ?? null })),
+    layers: layers.map((l) => ({ kind: l.kind, name: l.kind === "group" || l.kind === "student" || l.kind === "temp" ? label(l) : l.kind === "default" ? "School default" : l.name, id: l.id, reason: l.reason, until: l.until ?? null })),
     policy: { v, ...core },
     sources: { mode: modeFrom, allow: Object.fromEntries(finalAllow), block: Object.fromEntries(block), hard: Object.fromEntries(hard), always: Object.fromEntries(always), settings: settingFrom,
       online: Object.fromEntries([...onlineSoft, ...onlineHard, ...onlineAlways].map(([k, v]) => [String(k), v])) },

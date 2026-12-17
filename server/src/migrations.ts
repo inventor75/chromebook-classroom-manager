@@ -720,4 +720,17 @@ CREATE INDEX IF NOT EXISTS idx_filtersearch_email ON filter_searches (email, at)
 `);
     },
   },
+  {
+    version: 25,
+    name: "Time-limited unblocks for one student",
+    // unblock.ts: an admin's "allow for this student" now lasts a set time (1 hour by default) instead of being
+    // written into the student's exception. The site stays open while expires_at is in the future (filtering.ts,
+    // layersFor). Old approvals keep expires_at NULL: they were saved in the exception and are left there.
+    up: (db) => {
+      db.exec(`
+ALTER TABLE unblock_requests ADD COLUMN expires_at INTEGER;
+CREATE INDEX IF NOT EXISTS idx_unblock_temp ON unblock_requests (email, expires_at);
+`);
+    },
+  },
 ];

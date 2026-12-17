@@ -154,7 +154,10 @@ the button, and the server refuses them too.
 - **Out of class**, the request goes straight to **Filters → Unblock requests**. A request that the teacher hasn't
   answered by the end of class goes there too, if the school filter blocks the site.
 - In the queue, an admin or filter admin handles one request at a time. **Allow for the whole school** adds the site
-  to the school default's allowed sites. **Allow for this student only** adds it to the student's own looser exception.
+  to the school default's allowed sites. **Allow for this student only** opens it for that student for a
+  set time, 1 hour unless the admin picks another (30 minutes to 1 week), and then it closes again by itself. Nothing is
+  added to the student's own exception. Under **Decided**, **End now** closes it early. Approvals made before this
+  change were saved in the student's exception and stay there until removed on the Students page.
   **Deny** closes the request. The site box can be edited first (for example, to allow only part of a site), and a
   note goes to the student. If an org unit or stricter rule still blocks the site for that student, the page says so.
 - The student sees the answer on the block page, or in a message window if the page has been closed. Students can

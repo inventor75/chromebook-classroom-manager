@@ -74,15 +74,19 @@ test("a teacher's no can't be passed on; an unanswered request moves to the admi
   assert.deepEqual(moved.map((x) => [x.id, x.status]), [[r2.id, "admin"], [r3.id, "expired"]]);
 });
 
-test("out of class it goes straight to the admins; allowing for one student uses their exception", () => {
+test("out of class it goes straight to the admins; allowing for one student lasts an hour, not in their exception", () => {
   const r = u.createRequest({ ...base, classId: null, className: "" });
   assert.equal(r.status, "admin");
-  const out = u.adminDecide(r.id, A, "student", "games.test", "");
+  const now = Date.now();
+  const out = u.adminDecide(r.id, A, "student", "games.test", "", now);
   assert.equal(out.stillBlocked, null);
-  const ex = f.listExceptions().find((e) => e.email === KID)!;
-  assert.equal(ex.kind, "looser");
-  assert.deepEqual(ex.settings.allow, ["games.test"]);
+  assert.equal(out.request.expiresAt, now + 3600_000);
+  assert.equal(f.listExceptions().find((e) => e.email === KID), undefined); // nothing lasting
+  assert.equal(f.testSite(KID, "https://games.test/").allowed, true);
   assert.equal(f.testSite("other@s.test", "https://games.test/").allowed, false);
+  // an hour later it is blocked again
+  assert.equal(f.compileFor(KID, now + 3600_000 + 1)!.allow.includes("games.test"), false);
+  assert.equal(f.compileFor(KID, now + 3599_000)!.allow.includes("games.test"), true);
   // a stricter exception can't open sites: the admin is told to change it instead
   f.saveException("bad@s.test", { kind: "stricter", reason: "misuse", settings: {} }, A);
   const r2 = u.createRequest({ ...base, email: "bad@s.test", classId: null, className: "" });
@@ -104,12 +108,30 @@ test("a denial is recorded and the student is told", () => {
   assert.equal(u.untold(KID).length, 1);
 });
 
-test("allowing for one student whose old exception has ended starts a fresh exception", () => {
+test("allowing for one student whose old stricter exception has ended works", () => {
   f.saveException(KID, { kind: "stricter", reason: "old", settings: { block: ["x.test"] } }, A);
   db.prepare("UPDATE filter_students SET expires_at = ? WHERE email = ?").run(Date.now() - 1000, KID); // it has ended
   const r = u.createRequest({ ...base, classId: null, className: "" });
   const out = u.adminDecide(r.id, A, "student", "", "");
   assert.equal(out.stillBlocked, null);
-  const ex = f.listExceptions().find((e) => e.email === KID)!;
-  assert.deepEqual([ex.kind, ex.expiresAt, ex.settings.allow], ["looser", null, ["games.test"]]);
+});
+
+test("the admin picks how long; an odd value means 1 hour; End now closes it", () => {
+  f.savePolicy("default", "", { mode: "block", allow: [], block: ["games.test", "two.test"], categories: [] }, A);
+  const now = Date.now();
+  const r = u.createRequest({ ...base, classId: null, className: "" });
+  assert.equal(u.adminDecide(r.id, A, "student", "", "", now, 1440).request.expiresAt, now + 86400_000);
+  const r2 = u.createRequest({ ...base, host: "two.test", url: "https://two.test/", classId: null, className: "" });
+  assert.equal(u.adminDecide(r2.id, A, "student", "", "", now, 99999).request.expiresAt, now + 3600_000);
+  // a looser exception the student already has is left as it was
+  f.saveException(KID, { kind: "looser", reason: "reading", settings: { allow: ["books.test"] } }, A);
+  assert.equal(f.testSite(KID, "https://two.test/").allowed, true);
+  u.endTempUnblock(r2.id, A);
+  assert.equal(f.testSite(KID, "https://two.test/").allowed, false);
+  assert.equal(f.testSite(KID, "https://games.test/").allowed, true);
+  assert.deepEqual(f.listExceptions().find((e) => e.email === KID)!.settings.allow, ["books.test"]);
+  assert.throws(() => u.endTempUnblock(r2.id, A), /isn't open/);
+  // the school-wide choice has no end time
+  const r3 = u.createRequest({ ...base, host: "all.test", url: "https://all.test/", classId: null, className: "" });
+  assert.equal(u.adminDecide(r3.id, A, "school", "", "", now).request.expiresAt, null);
 });
