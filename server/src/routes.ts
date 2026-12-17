@@ -26,7 +26,7 @@
 //   Records        GET /api/chat-log, /api/chat-archive/:name, /api/concerning [admin]; GET /api/activity [user]
 //   Prompts        GET/PUT /api/settings/prompts [admin] (prompts.ts, AI chatbot prompts, off by default)
 //   Alerts         GET /api/alerts, /api/alerts/count, POST /api/alerts/:kind/:id [admin, counselor] (counselor.ts)
-//   History        GET /api/records/prompts|searches|sites [admin, counselor]; GET /api/records/:kind/export [admin]
+//   History        GET /api/records/prompts|searches|sites, /api/records/:kind/export [admin only]
 //                  (records.ts: the kept AI chatbot and search history, searchable, CSV export)
 //   Alert emails   GET/PUT /api/settings/email, POST /api/settings/email/test [admin];
 //                  GET/PUT /api/alerts/email, POST /api/alerts/email/test [admin, counselor] (alert-email.ts)
@@ -971,15 +971,15 @@ export function registerRoutes(app: FastifyInstance, onRosterChange: () => void,
     const o = { before: Number(q.before) || undefined, email: q.email ? normEmail(String(q.email)) : undefined, open: q.show !== "all" };
     return q.kind === "blocked" ? listBlockedAlerts(o) : listConcernAlerts(o);
   });
-  // ---- History (records.ts): every kept AI chatbot message and search. Admins and counselors search it; only
-  // admins export it, and each export goes in the activity log.
+  // ---- History (records.ts): every kept AI chatbot message and search. Admins only (Brandon, Dec 17: not
+  // counselors); each export goes in the activity log.
   const recordQuery = (q: any): RecordQuery => ({
     q: q.q ? String(q.q) : undefined, email: q.email ? String(q.email) : undefined, site: q.site ? String(q.site) : undefined,
     from: q.from ? String(q.from) : undefined, to: q.to ? String(q.to) : undefined, before: Number(q.before) || undefined,
   });
-  app.get("/api/records/prompts", { preHandler: requireCounselor }, async (req) => listPrompts(recordQuery(req.query ?? {})));
-  app.get("/api/records/searches", { preHandler: requireCounselor }, async (req) => listSearchRecords(recordQuery(req.query ?? {})));
-  app.get("/api/records/sites", { preHandler: requireCounselor }, async () => recordSites());
+  app.get("/api/records/prompts", { preHandler: requireAdmin }, async (req) => listPrompts(recordQuery(req.query ?? {})));
+  app.get("/api/records/searches", { preHandler: requireAdmin }, async (req) => listSearchRecords(recordQuery(req.query ?? {})));
+  app.get("/api/records/sites", { preHandler: requireAdmin }, async () => recordSites());
   app.get("/api/records/:kind/export", { preHandler: requireAdmin }, async (req, reply) => {
     const kind = (req.params as any).kind;
     if (kind !== "prompts" && kind !== "searches") return reply.code(404).send({ error: "Unknown history." });

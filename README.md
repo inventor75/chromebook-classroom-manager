@@ -89,7 +89,7 @@ in the US), and tell students and families. By design:
 - Checking what students send to AI chatbots (Safety alerts → AI chatbot prompts) is off until an admin turns it on,
   and **a school must tell students and parents before it does** that these messages are recorded, kept and may be
   shared with parents. Every message is then kept (forever by default; admins can set a shorter time) as a searchable
-  AI chatbot history that only admins and counselors can read, and only admins can export (CSV, one student or
+  AI chatbot history that only admins can read and export (CSV, one student or
   everyone). Recorded searches work the same way. See [deploy/AI-PROMPTS.md](deploy/AI-PROMPTS.md).
 
 ### Extension permissions

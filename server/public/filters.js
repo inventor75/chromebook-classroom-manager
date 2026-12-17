@@ -652,7 +652,7 @@ async function saveReport() {
 }
 $("freportvisits").onchange = saveReport;
 $("freportsearches").onchange = () => {
-  if ($("freportsearches").checked && !confirm("Record what students search for? Filter admins, admins and counselors can read it, and admins can export it. Students and parents should be told first.")) { $("freportsearches").checked = false; return; }
+  if ($("freportsearches").checked && !confirm("Record what students search for? Filter admins and admins can read it, and admins can export it. Students and parents should be told first.")) { $("freportsearches").checked = false; return; }
   saveReport();
 };
 // How long searches are kept (0 = forever). Same choices as the AI chatbot history (server/src/keep.ts).

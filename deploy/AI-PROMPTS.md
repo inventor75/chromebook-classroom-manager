@@ -30,8 +30,8 @@ checker. The Settings page shows this note next to the switch and asks again whe
   (Keep the history: 10 years down to 30 days). Messages that are part of a safety alert stay as long as the alert.
   Turning the feature off stops recording; what was already kept stays.
 - **Alerts → AI chatbot history** lists every kept message, newest first: when, student, class, AI site and the
-  message. Search it by words, by student (whole email or part of one), by site and by dates. **Admins and counselors**
-  can open it. Teachers can't.
+  message. Search it by words, by student (whole email or part of one), by site and by dates. **Only admins** can
+  open it (not counselors or teachers).
 - **Export (admins only)**: two buttons export whatever the search matches, for one student or the whole school, as a
   CSV file that opens in Excel or Google Sheets:
   - *Every row*: date, time and time zone, student email and name, class, AI site, message, and whether the safety

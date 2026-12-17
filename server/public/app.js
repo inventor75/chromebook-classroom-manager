@@ -3104,8 +3104,8 @@ function showHistory(m) {
 let alKind = "concern", alNext = null;
 const AL_HELP = {
   concern: "Searches and page titles that matched a concerning-content word list, searches the AI check flagged, and (if the school turned it on) messages students sent to AI chatbots that were flagged. Nothing was blocked because of these.",
-  prompts: "Every message students sent to AI chatbots on school Chromebooks, kept as set in Settings → Safety alerts → AI chatbot prompts. Search by words, student, site or dates. Admins can export what matches.",
-  searches: "Every search students made on Google, Bing, YouTube and the other main search engines, kept as set in Filters → Searches. Search by words, student, site or dates. Admins can export what matches.",
+  prompts: "Every message students sent to AI chatbots on school Chromebooks, kept as set in Settings → Safety alerts → AI chatbot prompts. Search by words, student, site or dates, and export what matches. Only admins see this tab.",
+  searches: "Every search students made on Google, Bing, YouTube and the other main search engines, kept as set in Filters → Searches. Search by words, student, site or dates, and export what matches. Only admins see this tab.",
   blocked: "Blocked tries on sites from the adult, dating, gambling, drugs or hate and violence block lists (when the school has them switched on), and blocked addresses that contain a concerning word. Ordinary blocks are left out.",
 };
 const alWhen = (t) => new Date(t).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
@@ -3184,7 +3184,7 @@ $("altabsearches").onclick = () => { alKind = "searches"; loadAlerts().catch(sho
 // ---- Alerts page: History tabs (server/src/records.ts) ----
 // Every kept AI chatbot message (Settings -> Safety alerts -> AI chatbot prompts) and every recorded search (Filters ->
 // Searches), newest first, 200 at a time, searchable by words, student, site and dates. Admins can export what matches
-// as CSV: every row, or one line per student with counts (for parent reports). Counselors can search but not export.
+// as CSV: every row, or one line per student with counts (for parent reports). Admins only: the tabs are hidden for counselors.
 let rcSites = null;
 const rcQuery = () => {
   const q = new URLSearchParams();
@@ -3209,7 +3209,6 @@ async function loadRecords(more = false) {
     sel.dataset.kind = alKind;
     sel.value = list.some((x) => x.site === keep) ? keep : "";
   }
-  $("rcexport").classList.toggle("hidden", me.role !== "admin");
   $("alhead").replaceChildren(el("tr", {}, ...(ai ? ["When", "Student", "Class", "AI site", "Message"] : ["When", "Student", "Searched on", "Searched for"]).map((h) => el("th", {}, h))));
   const q = rcQuery();
   if (more && alNext) q.set("before", alNext);
@@ -3299,6 +3298,7 @@ async function start() {
   $("settingsbtn").classList.toggle("hidden", !admin);
   $("filtersbtn").classList.toggle("hidden", !admin && me.role !== "filter");
   $("alertsbtn").classList.toggle("hidden", !admin && me.role !== "counselor");
+  for (const id of ["altabprompts", "altabsearches"]) $(id).classList.toggle("hidden", !admin); // History tabs: admins only
   if (admin || me.role === "counselor") loadAlertCount();
   if (me.role === "counselor") {
     // A counselor's account only reaches the Alerts page: no classes, live view, modes, users, settings or filters.

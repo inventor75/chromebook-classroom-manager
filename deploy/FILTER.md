@@ -63,8 +63,8 @@ block other extensions, turn off DNS-over-HTTPS (if you also run a DNS filter), 
 - **Bypass attempts**: incognito, VPN/proxy extensions, proxy changes, `data:` pages. 90 days.
 - **Sites visited** (off until switched on): a daily count per site for the whole school, no student names.
 - **Searches** (off until switched on): what students searched for on the main search engines and YouTube. Kept
-  forever by default ("Keep searches" sets a shorter time). Admins and counselors can also search them on Alerts →
-  Search history, and admins can export them as CSV there. Tell students and parents that searches are recorded and
+  forever by default ("Keep searches" sets a shorter time). Admins can also search and export them (CSV) on
+  Alerts → Search history. Tell students and parents that searches are recorded and
   kept, and check your school's privacy policy, before switching it on.
 - **Change log**: every change on the Filters page, one year.
 

@@ -143,6 +143,14 @@ test("AI chatbot prompts: off by default, admin turns on, flagged ones reach Ale
     const tcookie = (tl.headers.getSetCookie?.() ?? []).map((c) => c.split(";")[0]).join("; ");
     assert.equal((await fetch(base + "/api/records/prompts/export", { headers: { cookie: tcookie } })).status, 403);
     assert.equal((await fetch(base + "/api/records/prompts", { headers: { cookie: tcookie } })).status, 403);
+    // Counselors can open Alerts but not the history (admins only).
+    await api("POST", "/api/users", { emails: "c@e2e.local" });
+    await api("PATCH", "/api/users/c%40e2e.local", { role: "counselor" });
+    const cl = await fetch(base + "/api/auth/dev", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: "c@e2e.local" }) });
+    const ccookie = (cl.headers.getSetCookie?.() ?? []).map((c) => c.split(";")[0]).join("; ");
+    assert.equal((await fetch(base + "/api/alerts?kind=concern", { headers: { cookie: ccookie } })).status, 200);
+    for (const u of ["/api/records/prompts", "/api/records/searches", "/api/records/prompts/export"])
+      assert.equal((await fetch(base + u, { headers: { cookie: ccookie } })).status, 403, u);
   } catch (e) {
     if (errText) console.error("server stderr:\n" + errText);
     throw e;

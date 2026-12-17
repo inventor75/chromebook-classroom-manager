@@ -9,8 +9,8 @@
 // Where the rows come from: filter_searches (filtering.ts recordSearch) and ai_prompts (prompts.ts savePrompt).
 // How long they're kept: an admin-set number of days for each, 0 = forever (the default). prunePrompts (prompts.ts)
 // and pruneFilterEvents (filtering.ts) apply it.
-// Who sees them: admins and counselors can search both lists; only admins can export (CSV). Every export is written
-// to the activity log with what was exported.
+// Who sees them: admins only (not counselors, not teachers): search both lists and export them (CSV). Every export
+// is written to the activity log with what was exported.
 import { Readable } from "node:stream";
 import { db, normEmail } from "./db.js";
 import { aiSettings } from "./ai-check.js";
